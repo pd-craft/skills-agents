@@ -44,6 +44,9 @@ processing), the 27B the Haiku and Sonnet rows (and Ornith's row). Don't switch 
 - Haiku never below `high`. At `max`, one file or module per call: a 4-file job at `max` thought past the 128k output limit and wrote nothing.
 - Between two rows, take the stronger one: a weak result costs more to review and fix than the price gap.
 - Sonnet and the 27B are not for the Opus row.
+- **Live run tests** (a repo's pipeline, runner or product CLI run against the model) are driven only by the local
+  model via `local.sh`, never by Opus, Sonnet or Haiku. Give it a fixed driver script and allow only that script
+  (`--allowedTools "Bash(<driver>:*)"`); the repo's own testing guide sets how the driver signals processes.
 - Claude workers use `subagent_type: general-purpose` (Explore and Plan can't write the result file). A repo's selection guide picks the agent type for its roles: use that type with the model and effort from this table; on a local model, `local.sh --agent <type>`. Repo pipelines (e.g. `/dpf.*`) are products and keep their own parallel setting.
 - If this session itself runs on a local model, `opus`, `sonnet` and `haiku` map to it or fail with `model_not_found`: use `local.sh` or work inline, don't retry, and skip the reviews.
 - Details: Ornith `refs/ornith.md` (fit, limits, checks, tested briefs in `refs/briefs/`), Haiku `refs/haiku.md`, 27B `refs/local-27b.md`.
@@ -63,7 +66,7 @@ Server labels: `sly-27b` (the 27B on Sly), `rad-27b` (the 27B IQ4 on radiance), 
 
 The session's focus picks the local model to start: agentic coding → 27B, bulk text and data → Ornith. Ask once if unclear, then keep the answer for the session.
 Ornith: `/home/dev/work/dp-craft/amd/stack/serve/radiance/start_ornith_35b_vllm_rad.sh start|stop` (about 45 s, fills the card).
-27B: `/home/dev/.config/claude/local_vllm_direct/vllm.sh start|stop`.
+27B: `/home/dev/.config/claude/local_vllm_direct/vllm.sh serve|stop` (`serve` boots the server only, about 3–5 min; `start` also opens a Claude session).
 
 ## 3. Brief and result file
 
@@ -125,12 +128,12 @@ Haiku never reviews code; it reviews only local workers' non-code results.
 | Ornith or 27B, non-code result (`read` or `data` profile) | Haiku | `max` | — |
 | Ornith or 27B, code result (`code` profile or `--agent`) | Opus | `high` | — |
 | Haiku at `max` | Opus | `high` | — |
-| Opus or Sonnet | none by default | — | all |
+| Opus or Sonnet | none per task: one final review covers them | — | all |
 
-A second Claude pass costs about as much as the work, so Opus and Sonnet results are not reviewed. The orchestrator
-may still ask for an Opus `high` review when the cost is justified (mission-critical or high-impact change, a
-token-heavy runner, a result the user will act on unchecked). When skipped, say so in the report. A repo's own review
-step still runs. Ideas for later: `IDEAS.md`.
+A second Claude pass costs about as much as the work, so Opus and Sonnet results are never reviewed one by one. One
+final Opus `high` review over the combined changes (the session's or the plan range's, e.g. `dp-session-code-review` or
+`dp-range-review`) covers them. A repo's per-row or per-batch review applies to local-model output only; Opus and Sonnet
+rows go to that final review. Ideas for later: `IDEAS.md`.
 
 **Split jobs (§4) whose pieces share one brief:** review a sample, 1 piece in 5 and at least one: the largest, plus any
 piece that needed a re-run. Each review gets one piece's brief, sources and result, so it fits one session. On a `major`,
