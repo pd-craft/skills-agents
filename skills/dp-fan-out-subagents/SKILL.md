@@ -44,9 +44,10 @@ processing), the 27B the Haiku and Sonnet rows (and Ornith's row). Don't switch 
 - Haiku never below `high`. At `max`, one file or module per call: a 4-file job at `max` thought past the 128k output limit and wrote nothing.
 - Between two rows, take the stronger one: a weak result costs more to review and fix than the price gap.
 - Sonnet and the 27B are not for the Opus row.
-- **Live run tests** (a repo's pipeline, runner or product CLI run against the model) are driven only by the local
-  model via `local.sh`, never by Opus, Sonnet or Haiku. Give it a fixed driver script and allow only that script
-  (`--allowedTools "Bash(<driver>:*)"`); the repo's own testing guide sets how the driver signals processes.
+- **Live run tests** (a repo's pipeline, runner or product CLI run against the model) are never driven by Opus, Sonnet
+  or Haiku. A scripted test (self-asserting, the repo's testing guide) needs no LLM: the session runs it. Only an
+  exploratory run goes to the local model via `local.sh`, with a fixed driver script and only that script allowed
+  (`--allowedTools "Bash(<driver>:*)"`); the repo's testing guide sets how the driver signals processes.
 - Claude workers use `subagent_type: general-purpose` (Explore and Plan can't write the result file). A repo's selection guide picks the agent type for its roles: use that type with the model and effort from this table; on a local model, `local.sh --agent <type>`. Repo pipelines (e.g. `/dpf.*`) are products and keep their own parallel setting.
 - If this session itself runs on a local model, `opus`, `sonnet` and `haiku` map to it or fail with `model_not_found`: use `local.sh` or work inline, don't retry, and skip the reviews.
 - Details: Ornith `refs/ornith.md` (fit, limits, checks, tested briefs in `refs/briefs/`), Haiku `refs/haiku.md`, 27B `refs/local-27b.md`.
@@ -73,7 +74,7 @@ Ornith: `/home/dev/work/dp-craft/amd/stack/serve/radiance/start_ornith_35b_vllm_
 Every worker writes a result file, so a crash or reset loses no finished work.
 
 1. Reserve a path: `$S/scripts/run-dir.sh <worker> <slug>` prints `<repo>/docs/tmp/<date-time>-<session>/<NN>-<worker>-<slug>.md` (`<repo>`: where the session started; `notes/tmp` instead when the repo has it; the dir ignores itself in git).
-2. Brief: goal, absolute input paths, constraints, output format, and: "Write the full result to `<file>`. Start it with `STATUS: done|partial|failed` and `SUMMARY:` (at most 3 lines). Do the work yourself; start no subagents. Reply with only the path and the summary." Workers read their inputs; never paste file contents into a brief.
+2. Brief: goal, absolute input paths, constraints, output format, and: "Write the full result to `<file>`. Start it with `STATUS: done|partial|failed` and `SUMMARY:` (at most 3 lines). Do the work yourself; start no subagents. Reply with only the path and the summary." Workers read their inputs; never paste file contents into a brief. A small change names its exact sites and checks; ask for no verification beyond them (an unasked "prove it live" cost one 28-line Haiku edit 185k tokens).
 3. Run:
    - Local: `$S/scripts/local.sh --model ornith|27b --profile read|data|code --out <file> "<brief>"` (Bash; `run_in_background` if over about 2 min; `cd` into the repo for `code`). A repo's agent type: `--agent <name>` in place of `--profile` (`refs/local-27b.md`).
    - Claude: Agent tool, `model` and `effort` from the table.
