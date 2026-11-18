@@ -37,6 +37,8 @@ Read every in-scope file from disk. Then drop every claim you cannot point at wi
 
 Verdict on every seat, clean ones included with one line of why. Unmentioned and clean look identical otherwise.
 
+**LSP.** Where the session has the LSP — listed, or deferred and loaded once with `ToolSearch select:LSP` — `findReferences` gives the callers the diff does not show, and `hover` the signature before a finding on a changed exported symbol; an empty `findReferences` answer is confirmed with a text search before "no caller" is written. Without the LSP, or on an LSP error, the text search stands in for both. A file is not read whole to learn a signature or a caller.
+
 ## Findings
 
 Fix now when the fix has one right form and sits in the session's files. Ask when it is a choice — architecture, boundaries, a moving contract, two divergent fixes, an unspecified value; batch into one question at the end. Name pre-existing defects, do not fix them.
