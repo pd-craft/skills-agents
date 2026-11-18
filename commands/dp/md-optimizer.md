@@ -46,6 +46,7 @@ You MUST create a task for each phase and complete them in order:
 | Directory | Optimize all `.md` files in it (non-recursive) |
 | Directory with `**` glob | Optimize recursively |
 | Not found | Abort with error |
+| A runner or pipeline prompt — its real path (`realpath`, so also through a link) lies under `agentic-runner-rules/`, under a spec-pipeline prompt dir (`spec-pipeline/manifests/`, `spec-pipeline/prompts/`, `spec-pipeline/agents/`) or, when the session's project has a `speckit.profile.json`, under `principles/`; or the project's instructions — a `CLAUDE.md` rule and the procedure it points to — class it as a runner or pipeline prompt, a doc a runner reads on demand included | Skip the file: a 6a row with `skipped: runner or pipeline prompt` in its Reduction cell, its path in File, the other cells `—`. The Total row sums the optimized files only; no file left → print 6a without the Total row and stop |
 
 ### 1b. Read and baseline each file
 
@@ -232,6 +233,22 @@ If the answer is "no" or "uncertain" for any section → revert that specific ch
 ### 5d. Example preservation
 
 Every code example, pattern example, or anti-pattern example in the original MUST be present in the optimized version. Examples MAY be reformatted (e.g., moved into a table) but MUST NOT be removed or semantically altered.
+
+### 5e. md check
+
+Read `md-check.md` (this dir; in a project `.claude/commands/dp/md-check.md`) and follow its procedure with `--draft <rewritten files>`: the optimized versions are drafts, nothing is written to the target files. MUST NOT invoke it as a slash command or through the Skill tool: it is hidden from model invocation and the call is refused.
+
+Per finding, the first row that matches:
+
+| Finding | Route |
+|---|---|
+| On a file outside the draft set that cites a heading or path the optimization changed (md-check check 5; a citing file inside the set → last row, the citation is fixed in its draft) | counts against the optimized file that changed it: keep the name; a rename 5b covers by updating the citing files → 6c (the update is Phase 7 step 3, after approval) |
+| The original text already carried the defect | 6c; the optimization stays |
+| Its fix would change a decision the original made | revert that section's optimization (5c); the finding closes |
+| Its fix needs the user | 6c |
+| Any other | fix the optimized version |
+
+After a fix or a revert, follow the procedure again, until it prints `md check: pass` or `md check: no md change`, or every open finding is under 6c. The 6b **Stress test** line, per file: `PASSED` when no finding on that file is open, else `FAILED` with its 6c items.
 
 ---
 
