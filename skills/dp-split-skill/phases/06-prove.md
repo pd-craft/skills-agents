@@ -1,0 +1,43 @@
+<!-- LLM-PRIMARY: dp-split-skill phase 06 — live proof with a forced /compact per model, impact trace, commit on the branch, merge only after pass, rollback notes. -->
+
+# Phase 06 — Live proof + land
+
+Input: `02-design.md` § Proof plan, `03-build.md`, `05-review.md`. Output: `06-trace-<model>.txt` per model, `06-proof.md`.
+
+## 1. Preconditions
+
+- Run gap: the owner confirms that no run of the target, or of anything linking it, is in flight in a linked project — a session sees only this machine.
+- Local model: the project's GPU rule (dp-forge `CLAUDE.md` rule 4) — one consumer at a time; this session stays idle during the run, waiting with a Monitor until-loop on the transcript file, never polling the model server.
+- Proof project: loads the branch's target and no live link (dp-forge command: a scratch consumer linked to the worktree with its `dp-forge link`). A personal skill `~/.claude/skills/<name>` shadows a project one: repointing it for the run changes every session on the machine → owner go, recorded.
+
+## 2. One run per model, serial
+
+```bash
+S=split-proof-<model>; P=<proof project>
+tmux new-session -d -s "$S" -x 220 -y 50 -c "$P"
+tmux send-keys -t "$S" "claude --model <model> <flags, e.g. --settings <local-model settings>>" Enter
+tmux send-keys -t "$S" "/<name> <real input>" Enter
+```
+
+1. Transcript = the newest `*.jsonl` in the `~/.claude/projects/` dir whose name ends with the proof project's basename, modified after the start: `ls -t ~/.claude/projects/*<basename>/*.jsonl | head -1`.
+2. Wait until the transcript shows a Read of the trigger part (§ Proof plan) and at least one later tool call.
+3. Force the compaction: `tmux send-keys -t "$S" Escape`; then `/compact` + Enter; wait for a `"subtype":"compact_boundary"` line; then `continue` + Enter.
+4. Let it run until it has read a part after the boundary — through the next part transition where it can; then `Escape` and `/exit`, unless the run should finish.
+5. Expected part = what the router's rules give over the proof project's disk at the boundary (the run record, then the artifact checks).
+6. `<CS> trace <transcript> --workdir <workdir> --expect <part> [--done <part>]… > <workdir>/06-trace-<model>.txt` — exit 0 = pass: the router came back whole, the first part touched after the boundary is the expected one, no done part is touched. Exit 3 = fail: fix (glue or boundary → phases 03–05), run again.
+
+A run that cannot happen now (no real input, model server down): offline proof only; the change stays on its branch; the pending run is a finding naming the branch head — the merge waits for it.
+
+## 3. Impact trace
+
+On a dpf path, the project's procedure (dp-forge: `claude-artifacts/standards/DPF-COMMAND-AUTHORING.md` § Impact trace): readers (`01-inventory.md`), what the change feeds, twins, proof — these traces, the reader suites (e.g. the pipeline's manifest-drift tests), the consumer gate as pending after the merge. Else one line: readers N · feeds unchanged or what changed.
+
+## 4. Commit, merge, rollback
+
+1. One commit on the branch for the split (router + parts + refs); body: what moved where, the `impact trace:` block, the `md check:` line, `split: <workdir> fingerprint <hex>`. Each companion reader update: its own commit on the same branch, its tests green.
+2. Merge only when every model's trace passed, `<CS> verify` exits 0 on the branch head, the companion tests are green, and the owner confirms the run gap. Then remove the worktree.
+3. Rollback: `git revert -m 1 <merge sha>` restores the single file; the parts are plain files with no other state; a run record is per worktree, never committed, safe to delete.
+
+## 5. Record `06-proof.md`
+
+Line 1 `STATUS: done` (`partial` while a run is pending), line 2 `FINGERPRINT: <fingerprint>`, then: per model the trace verdict and transcript path · the impact trace · commits and merge sha · rollback. Run `<CS> state <target>` — it returns `complete`.

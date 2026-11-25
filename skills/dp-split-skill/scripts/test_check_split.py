@@ -1,0 +1,508 @@
+"""Tests for check-split.py (unittest). Run from the skill dir:
+python3 -m unittest discover -s scripts -p 'test_*.py'
+"""
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CS = os.path.join(HERE, "check-split.py")
+
+TINY = """---
+name: tiny
+description: Tiny fixture skill.
+---
+
+# Tiny
+
+Input: $ARGUMENTS
+
+## Step 1 — Alpha
+
+Alpha line one.
+Alpha line two, see below.
+
+## Step 2 — Beta
+
+Beta line one.
+Beta line two.
+
+## Guidelines
+
+Keep it short.
+"""
+L = TINY.splitlines(keepends=True)
+SKILL_P = "${CLAUDE_SKILL_DIR}/"
+TARGET = "skills/tiny/SKILL.md"
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location("cs", CS)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def run(*args):
+    return subprocess.run([sys.executable, CS, *args], capture_output=True, text=True)
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf8", newline="") as f:
+        f.write(text)
+
+
+def read(path):
+    with open(path, encoding="utf8", newline="") as f:
+        return f.read()
+
+
+def happy(tmp, wd, router=TARGET, base="skills/tiny", sub="parts/", prefix=SKILL_P):
+    p = prefix + sub
+    glue = {
+        "rules.md": f"## Parts\n\n1. Read {p}01-alpha.md first.\n2. Then {p}02-beta.md.\n\n",
+        "ix1.md": f"## Part 1 — {p}01-alpha.md\n",
+        "ix2.md": f"## Part 2 — {p}02-beta.md\n",
+        "h1.md": "<!-- LLM-PRIMARY: /tiny part 1 of 2 -->\n",
+        "f1.md": "End of part 1.\n",
+        "h2.md": "<!-- LLM-PRIMARY: /tiny part 2 of 2 -->\n",
+        "f2.md": "End of part 2.\n",
+    }
+    for name, text in glue.items():
+        write(os.path.join(wd, "glue", name), text)
+    g = lambda n: {"glue": f"glue/{n}.md"}  # noqa: E731
+    b = lambda i, dup=False: {"block": i, "dup": True} if dup else {"block": i}  # noqa: E731
+    cov = {
+        "schema": 1,
+        "root": tmp,
+        "layout": {"router": router, "parts_dir": f"{base}/{sub}".rstrip("/"), "refs_dir": None,
+                   "pointer_prefixes": [{"prefix": prefix, "base": base}]},
+        "frontmatter_add": [],
+        "blocks": [{"id": "B1", "start": 5, "end": 9}, {"id": "H1", "start": 10, "end": 10},
+                   {"id": "S1", "start": 11, "end": 14}, {"id": "H2", "start": 15, "end": 15},
+                   {"id": "S2", "start": 16, "end": 19}, {"id": "B4", "start": 20, "end": 22}],
+        "files": [
+            {"path": router, "role": "router",
+             "items": [b("B1"), g("rules"), g("ix1"), b("H1", True), g("ix2"), b("H2", True), b("B4")]},
+            {"path": f"{base}/{sub}01-alpha.md", "role": "part", "items": [g("h1"), b("H1"), b("S1"), g("f1")]},
+            {"path": f"{base}/{sub}02-beta.md", "role": "part", "items": [g("h2"), b("H2"), b("S2"), g("f2")]},
+        ],
+        "incoming": [{"from": "x.json:1", "kind": "heading", "target": router, "heading": "## Step 2 — Beta"}],
+    }
+    save_cov(wd, cov)
+    return cov
+
+
+def save_cov(wd, cov):
+    write(os.path.join(wd, "coverage.json"), json.dumps(cov, indent=1, ensure_ascii=False))
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = self.new_tmp()
+
+    def new_tmp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        return os.path.realpath(d.name)
+
+    def make(self, tmp, rel=TARGET, text=TINY):
+        path = os.path.join(tmp, rel)
+        write(path, text)
+        return path
+
+    def init(self, tmp, target, *extra):
+        r = run("init", target, "--repo", tmp, *extra)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def built(self, tmp=None, **kw):
+        tmp = tmp or self.tmp
+        router = kw.get("router", TARGET)
+        target = self.make(tmp, router, kw.pop("text", TINY))
+        wd = self.init(tmp, target, "--threshold", "10")["workdir"]
+        cov = happy(tmp, wd, **kw)
+        r = run("build", wd)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return wd, cov
+
+    def rebuild_verify(self, wd, cov):
+        save_cov(wd, cov)
+        r = run("build", wd)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return run("verify", wd)
+
+    def state(self, tmp, target):
+        r = run("state", target, "--repo", tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+
+class TestInit(Base):
+    def test_t1_init_skill(self):
+        target = self.make(self.tmp)
+        out = self.init(self.tmp, target, "--threshold", "10")
+        for k, v in {"kind": "skill", "name": "tiny", "fm_end": 4, "lines": 22, "verdict": "split"}.items():
+            self.assertEqual(out[k], v, k)
+        wd = out["workdir"]
+        self.assertTrue(os.path.basename(wd).startswith("split-tiny-"))
+        self.assertEqual(os.path.dirname(wd), os.path.join(self.tmp, "docs", "tmp"))
+        self.assertEqual(read(os.path.join(wd, "00-original.md")), TINY)
+        self.assertEqual(read(os.path.join(self.tmp, "docs", "tmp", ".gitignore")), "*\n")
+        m = json.loads(read(os.path.join(wd, "01-measure.json")))
+        self.assertEqual([e["line"] for e in m["substitution"]], [8])
+        self.assertIn((13, "below"), [(e["line"], e["word"]) for e in m["relative_wording"]])
+        self.assertEqual([e["line"] for e in m["sections"]], [6, 10, 15, 20])
+
+    def test_t2_init_command(self):
+        body = "".join(L[4:])
+        for rel, name in ((".claude/commands/ns/foo.md", "ns:foo"), (".claude/commands/bar.md", "bar")):
+            out = self.init(self.tmp, self.make(self.tmp, rel, body), "--threshold", "10")
+            self.assertEqual((out["name"], out["kind"], out["fm_end"]), (name, "command", 0))
+
+    def test_t3_unsupported(self):
+        paths = [self.make(self.tmp, "notes/x.md"), self.make(self.tmp, ".claude/agents/a.md"),
+                 os.path.join(self.tmp, "missing/SKILL.md")]
+        for p in paths:
+            r = run("init", p, "--repo", self.tmp)
+            self.assertEqual(r.returncode, 2, p)
+            self.assertTrue("unsupported target" in r.stderr or "not found" in r.stderr, r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "docs", "tmp")))
+
+    def test_t4_threshold_unfinished_new(self):
+        target = self.make(self.tmp)
+        out = self.init(self.tmp, target)
+        self.assertEqual(out["verdict"], "no-split")
+        write(os.path.join(out["workdir"], "01-inventory.md"),
+              f"STATUS: done\nVERDICT: no-split — body {out['body_chars']} chars\n")
+        self.assertEqual(self.state(self.tmp, target)["phase"], "stop")
+        second = self.init(self.tmp, target, "--threshold", "10")["workdir"]
+        r = run("init", target, "--repo", self.tmp, "--threshold", "10")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("unfinished", r.stderr)
+        self.init(self.tmp, target, "--threshold", "10", "--new")
+        self.assertTrue(os.path.isfile(os.path.join(second, "ABANDONED")))
+        self.assertNotEqual(self.state(self.tmp, target)["workdir"], second)
+
+
+class TestBuildVerify(Base):
+    def test_t5_happy(self):
+        target = self.make(self.tmp)
+        wd = self.init(self.tmp, target, "--threshold", "10")["workdir"]
+        happy(self.tmp, wd)
+        r = run("build", wd)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len([x for x in r.stdout.splitlines() if x.startswith("wrote ")]), 3)
+        glue = lambda n: read(os.path.join(wd, "glue", n))  # noqa: E731
+        exp = ("".join(L[0:9]) + glue("rules.md") + glue("ix1.md") + L[9] + glue("ix2.md") + L[14]
+               + "".join(L[19:22]))
+        self.assertEqual(read(target), exp)
+        v = run("verify", wd)
+        self.assertEqual(v.returncode, 0, v.stdout)
+        self.assertTrue(v.stdout.splitlines()[-1].endswith("— pass"))
+        warns = [x for x in v.stdout.splitlines() if x.startswith("WARN")]
+        self.assertEqual(len(warns), 1, warns)
+        self.assertTrue(warns[0].startswith("WARN V13") and ":13" in warns[0] and "below" in warns[0], warns)
+
+    def test_t6_reworded(self):
+        wd, _ = self.built()
+        p = os.path.join(self.tmp, "skills/tiny/parts/02-beta.md")
+        write(p, read(p).replace("Beta line one.", "Beta line 1."))
+        v = run("verify", wd)
+        self.assertEqual(v.returncode, 3)
+        self.assertIn("FAIL V1 skills/tiny/parts/02-beta.md", v.stdout)
+        self.assertRegex(v.stdout, r"FAIL V4 .*LOST 17")
+        self.assertRegex(v.stdout, r"FAIL V4 .*ADDED")
+
+    def test_t7_dropped_block(self):
+        wd, cov = self.built()
+        cov["files"][0]["items"] = [i for i in cov["files"][0]["items"] if i.get("block") != "B4"]
+        v = self.rebuild_verify(wd, cov)
+        self.assertEqual(v.returncode, 3)
+        self.assertRegex(v.stdout, r"FAIL V3 .*B4.*unused")
+        self.assertRegex(v.stdout, r"FAIL V4 .*LOST 22")
+
+    def test_t8_double_use(self):
+        wd, cov = self.built()
+        cov["files"][2]["items"].insert(3, {"block": "S1"})
+        v = self.rebuild_verify(wd, cov)
+        self.assertEqual(v.returncode, 3)
+        self.assertRegex(v.stdout, r"FAIL V3 .*S1.*used 2 times")
+
+    def test_t9_dup_rules(self):
+        wd, cov = self.built()
+        cov["files"][0]["items"].append({"block": "S1", "dup": True})
+        v = self.rebuild_verify(wd, cov)
+        self.assertEqual(v.returncode, 3)
+        self.assertRegex(v.stdout, r"FAIL V3 .*dup over 3 lines")
+        cov["files"][0]["items"].pop()
+        cov["files"][1]["items"].insert(3, {"block": "H2", "dup": True})
+        v = self.rebuild_verify(wd, cov)
+        self.assertEqual(v.returncode, 3)
+        self.assertRegex(v.stdout, r"FAIL V3 .*dup outside the router")
+
+    def test_t10_substitution(self):
+        wd, cov = self.built()
+        cov["files"][0]["items"].pop(0)
+        cov["files"][1]["items"].insert(0, {"block": "B1"})
+        v = self.rebuild_verify(wd, cov)
+        self.assertEqual(v.returncode, 3)
+        self.assertRegex(v.stdout, r"FAIL V7 .*line 8")
+        lines = ["Run ${CLAUDE_SKILL_DIR}/x", "!`date`", "$1 here", "${IMPL_PLAN}", "CLAUDE_AUTO_X"]
+        hits = load_module().subst_hits(lines)
+        self.assertEqual([h["line"] for h in hits], [1, 2, 3])
+
+    def test_t11_unresolved_pointer(self):
+        wd, cov = self.built()
+        write(os.path.join(wd, "glue", "see.md"), "See ${CLAUDE_SKILL_DIR}/parts/03-gamma.md.\n")
+        cov["files"][0]["items"].append({"glue": "glue/see.md"})
+        v = self.rebuild_verify(wd, cov)
+        self.assertEqual(v.returncode, 3)
+        self.assertRegex(v.stdout, r"FAIL V8 .*parts/03-gamma\.md")
+
+    def test_t12_orphan_and_stray(self):
+        wd, cov = self.built()
+        write(os.path.join(wd, "glue", "rules.md"), f"## Parts\n\n1. Read {SKILL_P}parts/01-alpha.md first.\n\n")
+        cov["files"][0]["items"] = [{"block": "B1"}, {"glue": "glue/rules.md"}, {"glue": "glue/ix1.md"},
+                                    {"block": "H1", "dup": True}, {"block": "H2", "dup": True}, {"block": "B4"}]
+        v = self.rebuild_verify(wd, cov)
+        self.assertRegex(v.stdout, r"FAIL V9 .*02-beta\.md.*orphan|FAIL V9 .*orphan.*02-beta\.md")
+        write(os.path.join(self.tmp, "skills/tiny/parts/99-old.md"), "old\n")
+        v = run("verify", wd)
+        self.assertRegex(v.stdout, r"FAIL V9 .*99-old\.md")
+
+    def test_t13_parts_under_commands(self):
+        wd, _ = self.built(router=".claude/commands/tiny.md", base=".claude/commands/tiny",
+                           prefix=".claude/commands/tiny/")
+        v = run("verify", wd)
+        self.assertEqual(v.returncode, 3, v.stdout)
+        self.assertRegex(v.stdout, r"FAIL V9 .*commands")
+        tmp = self.new_tmp()
+        wd, _ = self.built(tmp, router=".claude/commands/tiny/SKILL.md", base=".claude/commands/tiny", sub="")
+        v = run("verify", wd)
+        self.assertEqual(v.returncode, 0, v.stdout)
+        self.assertIn("WARN V9", v.stdout)
+
+    def test_t14_frontmatter(self):
+        wd, cov = self.built()
+        cov["frontmatter_add"] = ["model: haiku"]
+        v = self.rebuild_verify(wd, cov)
+        self.assertEqual(v.returncode, 3)
+        self.assertRegex(v.stdout, r"FAIL V10 .*only name: may be added")
+        cov["frontmatter_add"] = ["name: tiny2"]
+        v = self.rebuild_verify(wd, cov)
+        self.assertEqual(v.returncode, 0, v.stdout)
+
+    def test_t15_budgets(self):
+        wd, cov = self.built()
+        cases = [({"read_budget_bytes": 50}, 3, "FAIL V6", 2), ({"router_max_chars": 100}, 3, "FAIL V6", 1),
+                 ({"part_warn_bytes": 50}, 0, "WARN V6", 2)]
+        for allow, code, tag, n in cases:
+            cov["allow"] = allow
+            save_cov(wd, cov)
+            v = run("verify", wd)
+            self.assertEqual(v.returncode, code, (allow, v.stdout))
+            self.assertEqual(len([x for x in v.stdout.splitlines() if x.startswith(tag)]), n, (allow, v.stdout))
+
+    def test_t16_incoming_heading(self):
+        wd, cov = self.built()
+        self.assertEqual(run("verify", wd).returncode, 0)
+        cov["files"][0]["items"] = [i for i in cov["files"][0]["items"]
+                                    if i.get("block") != "H2" and i.get("glue") != "glue/ix2.md"]
+        v = self.rebuild_verify(wd, cov)
+        self.assertEqual(v.returncode, 3)
+        self.assertRegex(v.stdout, r"FAIL V11 .*## Step 2 — Beta")
+
+    def test_t17_file_relative(self):
+        text = TINY.replace("Alpha line one.", "Alpha uses FORMAT.md (this dir).")
+        self.make(self.tmp, "skills/tiny/FORMAT.md", "# Format\n")
+        wd, _ = self.built(text=text)
+        v = run("verify", wd)
+        self.assertEqual(v.returncode, 3)
+        self.assertRegex(v.stdout, r"FAIL V12 .*FORMAT\.md")
+        tmp = self.new_tmp()
+        self.make(tmp, "skills/tiny/FORMAT.md", "# Format\n")
+        wd, _ = self.built(tmp, text=text, sub="")
+        v = run("verify", wd)
+        self.assertEqual(v.returncode, 0, v.stdout)
+
+    def test_t18_glue_copies_original(self):
+        wd, cov = self.built()
+        write(os.path.join(wd, "glue", "f1.md"), "Alpha line two, see below.\n")
+        v = self.rebuild_verify(wd, cov)
+        self.assertEqual(v.returncode, 3)
+        self.assertIn("FAIL V5", v.stdout)
+        write(os.path.join(wd, "glue", "f1.md"), "End of part 1.\n")
+        write(os.path.join(wd, "glue", "h1.md"), "".join(f"<!-- glue {c} -->\n" for c in "abcde"))
+        v = self.rebuild_verify(wd, cov)
+        self.assertEqual(v.returncode, 0, v.stdout)
+        self.assertIn("WARN V5", v.stdout)
+
+    def test_t19_warnings_only(self):
+        wd, cov = self.built()
+        v = run("verify", wd)
+        self.assertEqual(v.returncode, 0)
+        self.assertRegex(v.stdout, r"WARN V13 .*:13.*below")
+        cov["files"][1]["items"] = [{"glue": "glue/h1.md"}, {"block": "S1"}, {"block": "H1"}, {"glue": "glue/f1.md"}]
+        v = self.rebuild_verify(wd, cov)
+        self.assertEqual(v.returncode, 0, v.stdout)
+        self.assertRegex(v.stdout, r"WARN V14 skills/tiny/parts/01-alpha\.md")
+
+    def test_t20_bad_input(self):
+        target = self.make(self.tmp)
+        wd = self.init(self.tmp, target, "--threshold", "10")["workdir"]
+
+        def bad_json(c):
+            write(os.path.join(wd, "coverage.json"), "{")
+
+        def unknown_block(c):
+            c["files"][0]["items"].append({"block": "B9"})
+            save_cov(wd, c)
+
+        def missing_glue(c):
+            os.remove(os.path.join(wd, "glue", "f2.md"))
+
+        def no_newline(c):
+            write(os.path.join(wd, "glue", "f2.md"), "End of part 2.")
+
+        for breaker in (bad_json, unknown_block, missing_glue, no_newline):
+            breaker(happy(self.tmp, wd))
+            for cmd in ("build", "verify"):
+                r = run(cmd, wd)
+                self.assertEqual(r.returncode, 2, (breaker.__name__, cmd, r.stdout))
+                self.assertIn("check-split:", r.stderr)
+            self.assertEqual(read(target), TINY)
+            self.assertFalse(os.path.exists(os.path.join(self.tmp, "skills/tiny/parts")))
+
+    def test_t21_outside_root(self):
+        target = self.make(self.tmp)
+        wd = self.init(self.tmp, target, "--threshold", "10")["workdir"]
+        for bad in ("../evil.md", "/abs.md"):
+            cov = happy(self.tmp, wd)
+            cov["files"][1]["path"] = bad
+            save_cov(wd, cov)
+            self.assertEqual(run("build", wd).returncode, 2, bad)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "..", "evil.md")))
+
+
+class TestState(Base):
+    def test_t22_transitions(self):
+        tmp = self.tmp
+        target = self.make(tmp)
+        st = lambda: self.state(tmp, target)  # noqa: E731
+        s = st()
+        self.assertEqual((s["phase"], s["workdir"]), ("init", None))
+        wd = self.init(tmp, target, "--threshold", "10")["workdir"]
+        self.assertEqual(st()["phase"], "01")
+        self.assertTrue(st()["read"].endswith(os.path.join("phases", "01-inventory.md")))
+        self.assertTrue(os.path.isabs(st()["read"]))
+        rec = lambda name, text: write(os.path.join(wd, name), text)  # noqa: E731
+        rec("01-inventory.md", "STATUS: done\nVERDICT: split — body 200 chars\n")
+        self.assertEqual(st()["phase"], "02")
+        rec("02-design.md", "STATUS: done\n")
+        rec("02-approval.md", "STATUS: pending-owner\n")
+        s = st()
+        self.assertEqual((s["phase"], s["reason"]), ("02", "owner approval pending"))
+        rec("02-approval.md", "STATUS: approved\n")
+        self.assertEqual(st()["phase"], "03")
+        rec("03-build.md", "STATUS: done\n")
+        cov = happy(tmp, wd)
+        s = st()
+        self.assertEqual(s["phase"], "04")
+        self.assertIn("FAIL", s["reason"])
+        self.assertEqual(run("build", wd).returncode, 0)
+        s = st()
+        self.assertEqual(s["phase"], "05")
+        self.assertEqual(len(s["fingerprint"]), 64)
+        rec("05-review.md", f"STATUS: done\nFINGERPRINT: {s['fingerprint']}\n")
+        self.assertEqual(st()["phase"], "06")
+        rec("glue/f1.md", "End of part one.\n")
+        self.assertEqual(run("build", wd).returncode, 0)
+        s = st()
+        self.assertEqual((s["phase"], s["reason"]), ("05", "fingerprint stale"))
+        rec("glue/f1.md", "End of part 1.\n")
+        self.assertEqual(self.rebuild_verify(wd, cov).returncode, 0)
+        rec("05-review.md", f"STATUS: done\nFINGERPRINT: {st()['fingerprint']}\n")
+        self.assertEqual(st()["phase"], "06")
+        rec("06-proof.md", "STATUS: done\n")
+        self.assertEqual(st()["phase"], "complete")
+        self.init(tmp, target, "--threshold", "10")
+
+
+def jsonl(path, entries):
+    write(path, "".join(json.dumps(e) + "\n" for e in entries))
+
+
+def tool(name, inp, side=False):
+    e = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": name, "input": inp}]}}
+    if side:
+        e["isSidechain"] = True
+    return e
+
+
+class TestTrace(Base):
+    def entries(self, first_touch=None, content="whole text", boundary=True, attach=True):
+        pre = [tool("Read", {"file_path": "/x/skills/tiny/parts/01-alpha.md"})]
+        bnd = [{"type": "system", "subtype": "compact_boundary", "compactMetadata": {"trigger": "manual"}}]
+        att = [{"type": "attachment", "attachment": {"type": "invoked_skills", "skills": [
+            {"name": "tiny", "path": "/x/skills/tiny/SKILL.md", "content": content}]}}]
+        post = [tool("Read", {"file_path": "/x/skills/tiny/parts/01-alpha.md"}, side=True),
+                tool("Bash", {"command": "sed -n '1,40p' /y/skills/tiny/parts/02-beta.md"})]
+        if first_touch:
+            post.insert(0, tool("Read", {"file_path": first_touch}))
+        return pre + (bnd if boundary else []) + (att if attach else []) + ["not json"] + post
+
+    def trace(self, wd, entries):
+        p = os.path.join(self.tmp, "t.jsonl")
+        jsonl(p, [e for e in entries if not isinstance(e, str)])
+        with open(p, "a", encoding="utf8") as f:
+            f.write("{not json\n")
+        return run("trace", p, "--workdir", wd, "--expect", "02", "--done", "01")
+
+    def test_t23_trace(self):
+        wd, _ = self.built()
+        r = self.trace(wd, self.entries())
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("router: whole", r.stdout)
+        self.assertIn("verdict: pass", r.stdout)
+        r = self.trace(wd, self.entries(first_touch="/x/skills/tiny/parts/01-alpha.md"))
+        self.assertEqual(r.returncode, 3, r.stdout)
+        marker = "x\n\n[... skill content truncated for compaction; use Read on the skill path]"
+        r = self.trace(wd, self.entries(content=marker))
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertIn("router: truncated", r.stdout)
+        r = self.trace(wd, self.entries(boundary=False))
+        self.assertEqual(r.returncode, 2, r.stdout)
+        r = self.trace(wd, self.entries(attach=False))
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertIn("router: absent", r.stdout)
+
+
+class TestRefs(Base):
+    def test_t24_refs(self):
+        tmp = self.tmp
+        target = self.make(tmp)
+        wd = self.init(tmp, target, "--threshold", "10")["workdir"]
+        files = {"a.md": "see skills/tiny/SKILL.md\n", "b.json": '{"anchor": "## Step 2 — Beta"}\n',
+                 "c.sh": "cat skills/tiny/$X\n", "d.md": "run /tiny now\n",
+                 "node_modules/e.md": "skills/tiny/SKILL.md\n", "docs/tmp/f.md": "skills/tiny/SKILL.md\n"}
+        for rel, text in files.items():
+            write(os.path.join(tmp, rel), text)
+        os.symlink(tmp, os.path.join(tmp, "loop"))
+        r = run("refs", wd)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(read(os.path.join(wd, "01-refs.json")))
+        got = sorted((os.path.relpath(h["file"], tmp), h["kind"]) for h in out["hits"])
+        self.assertEqual(got, [("a.md", "path"), ("b.json", "heading"), ("c.sh", "dirglob"), ("d.md", "invocation")])
+        self.assertFalse(out["truncated"])
+        run("refs", wd, "--max", "1")
+        self.assertTrue(json.loads(read(os.path.join(wd, "01-refs.json")))["truncated"])
+
+
+if __name__ == "__main__":
+    unittest.main()
