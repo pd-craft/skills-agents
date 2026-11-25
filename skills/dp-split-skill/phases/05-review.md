@@ -16,14 +16,16 @@ Task — find what the split loses or breaks that a line-level check cannot see:
 - done evidence the part's own text does not guarantee (a resume loop), or that an earlier run's artifact satisfies (a false skip);
 - router rules a reader could follow two ways, or that conflict with a reader's own instruction (a caller that names one section);
 - a reader of `01-inventory.md` whose binding the split breaks;
+- a loop part whose steps need a step outside the loop, or a sub-step part whose items need the lead line it lacks;
+- a row check the part's own text does not make pass, or a `locate` / `phases` command that writes;
 - original wording changed anywhere.
 
 Output: `| # | file:line | finding | fix: glue · boundary · design · owner |`, or `none`.
 
 ## 2. Scenario readers
 
-Format and scenarios: `<skill dir>/refs/scenarios.md`. Models: each model of `02-design.md` § Proof plan, weakest first; a local model runs alone, this session idle until its result lands (the project's GPU rule, e.g. dp-forge `CLAUDE.md` rule 4). Expected answers stay in `02-design.md`.
-Pass per scenario: the expected part (or `complete` / `STOP`), only the router, that part and the refs its row lists opened, no stall, guess, double answer or dead reference.
+Format and scenarios: `<skill dir>/refs/scenarios.md`. Models: Haiku for every target; a local model only where `02-design.md` § Proof plan names it — it runs alone, this session idle until its result lands (the project's GPU rule, e.g. dp-forge `CLAUDE.md` rule 4). Expected answers stay in `02-design.md`. A `--doc` target: S6 only.
+Pass per scenario: the expected calls and part (or `section`, `complete` / `STOP`), only the router and the files the state line names opened, no stall, guess, double answer or dead reference.
 
 ## 3. md check
 

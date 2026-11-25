@@ -8,7 +8,7 @@ Input: `02-design.md` § Proof plan, `03-build.md`, `05-review.md`. Output: `06-
 
 - Run gap: the owner confirms that no run of the target, or of anything linking it, is in flight in a linked project — a session sees only this machine.
 - Local model: the project's GPU rule (dp-forge `CLAUDE.md` rule 4) — one consumer at a time; this session stays idle during the run, waiting with a Monitor until-loop on the transcript file, never polling the model server.
-- Proof project: loads the branch's target and no live link (dp-forge command: a scratch consumer linked to the worktree with its `dp-forge link`). A personal skill `~/.claude/skills/<name>` shadows a project one: repointing it for the run changes every session on the machine → owner go, recorded.
+- Proof project: one per run — two proofs never share one (the transcript pick below relies on it); loads the branch's target and no live link (dp-forge command: a scratch consumer linked to the worktree with its `dp-forge link`). A personal skill `~/.claude/skills/<name>` shadows a project one: repointing it for the run changes every session on the machine → owner go, recorded.
 
 ## 2. One run per model, serial
 
@@ -19,14 +19,16 @@ tmux send-keys -t "$S" "claude --model <model> <flags, e.g. --settings <local-mo
 tmux send-keys -t "$S" "/<name> <real input>" Enter
 ```
 
-1. Transcript = the newest `*.jsonl` in the `~/.claude/projects/` dir whose name ends with the proof project's basename, modified after the start: `ls -t ~/.claude/projects/*<basename>/*.jsonl | head -1`.
-2. Wait until the transcript shows a Read of the trigger part (§ Proof plan) and at least one later tool call.
-3. Force the compaction: `tmux send-keys -t "$S" Escape`; then `/compact` + Enter; wait for a `"subtype":"compact_boundary"` line; then `continue` + Enter.
-4. Let it run until it has read a part after the boundary — through the next part transition where it can; then `Escape` and `/exit`, unless the run should finish.
-5. Expected part = what the router's rules give over the proof project's disk at the boundary (the run record, then the artifact checks).
-6. `<CS> trace <transcript> --workdir <workdir> --expect <part> [--done <part>]… > <workdir>/06-trace-<model>.txt` — exit 0 = pass: the router came back whole, the first part touched after the boundary is the expected one, no done part is touched. Exit 3 = fail: fix (glue or boundary → phases 03–05), run again.
+1. Transcript = the newest `*.jsonl` of the proof project that holds the invocation: `grep -l '<command-name>/<name></command-name>' $(ls -t ~/.claude/projects/*<basename>/*.jsonl) | head -1` (a caller-scoped target: the caller's name).
+2. Seed: wait until the transcript shows the `--start` call's result, then `Escape`. Put in the seed of `02-design.md` § Proof plan: the artifacts of parts 1…k−1, and `printf 'part %s done\n' 1 … k-1 >> <record>` (loop rows: `part <j> done phase <p>`). Check from the proof project: the state command prints `part k`.
+3. `continue` + Enter; wait for a Read of part k and one later tool call. Force the compaction: `Escape`; `/compact` + Enter; wait for a `"subtype":"compact_boundary"` line; `continue` + Enter.
+4. Let it run until it has read a part after the boundary; then `Escape` and `/exit`.
+5. Expected part = k (what the state command printed at the boundary).
+6. `<CS> trace <transcript> --workdir <workdir> --expect <part> [--done <part>]… [--router-name <caller>] > <workdir>/06-trace-<model>.txt` — exit 0 = pass: the router came back whole, the first part touched after the boundary is the expected one, no done part is touched. Exit 3 = fail: fix (glue or boundary → phases 03–05), run again. `--router-name`: the caller-scoped proof (e.g. `dpf.phase`). `restore` lines list files the harness put back after the boundary; a `warn: done part restored` is recorded in `06-proof.md`, not a fail.
 
-A run that cannot happen now (no real input, model server down): offline proof only; the change stays on its branch; the pending run is a finding naming the branch head — the merge waits for it.
+Matrix: one run per model in `02-design.md` § Proof plan, serial.
+
+A run that cannot happen now (no real input, model server down): offline proof only; the change stays on its branch; the pending run is a finding naming the branch head — the merge waits for it. A `--doc` target has no resume and no live run: its proof is the phase 05 S6 lookups (one per citing reader form, Haiku), the reader suites, and the importer's later proof; it merges before the importer's split.
 
 ## 3. Impact trace
 

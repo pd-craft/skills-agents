@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """check-split.py — the deterministic half of the dp-split-skill skill.
 
-init · state · refs · build · verify · trace. Python 3 stdlib only.
+init [--doc] · state · refs · build · verify · trace [--router-name]. Python 3 stdlib only.
 Exit codes: 0 done/pass (warnings allowed) · 3 findings (verify FAIL, failed trace) · 2 usage or infrastructure error.
 """
 import argparse
 import collections
 import datetime
+import functools
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -15,10 +17,10 @@ import shutil
 import subprocess
 import sys
 
-SCHEMA = r"""coverage.json schema (version 1):
+SCHEMA = r"""coverage.json schema (version 2):
 
 {
-  "schema": 1,
+  "schema": 2,
   "root": "<absolute dir: the worktree or checkout root>",
   "layout": {
     "router": "<root-relative router path = the target's path in root>",
@@ -31,15 +33,23 @@ SCHEMA = r"""coverage.json schema (version 1):
   "files": [{"path": "<root-relative>", "role": "router|part|ref",
              "items": [{"block": "<id>"}, {"block": "<id>", "dup": true}, {"glue": "<workdir-relative glue file>"}]}],
   "incoming": [{"from": "<file:line>", "kind": "heading|path", "target": "<root-relative>", "heading": "<exact line, kind heading only>"}],
-  "allow": {"router_max_chars": 8000, "router_warn_chars": 6000, "read_budget_bytes": 15000, "part_warn_bytes": 12000}
+  "allow": {"router_max_bytes": 5000, "router_warn_bytes": 4500, "read_budget_bytes": 15000, "part_warn_bytes": 12000},
+  "table": {"path": "<root-relative parts.tsv>", "script": "<root-relative shipped split-state.py>", "name": "<invoked name>",
+            "record": "git:<file>" | null, "locate": "<command>" | null,
+            "loops": [{"first": 4, "last": 6, "phases": "<command>"}],
+            "rows": [{"part": "<root-relative>", "refs": ["<root-relative>"], "check": "<command>"}]},
+  "transforms": [{"line": 78, "kind": "import-to-ref", "refs": ["<root-relative>"]}]
 }
 
 - There is exactly one `router` file, and its path equals `layout.router`.
 - `blocks` use the line numbers of `00-original.md` and must not include frontmatter lines.
 - `allow` and `incoming` are optional (`allow` falls back to the defaults, `incoming` to `[]`), and `frontmatter_add` defaults to `[]`.
+- `table` is required for kind skill or command and absent (null) for kind doc; rows are numbered by their order; no TAB or
+  newline in any table string. Build renders it to `table.path` and installs `table.script` (the canonical split-state.py).
+- A transform's block is exactly its one `@` line and sits in no file; its refs replace it in the table rows.
 """
 
-ALLOW = {"router_max_chars": 8000, "router_warn_chars": 6000, "read_budget_bytes": 15000, "part_warn_bytes": 12000}
+ALLOW = {"router_max_bytes": 5000, "router_warn_bytes": 4500, "read_budget_bytes": 15000, "part_warn_bytes": 12000}
 ORIG = "00-original.md"
 HEAD = re.compile(r"^(#{1,4}) (.+)$")
 SUBST = [r"\$ARGUMENTS\b", r"\$ARGUMENTS\[\d+\]", r"\$\d+(?!\w)", r"\$\{CLAUDE_[A-Z_]+\}", r"!`", r"```!"]
@@ -60,6 +70,13 @@ LABEL = re.compile(r"^(.*?\d[\w.]*)\s*(?: [—–-] |: )")
 REFS_MAX = 200000
 PHASE_FILES = {"01": "01-inventory.md", "02": "02-design.md", "03": "03-build.md", "04": "04-verify.md",
                "05": "05-review.md", "06": "06-prove.md"}
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATE_SCRIPT = "split-state.py"
+IMPORT_CLAUSE = re.compile(r"(?i)auto-imported|already inlined|\bdo not\b[^.]*\b(read|cat)\b[^.]*\b(import|inlin)")
+VERBATIM_INPUT = re.compile(r"(?i)\b(verbatim|exact(ly)?|as typed|unchanged|literal(ly)?)\b")
+ARGS_ONLY = re.compile(r"\$ARGUMENTS\b(?!\[)")
+TAG = re.compile(r"<(/?)([A-Za-z][\w:-]*)(?:\s[^<>]*)?>")
+RESTORE_TYPES = ("file", "compact_file_reference", "already_read_file")
 Ctx = collections.namedtuple("Ctx", "wd cov orig fm_end blocks glue measure")
 
 
@@ -176,7 +193,12 @@ def find_fm_end(lines):
     return end
 
 
-def target_kind(given, real):
+def target_kind(given, real, doc=False):
+    if doc:
+        plain = real.endswith(".md") and "SKILL.md" not in (os.path.basename(given), os.path.basename(real)) and not any(
+            "commands" in p.split(os.sep)[:-1] for p in (given, real))
+        need(plain, "--doc is for a plain .md a target imports, not a skill or command")
+        return "doc"
     if "SKILL.md" in (os.path.basename(given), os.path.basename(real)):
         return "skill"
     for p in (given, real):
@@ -228,6 +250,8 @@ def list_items(rest):
 def target_name(kind, given, real, lines, fm_end):
     if kind == "command":
         return command_name(given, real)
+    if kind == "doc":
+        return os.path.splitext(os.path.basename(real))[0]
     return fm_value(lines, fm_end, "name") or os.path.basename(os.path.dirname(real))
 
 
@@ -271,7 +295,8 @@ def measure(data, lines, fm_end):
         "fm_end": fm_end, "lines": len(lines), "body_chars": len(dec(body)), "body_bytes": len(body),
         "sections": sections(lines, fm_end),
         "substitution": subst_hits(lines, arg_names(lines, fm_end)),
-        "imports": [entry(n, l) for n, l in enumerate(lines, 1) if IMPORT.match(l)],
+        "imports": [entry(n, l, path=l.strip()[1:]) for n, l in enumerate(lines, 1) if IMPORT.match(l)],
+        "import_clauses": [entry(n, l) for n, l in enumerate(lines, 1) if IMPORT_CLAUSE.search(l)],
         "file_relative": file_relative(lines),
         "relative_wording": [entry(n, l, word=w) for n, l in unfenced(lines, fm_end)
                              for w in dict.fromkeys(m.group(1).lower() for m in REL_WORD.finditer(l))],
@@ -343,7 +368,7 @@ def claim(repo, real, new):
 
 def target_record(a, given, real, data, lines):
     fm_end = find_fm_end(lines)
-    kind = target_kind(given, real)
+    kind = target_kind(given, real, a.doc)
     top = git_toplevel(os.path.dirname(real))
     body = b"".join(lines_of(data)[fm_end:])
     return {"schema": 1, "path": given, "realpath": real, "kind": kind,
@@ -358,7 +383,7 @@ def cmd_init(a):
     given = target_path(a.target, repo)
     real = os.path.realpath(given)
     need(os.path.isfile(real), f"not found: {a.target}")
-    target_kind(given, real)
+    target_kind(given, real, a.doc)
     data = read_bytes(real)
     lines = text_lines(data)
     rec = target_record(a, given, real, data, lines)
@@ -377,9 +402,11 @@ def check_shape(cov):
     need(isinstance(cov, dict), "coverage.json: not a JSON object")
     for key, typ in (("schema", int), ("root", str), ("layout", dict), ("blocks", list), ("files", list)):
         need(isinstance(cov.get(key), typ), f"coverage.json: '{key}' missing or not {typ.__name__}")
-    need(cov["schema"] == 1, "coverage.json: schema must be 1")
+    need(cov["schema"] == 2, f"coverage.json: schema {cov['schema']} → phase 03 writes schema 2 now (table, transforms, "
+         "byte budgets) — rebuild it")
     cov.setdefault("frontmatter_add", [])
     cov.setdefault("incoming", [])
+    check_v2(cov)
     cov["allow"] = {**ALLOW, **cov.get("allow", {})}
     need(all(isinstance(s, str) for s in cov["frontmatter_add"]), "coverage.json: frontmatter_add must be strings")
     check_layout(cov["layout"])
@@ -401,6 +428,48 @@ def check_layout(lay):
     need(isinstance(pp, list) and all(isinstance(p, dict) and isinstance(p.get("prefix"), str)
                                       and isinstance(p.get("base"), str) for p in pp),
          "coverage.json: layout.pointer_prefixes must be a list of {prefix, base}")
+
+
+def check_v2(cov):
+    """Schema 2: byte budgets, the part table, transforms."""
+    cov.setdefault("transforms", [])
+    cov.setdefault("table", None)
+    need(not {"router_max_chars", "router_warn_chars"} & set(cov.get("allow", {})),
+         "coverage.json: allow.router_*_chars → router_max_bytes / router_warn_bytes")
+    check_table_shape(cov["table"])
+    check_transforms(cov["transforms"])
+
+
+def flat_strings(x):
+    if isinstance(x, str):
+        yield x
+    elif isinstance(x, (list, dict)):
+        for v in x.values() if isinstance(x, dict) else x:
+            yield from flat_strings(v)
+
+
+def check_table_shape(t):
+    if t is None:
+        return
+    need(isinstance(t, dict) and all(isinstance(t.get(k), str) for k in ("path", "script", "name"))
+         and all(t.get(k) is None or isinstance(t[k], str) for k in ("record", "locate")),
+         "coverage.json: table needs path, script, name strings; record, locate a string or null")
+    t.setdefault("loops", [])
+    need(isinstance(t["loops"], list) and all(isinstance(lp, dict) and isinstance(lp.get("first"), int)
+                                              and isinstance(lp.get("last"), int) and isinstance(lp.get("phases"), str)
+                                              for lp in t["loops"]), "coverage.json: table.loops items are {first, last, phases}")
+    need(isinstance(t.get("rows"), list) and all(isinstance(r, dict) and isinstance(r.get("part"), str)
+                                                 and isinstance(r.get("check"), str) and isinstance(r.get("refs"), list)
+                                                 and all(isinstance(x, str) for x in r["refs"]) for r in t["rows"]),
+         "coverage.json: table.rows items are {part, refs: [path], check}")
+    need(not any(c in v for v in flat_strings(t) for c in "\t\n"), "coverage.json: a table string holds a TAB or newline")
+
+
+def check_transforms(trs):
+    need(isinstance(trs, list) and all(isinstance(x, dict) and isinstance(x.get("line"), int)
+                                       and x.get("kind") == "import-to-ref" and isinstance(x.get("refs"), list)
+                                       and all(isinstance(r, str) for r in x["refs"]) for x in trs),
+         "coverage.json: transforms items are {line, kind: import-to-ref, refs: [path]}")
 
 
 def check_file(f):
@@ -425,6 +494,9 @@ def check_refs(cov, fm_end, n):
     need(len(routers) == 1 and routers[0]["path"] == cov["layout"]["router"],
          "coverage.json: exactly one router file, its path = layout.router")
     need(fm_end > 0 or not cov["frontmatter_add"], "coverage.json: frontmatter_add needs a frontmatter")
+    singles = {s for s, e in blocks.values() if s == e}
+    bad = [x["line"] for x in cov["transforms"] if x["line"] not in singles]
+    need(not bad, f"coverage.json: transform line {bad[0] if bad else ''} is not a 1-line block of its own")
     return blocks
 
 
@@ -435,13 +507,18 @@ def check_paths(cov):
     need(os.path.isabs(root), f"coverage.json: root {root} is not absolute")
     need(os.path.realpath(root) == root, f"coverage.json: root {root} is reached through a symlink — give the "
          "real path of a worktree of the target's own repo")
-    for f in cov["files"]:
-        full = os.path.normpath(os.path.join(root, f["path"]))
-        need(not os.path.isabs(f["path"]) and os.path.commonpath([root, full]) == root,
-             f"coverage.json: path {f['path']} is absolute or outside root")
-        real = os.path.realpath(full)
-        need(os.path.commonpath([root, real]) == root, f"coverage.json: {f['path']} resolves outside root through "
-             f"a symlink ({real}) — build in a worktree of the target's own repo")
+    t = cov["table"] or {}
+    for rel in [f["path"] for f in cov["files"]] + [t[k] for k in ("path", "script") if k in t]:
+        under_root(root, rel)
+
+
+def under_root(root, rel):
+    full = os.path.normpath(os.path.join(root, rel))
+    need(not os.path.isabs(rel) and os.path.commonpath([root, full]) == root,
+         f"coverage.json: path {rel} is absolute or outside root")
+    real = os.path.realpath(full)
+    need(os.path.commonpath([root, real]) == root, f"coverage.json: {rel} resolves outside root through "
+         f"a symlink ({real}) — build in a worktree of the target's own repo")
 
 
 def load_glue(wd, cov):
@@ -505,6 +582,45 @@ def size_line(f, data):
     return f"{f['path']} {len(data)} bytes {len(dec(data))} chars {f['role']}"
 
 
+def read_or_none(path):
+    try:
+        return read_bytes(path)
+    except OSError:
+        return None
+
+
+def transformed(ctx):
+    """The ids of the blocks a transform replaces: they sit in no file."""
+    lines = {x["line"] for x in ctx.cov["transforms"]}
+    return {i for i, (s, _) in ctx.blocks.items() if s in lines}
+
+
+def render_table(ctx):
+    t = ctx.cov["table"]
+    tdir = os.path.dirname(full_path(ctx, t["path"]))
+    rel = lambda p: os.path.relpath(full_path(ctx, p), tdir).replace(os.sep, "/")  # noqa: E731
+    head = [f"# split-state table — /{t['name']}; written by check-split.py build from coverage.json: never edit by hand"]
+    head += [f"{k}\t{t[k]}" for k in ("name", "record", "locate") if t.get(k)]
+    head += [f"loop\t{lp['first']}\t{lp['last']}\t{lp['phases']}" for lp in t["loops"]]
+    rows = [f"{n}\t{rel(r['part'])}\t{','.join(rel(x) for x in r['refs']) or '-'}\t{r['check']}"
+            for n, r in enumerate(t["rows"], 1)]
+    return "".join(line + "\n" for line in head + rows).encode()
+
+
+def canonical_script():
+    return read_bytes(os.path.join(HERE, STATE_SCRIPT))
+
+
+@functools.lru_cache(maxsize=None)
+def state_module():
+    spec = importlib.util.spec_from_file_location("split_state", os.path.join(HERE, STATE_SCRIPT))
+    need(spec is not None and spec.loader is not None, f"cannot load {STATE_SCRIPT}")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 # ---------- build ----------
 
 def cmd_build(a):
@@ -515,17 +631,44 @@ def cmd_build(a):
         need(hit is None, f"build waits for phases 01–02: {hit[1] if hit else ''} — run state")
     out = [(f, compose(ctx, f)) for f in ctx.cov["files"]]
     done = {os.path.normpath(p) for p in built_log(ctx.wd)}
-    clash = [f["path"] for f, _ in out if f["role"] != "router" and os.path.normpath(f["path"]) not in done
-             and os.path.lexists(full_path(ctx, f["path"]))]
+    extra = table_outputs(ctx, done)
+    clash = clashes(ctx, [f["path"] for f, _ in out if f["role"] != "router"] + [r for r, _, k in extra if k == "table"], done)
     need(not clash, f"would overwrite a file no build wrote: {', '.join(clash)} — pick another name (phase 02)")
-    log = sorted(done | {os.path.normpath(f["path"]) for f, _ in out})
-    write_bytes(os.path.join(ctx.wd, BUILT), "".join(p + "\n" for p in log).encode())
+    wrote = {os.path.normpath(f["path"]) for f, _ in out} | {os.path.normpath(r) for r, d, _ in extra if d is not None}
+    write_bytes(os.path.join(ctx.wd, BUILT), "".join(p + "\n" for p in sorted(done | wrote)).encode())
     router = next(data for f, data in out if f["role"] == "router")
     write_bytes(os.path.join(ctx.wd, ROUTER_SUM), (hashlib.sha256(router).hexdigest() + "\n").encode())
     for f, data in out:
         write_bytes(full_path(ctx, f["path"]), data)
         print("wrote " + size_line(f, data))
+    write_extra(ctx, extra)
     return 0
+
+
+def clashes(ctx, paths, done):
+    return [p for p in paths if os.path.normpath(p) not in done and os.path.lexists(full_path(ctx, p))]
+
+
+def table_outputs(ctx, done):
+    """[(rel, bytes or None = kept, role)] for the part table (always rendered) and the shipped state script."""
+    t = ctx.cov["table"]
+    if not t:
+        return []
+    canon, rel = canonical_script(), t["script"]
+    have = read_or_none(full_path(ctx, rel))
+    need(have in (None, canon) or os.path.normpath(rel) in done,
+         f"{rel} differs from the canonical split-state.py and no build of this work dir wrote it — update it in its "
+         "own commit (every router shares it), then build")
+    return [(t["path"], render_table(ctx), "table"), (rel, None if have == canon else canon, "script")]
+
+
+def write_extra(ctx, extra):
+    for rel, data, role in extra:
+        if data is None:
+            print(f"kept {rel} {role}")
+            continue
+        write_bytes(full_path(ctx, rel), data)
+        print(f"wrote {rel} {len(data)} bytes {role}")
 
 
 def built_log(wd):
@@ -573,7 +716,15 @@ def v1(ctx):
             la, lb = lines_of(data), lines_of(exp)
             n = next((i for i, (x, y) in enumerate(zip(la, lb), 1) if x != y), min(len(la), len(lb)) + 1)
             out.append(f"FAIL V1 {f['path']}:{n}: differs from its composition — rebuild")
-    return out
+    return out + v1_table(ctx)
+
+
+def v1_table(ctx):
+    t = ctx.cov["table"]
+    data = read_or_none(full_path(ctx, t["path"])) if t else b""
+    if data is None:
+        return [f"FAIL V1 {t['path']}: missing — run build"]
+    return [f"FAIL V1 {t['path']}: differs from coverage.json table — rebuild"] if t and data != render_table(ctx) else []
 
 
 def v2(ctx):
@@ -593,7 +744,9 @@ def v2(ctx):
 
 def v3(ctx):
     uses = collections.Counter(it["block"] for f in ctx.cov["files"] for it in block_items(f) if not it.get("dup"))
-    out = [f"FAIL V3 coverage.json: block {i} unused" for i in ctx.blocks if uses[i] == 0]
+    tr, placed_ids = transformed(ctx), {it["block"] for f in ctx.cov["files"] for it in block_items(f)}
+    out = [f"FAIL V3 coverage.json: block {i} unused" for i in ctx.blocks if uses[i] == 0 and i not in tr]
+    out += [f"FAIL V3 coverage.json: block {i} is a transform: it sits in no file" for i in sorted(tr & placed_ids)]
     out += [f"FAIL V3 coverage.json: block {i} used {c} times" for i, c in uses.items() if c > 1]
     hm = home(ctx)
     for f in ctx.cov["files"]:
@@ -619,7 +772,9 @@ def fm_skip(ctx, f):
 
 
 def v4(ctx):
-    expected = collections.Counter(norm(t) for _, t in body_numbered(ctx) if t.strip())
+    skip = {n for i in transformed(ctx) for n in range(ctx.blocks[i][0], ctx.blocks[i][1] + 1)}
+    body = [(n, t) for n, t in body_numbered(ctx) if n not in skip]
+    expected = collections.Counter(norm(t) for _, t in body if t.strip())
     actual, rows = collections.Counter(), []
     for f in ctx.cov["files"]:
         data = disk(ctx, f)
@@ -629,7 +784,7 @@ def v4(ctx):
         actual.subtract(placed(ctx, f))
     actual = +actual
     lost, added = expected - actual, actual - expected
-    out = [f"FAIL V4 {ORIG}: LOST {n}: {t.rstrip()[:120]}" for n, t in body_numbered(ctx) if take(lost, t)]
+    out = [f"FAIL V4 {ORIG}: LOST {n}: {t.rstrip()[:120]}" for n, t in body if take(lost, t)]
     return out[:40] + [f"FAIL V4 {p}: ADDED: {l[:120]}" for p, l in rows if take(added, l)][:40]
 
 
@@ -664,20 +819,50 @@ def v6(ctx):
     for f in ctx.cov["files"]:
         data = compose(ctx, f)
         if f["role"] == "router":
-            body = dec(data[len(frontmatter(ctx)):])
-            out += budget(f, len(body), "chars", al["router_max_chars"], al["router_warn_chars"])
+            k = import_bytes(ctx, f)
+            unit = f"bytes (frontmatter and {k} bytes of @ imports included)"
+            out += budget(f, len(data) + k, unit, al["router_max_bytes"], al["router_warn_bytes"])
         else:
             out += budget(f, len(data), "bytes", al["read_budget_bytes"], al["part_warn_bytes"])
     return out
 
 
+def import_lines(ctx, f):
+    """(original line, token) of every @ line in a file's blocks, dup items included."""
+    nums = [n for it in block_items(f) for n in range(ctx.blocks[it["block"]][0], ctx.blocks[it["block"]][1] + 1)]
+    return [(n, dec(ctx.orig[n - 1]).strip()[1:]) for n in nums if IMPORT.match(dec(ctx.orig[n - 1]))]
+
+
+def import_file(ctx, token):
+    """The file an @ token names: ~ → home; else from root, else from the router's dir; None when missing."""
+    rdir = os.path.dirname(full_path(ctx, ctx.cov["layout"]["router"]))
+    cands = [os.path.expanduser(token)] if token.startswith("~") else [os.path.join(ctx.cov["root"], token),
+                                                                         os.path.join(rdir, token)]
+    return next((p for p in cands if os.path.isfile(p)), None)
+
+
+def import_bytes(ctx, f):
+    return sum(os.path.getsize(p) for p in [import_file(ctx, t) for _, t in import_lines(ctx, f)] if p)
+
+
 def v7(ctx):
     hm, out = home(ctx), []
+    router_args = any(ARGS_ONLY.search(l) for l in text_lines(compose(ctx, router_file(ctx))))
     for e in ctx.measure.get("substitution", []):
         f = hm.get(block_of(ctx, e["line"]))
         if f is not None and f["role"] != "router":
-            out.append(f"FAIL V7 {f['path']}: substitution line {e['line']} outside the router: {e['text'][:80]}")
+            out.append(v7_line(ctx, f, e, router_args))
     return out + glue_subst(ctx)
+
+
+def v7_line(ctx, f, e, router_args):
+    """A part line whose only substitution form is a plain $ARGUMENTS mention, while the router shows the input: WARN."""
+    text = dec(ctx.orig[e["line"] - 1]).rstrip("\r\n")
+    others = [re.compile(p) for p in SUBST[1:] + [rf"\${re.escape(a)}\b" for a in arg_names(text_lines(b"".join(ctx.orig)), ctx.fm_end)]]
+    if router_args and ARGS_ONLY.search(text) and not VERBATIM_INPUT.search(text) and not any(p.search(text) for p in others):
+        return (f"WARN V7 {f['path']}: line {e['line']} mentions $ARGUMENTS outside the router — a part shows the literal "
+                "text; accept when it means the input the router shows")
+    return f"FAIL V7 {f['path']}: substitution line {e['line']} outside the router: {e['text'][:80]}"
 
 
 def glue_subst(ctx):
@@ -685,7 +870,7 @@ def glue_subst(ctx):
     never carries ${CLAUDE_…} either (it does not expand in a file the model Reads), nor a command's router."""
     args = arg_names(text_lines(b"".join(ctx.orig)), ctx.fm_end)
     every = [re.compile(p) for p in SUBST + [rf"\${re.escape(a)}\b" for a in args]]
-    command = load_json(os.path.join(ctx.wd, "00-target.json")).get("kind") == "command"
+    command = load_json(os.path.join(ctx.wd, "00-target.json")).get("kind") != "skill"
     in_router = every if command else [p for p in every if "CLAUDE_" not in p.pattern]
     seen, out = set(), []
     for f in ctx.cov["files"]:
@@ -722,19 +907,23 @@ def v9(ctx):
 
 
 def orphans(ctx):
-    named = {p for _, _, p in pointer_hits(ctx, disk(ctx, router_file(ctx)) or b"")}
+    """A part no table row names (no table, a --doc: no router pointer); a ref no row, transform or pointer names."""
+    rows = (ctx.cov["table"] or {}).get("rows")
     every = {p for f in ctx.cov["files"] for _, _, p in pointer_hits(ctx, disk(ctx, f) or b"")}
-    out = []
-    for f in ctx.cov["files"]:
-        full = full_path(ctx, f["path"])
-        if (f["role"] == "part" and full not in named) or (f["role"] == "ref" and full not in every):
-            out.append(f"FAIL V9 {f['path']}: orphan — no {'router ' if f['role'] == 'part' else ''}pointer names it")
-    return out
+    every |= {full_path(ctx, x) for r in rows or [] for x in r["refs"]}
+    every |= {full_path(ctx, x) for tr in ctx.cov["transforms"] for x in tr["refs"]}
+    by_row = rows is not None
+    named = ({full_path(ctx, r["part"]) for r in rows or []} if by_row
+             else {p for _, _, p in pointer_hits(ctx, disk(ctx, router_file(ctx)) or b"")})
+    who = {"part": "table row" if by_row else "router pointer", "ref": "pointer, table row or transform"}
+    return [f"FAIL V9 {f['path']}: orphan — no {who[f['role']]} names it" for f in ctx.cov["files"]
+            if f["role"] in who and full_path(ctx, f["path"]) not in (named if f["role"] == "part" else every)]
 
 
 def strays(ctx):
     """A file an earlier build of this work dir wrote that coverage.json no longer lists; a pre-existing file never is."""
-    known = {os.path.normpath(f["path"]) for f in ctx.cov["files"]}
+    t = ctx.cov["table"] or {}
+    known = {os.path.normpath(f["path"]) for f in ctx.cov["files"]} | {os.path.normpath(t[k]) for k in ("path", "script") if k in t}
     found = [p for p in built_log(ctx.wd) if os.path.normpath(p) not in known and os.path.isfile(full_path(ctx, p))]
     return [f"FAIL V9 {p}: stray — an earlier build wrote it, coverage.json no longer lists it" for p in found]
 
@@ -807,7 +996,101 @@ def v14(ctx):
     return out
 
 
-CHECKS = (v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14)
+def v15(ctx):
+    hm, router = home(ctx), router_file(ctx)
+    out = [f"FAIL V15 {f['path']}: @-import line {n} in a {f['role']} — it imports nothing there: keep it in the router "
+           "or transform it (phase 02 § 2)" for n, f in [(n, hm.get(block_of(ctx, n))) for n, _ in body_numbered(ctx)
+                                                          if IMPORT.match(dec(ctx.orig[n - 1]))] if f and f["role"] != "router"]
+    out += [f"FAIL V15 {router['path']}: @{t} (line {n}) resolves to no file" for n, t in import_lines(ctx, router)
+            if import_file(ctx, t) is None]
+    out += v15_transforms(ctx)
+    return out + [f"WARN V15 {ORIG}:{e['line']}: says not to Read an imported file — after a split or a compaction it "
+                  "blocks the read recovery needs: an owner text fix before the split (phase 01 § 4)"
+                  for e in ctx.measure.get("import_clauses", [])]
+
+
+def v15_transforms(ctx):
+    rows = (ctx.cov["table"] or {}).get("rows") or []
+    named = {os.path.normpath(x) for r in rows for x in r["refs"]}
+    out = []
+    for x in ctx.cov["transforms"]:
+        line = dec(ctx.orig[x["line"] - 1]) if x["line"] <= len(ctx.orig) else ""
+        out += [] if IMPORT.match(line) else [f"FAIL V15 coverage.json: transform line {x['line']} is not an @-import"]
+        out += [f"FAIL V15 coverage.json: transform line {x['line']} ref {r} is missing" for r in x["refs"]
+                if not os.path.isfile(full_path(ctx, r))]
+        out += [f"FAIL V15 coverage.json: transform line {x['line']} ref {r} is named by no table row" for r in x["refs"]
+                if os.path.normpath(r) not in named]
+    s = status(os.path.join(ctx.wd, "02-approval.md"))
+    unapproved = ctx.cov["transforms"] and s != "approved"
+    return out + ([f"FAIL V15 coverage.json: transforms need the owner's approval: 02-approval.md is {s}"] if unapproved else [])
+
+
+def v16(ctx):
+    kind, t = load_json(os.path.join(ctx.wd, "00-target.json")).get("kind"), ctx.cov["table"]
+    if kind == "doc":
+        return ["FAIL V16 coverage.json: a --doc target has no table"] if t else []
+    if not t:
+        return ["FAIL V16 coverage.json: no table — a split skill or command routes through split-state.py"]
+    return v16_files(ctx, t) + v16_rows(ctx, t) + v16_router(ctx, t)
+
+
+def v16_files(ctx, t):
+    out = [] if read_or_none(full_path(ctx, t["script"])) == canonical_script() else [
+        f"FAIL V16 {t['script']}: missing or differs from the canonical split-state.py — build"]
+    mod = state_module()
+    try:
+        mod.parse_table(full_path(ctx, t["path"]))
+    except mod.StateError as e:
+        out.append(f"FAIL V16 {t['path']}: {e}")
+    return out
+
+
+def v16_rows(ctx, t):
+    roles = {os.path.normpath(f["path"]): f["role"] for f in ctx.cov["files"]}
+    count = collections.Counter(os.path.normpath(r["part"]) for r in t["rows"])
+    out = [f"FAIL V16 coverage.json: part {p} in {k} rows" for p, k in count.items() if k > 1]
+    out += [f"FAIL V16 coverage.json: row {n} part {r['part']} is not a part file" for n, r in enumerate(t["rows"], 1)
+            if roles.get(os.path.normpath(r["part"])) != "part"]
+    return out + [f"FAIL V16 coverage.json: row {n} ref {x} is neither a ref file nor on disk"
+                  for n, r in enumerate(t["rows"], 1) for x in r["refs"]
+                  if roles.get(os.path.normpath(x)) != "ref" and not os.path.isfile(full_path(ctx, x))]
+
+
+def v16_router(ctx, t):
+    f = router_file(ctx)
+    data = compose(ctx, f)
+    named = {p for _, _, p in pointer_hits(ctx, data)}
+    return [f"FAIL V16 {f['path']}: names no {what}" for what, rel in (("table", t["path"]), ("state script", t["script"]))
+            if full_path(ctx, rel) not in named and rel not in dec(data)]
+
+
+def tag_events(lines):
+    """(tag, +1 open / -1 close) over unfenced lines, inline code spans and comments removed, self-closing skipped."""
+    for _, l in unfenced(lines, 0):
+        s = re.sub(r"`[^`]*`", "", re.sub(r"<!--.*?-->", "", l))
+        yield from ((m.group(2), -1 if m.group(1) else 1) for m in TAG.finditer(s) if not m.group(0).endswith("/>"))
+
+
+def tag_balance(lines):
+    c = collections.Counter()
+    for name, d in tag_events(lines):
+        c[name] += d
+    return c
+
+
+def v17(ctx):
+    body = [t.rstrip("\r\n") for _, t in body_numbered(ctx)]
+    orig = tag_balance(body)
+    ok = sorted({n for n, d in tag_events(body) if d < 0 and orig[n] == 0})
+    out = []
+    for f in ctx.cov["files"]:
+        bal = tag_balance(text_lines(compose(ctx, f)))
+        out += [f"WARN V17 {f['path']}: <{n}> opened and closed unbalanced ({bal[n]:+d}) — a cut through an XML element"
+                for n in ok if bal[n]]
+    return out
+
+
+CHECKS = (v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17)
 
 
 def run_verify(wd):
@@ -850,6 +1133,9 @@ def fp_hash(wd, raw, cov):
         h.update(f["path"].encode() + b"\0" + maybe(os.path.join(cov["root"], f["path"])))
     for g in sorted({it["glue"] for f in cov["files"] for it in f["items"] if "glue" in it}):
         h.update(g.encode() + b"\0" + maybe(os.path.join(wd, g)))
+    t = cov.get("table") or {}
+    for rel in [t[k] for k in ("path", "script") if t.get(k)]:
+        h.update(rel.encode() + b"\0" + maybe(os.path.join(cov["root"], rel)))
     return h.hexdigest()
 
 
@@ -1118,17 +1404,43 @@ def last2(path):
     return "/".join(path.replace(os.sep, "/").split("/")[-2:])
 
 
-def router_state(after, cov, tgt):
+def router_state(after, cov, tgt, name=None):
     router = cov["layout"]["router"]
     for _, e in after:
         att = e.get("attachment")
         skills = att.get("skills", []) if isinstance(att, dict) and att.get("type") == "invoked_skills" else []
         for s in skills:
-            path = str(s.get("path", ""))
-            name = tgt.get("name")
-            if path.endswith(router) or path.endswith(last2(router)) or s.get("name") == name or (name and path.endswith(":" + name)):
+            if skill_match(s, router, tgt.get("name"), name):
                 return "truncated" if TRUNC_MARK in str(s.get("content", "")) else "whole"
     return "absent"
+
+
+def skill_match(s, router, own, name):
+    """With --router-name: only that invoked command (a caller that imports or reads the router)."""
+    path = str(s.get("path", ""))
+    if name:
+        return s.get("name") == name or path.endswith(":" + name)
+    return (path.endswith(router) or path.endswith(last2(router)) or s.get("name") == own
+            or bool(own and path.endswith(":" + own)))
+
+
+def restored(after, cov):
+    """[(line, attachment type, path, role)] for each part or ref the harness put back after the boundary."""
+    files = [f for f in cov["files"] if f["role"] in ("part", "ref")]
+    out = []
+    for n, e in after:
+        att = e.get("attachment") if e.get("type") == "attachment" else None
+        if isinstance(att, dict) and att.get("type") in RESTORE_TYPES:
+            s = str(att.get("filename") or att.get("displayPath") or "")
+            out += [(n, att["type"], f["path"], f["role"]) for f in files if f["path"] in s or last2(f["path"]) in s]
+    return out
+
+
+def print_restores(after, cov, done):
+    for n, typ, path, role in restored(after, cov):
+        print(f"restore {n} {typ} {path} {role}")
+        if typ == "file" and role == "part" and any(part_match(d, path) for d in done):
+            print(f"warn: done part restored: {path} (line {n})")
 
 
 def search_string(item):
@@ -1177,8 +1489,9 @@ def cmd_trace(a):
     print(f"boundary: line {bn} trigger {(be.get('compactMetadata') or {}).get('trigger', '?')}")
     print(f"skipped: {bad} unparseable lines" if bad else "skipped: 0 unparseable lines")
     after = [(n, e) for n, e in entries if n > bn]
-    router = router_state(after, cov, tgt)
-    print(f"router: {router}")
+    router = router_state(after, cov, tgt, a.router_name)
+    print(f"router: {router}" + (f" (via {a.router_name})" if a.router_name else ""))
+    print_restores(after, cov, a.done)
     touched = touches(after, cov)
     for t in touched:
         print(f"touch {t[0]} {t[1]} {t[2]} {t[3]}")
@@ -1193,13 +1506,16 @@ def parser():
     p = argparse.ArgumentParser(prog="check-split.py", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("init", description="Start a work dir for ONE target (a SKILL.md or a .md under a commands/ dir): "
+    s = sub.add_parser("init", description="Start a work dir for ONE target (a SKILL.md, a .md under a commands/ dir, or "
+                       "with --doc a plain .md a target imports): "
                        "copy it to 00-original.md, write 00-target.json (kind, name, body size, verdict) and "
-                       "01-measure.json (outline, substitution lines, @-imports, file-relative references, relative wording).")
+                       "01-measure.json (outline, substitution lines, @-imports, do-not-Read import clauses, file-relative references, "
+                       "relative wording).")
     s.add_argument("target")
     s.add_argument("--repo")
     s.add_argument("--threshold", type=int, default=10000)
     s.add_argument("--new", action="store_true", help="abandon an unfinished work dir for the target")
+    s.add_argument("--doc", action="store_true", help="a plain .md that a target @-imports (split into an index + refs)")
     s.set_defaults(func=cmd_init)
     s = sub.add_parser("state", description="Find the target's work dir and decide the current phase from disk; "
                        "print {workdir, phase, read, reason, fingerprint}. Re-runs verify from phase 04 on. Looks in the "
@@ -1221,12 +1537,12 @@ def parser():
 
 def add_rest(sub):
     s = sub.add_parser("build", description="Compose every file of coverage.json from blocks of 00-original.md and glue "
-                       "files, byte-exact, and write it under root. Never deletes a file. Refuses (exit 2) before phases 01-02 are "
-                       "done, a file that resolves outside root through a symlink, and an existing file no build "
-                       "of this work dir wrote.")
+                       "files, byte-exact, write it under root, render the part table and install the canonical split-state.py. "
+                       "Never deletes a file. Refuses (exit 2) before phases 01-02 are done, a file that resolves outside root "
+                       "through a symlink, and an existing file (or a differing split-state.py) no build of this work dir wrote.")
     s.add_argument("workdir")
     s.set_defaults(func=cmd_build)
-    s = sub.add_parser("verify", description="Run checks V1-V14 over coverage.json and the built files; one line per "
+    s = sub.add_parser("verify", description="Run checks V1-V17 over coverage.json and the built files; one line per "
                        "finding, then sizes and a verdict line. Exit 3 on any FAIL.",
                        epilog=SCHEMA, formatter_class=argparse.RawDescriptionHelpFormatter)
     s.add_argument("workdir")
@@ -1237,6 +1553,7 @@ def add_rest(sub):
     s.add_argument("--workdir", required=True)
     s.add_argument("--expect", required=True)
     s.add_argument("--done", action="append", default=[])
+    s.add_argument("--router-name", help="the invoked command that imports or reads the router (e.g. dpf.phase)")
     s.set_defaults(func=cmd_trace)
 
 
