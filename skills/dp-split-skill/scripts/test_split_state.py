@@ -357,6 +357,11 @@ class TestStress(Base):
         self.assertEqual(self.st("--start"), (0, self.part(1)))
         self.assertEqual(len(self.lines()), 1)
 
+    def test_args_starting_with_dash(self):
+        self.table()
+        self.assertEqual(self.st("--start", "--args=--fix the plan"), (0, self.part(1)))
+        self.assertEqual(self.st("--start", "--args="), (0, self.part(1)))
+
     def test_d6_loop_with_no_phase_stops(self):
         rows = list(ROWS)
         self.table(rows, loops=[(3, 4, "true")])
