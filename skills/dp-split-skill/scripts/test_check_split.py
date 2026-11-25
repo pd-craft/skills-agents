@@ -4,6 +4,8 @@ python3 -m unittest discover -s scripts -p 'test_*.py'
 import importlib.util
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -42,13 +44,29 @@ TARGET = "skills/tiny/SKILL.md"
 
 def load_module():
     spec = importlib.util.spec_from_file_location("cs", CS)
+    assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-def run(*args):
-    return subprocess.run([sys.executable, CS, *args], capture_output=True, text=True)
+def run(*args, cwd=None, env=None):
+    return subprocess.run([sys.executable, CS, *args], capture_output=True, text=True, cwd=cwd,
+                          env={**os.environ, **(env or {})})
+
+
+def git(cwd, *args):
+    r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd,
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+def accept_warns(wd):
+    out = run("verify", wd).stdout
+    warns = [x for x in out.splitlines() if x.startswith("WARN")]
+    write(os.path.join(wd, "04-verify.txt"), out + "".join(f"accepted: {w} — fixture\n" for w in warns))
+    return warns
 
 
 def write(path, text):
@@ -159,6 +177,35 @@ class TestInit(Base):
         self.assertIn((13, "below"), [(e["line"], e["word"]) for e in m["relative_wording"]])
         self.assertEqual([e["line"] for e in m["sections"]], [6, 10, 15, 20])
 
+    def test_t1b_stamp_is_utc(self):
+        target = self.make(self.tmp)
+        r = run("init", target, "--repo", self.tmp, env={"TZ": "Etc/GMT-5"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        m = re.search(r"-(\d{8}-\d{4})$", out["workdir"])
+        assert m
+        stamp = m.group(1)
+        self.assertEqual(stamp, out["created"][:16].replace("-", "").replace("T", "-").replace(":", ""))
+
+    def test_t1c_relative_wording_once_per_line(self):
+        data = b"# T\n\nAs above, and above again.\n"
+        m = load_module().measure(data, data.decode().splitlines(), 0)
+        self.assertEqual([(e["line"], e["word"]) for e in m["relative_wording"]], [(3, "above")])
+
+    def test_t25_own_router_has_no_stray_expansion(self):
+        skill = os.path.dirname(HERE)
+        with open(os.path.join(skill, "SKILL.md"), "rb") as f:
+            data = f.read()
+        lines = data.decode().splitlines()
+        mod = load_module()
+        hits = mod.measure(data, lines, mod.find_fm_end(lines))["substitution"]
+        kinds = sorted(h["text"].split("(")[0].split(":")[0] for h in hits)
+        self.assertEqual(kinds, ["$ARGUMENTS", "Skill dir", "allowed-tools"], hits)
+        for dp, _, ns in os.walk(skill):
+            for n in [n for n in ns if n.endswith(".md")]:
+                with open(os.path.join(dp, n), encoding="utf8") as f:
+                    self.assertFalse("!`" in f.read(), os.path.join(dp, n))
+
     def test_t2_init_command(self):
         body = "".join(L[4:])
         for rel, name in ((".claude/commands/ns/foo.md", "ns:foo"), (".claude/commands/bar.md", "bar")):
@@ -257,6 +304,35 @@ class TestBuildVerify(Base):
         hits = load_module().subst_hits(lines)
         self.assertEqual([h["line"] for h in hits], [1, 2, 3])
 
+    def test_t10b_glue_substitution(self):
+        wd, cov = self.built()
+        write(os.path.join(wd, "glue", "rules.md"), read(os.path.join(wd, "glue", "rules.md"))
+              + "Drop lines: `awk '!/^part/ || $2 < k' rec`.\n")
+        write(os.path.join(wd, "glue", "h1.md"), "<!-- part 1 -->\nRead with this part: ${CLAUDE_SKILL_DIR}/parts/02-beta.md.\n")
+        v = self.rebuild_verify(wd, cov)
+        self.assertEqual(v.returncode, 3, v.stdout)
+        self.assertRegex(v.stdout, r"FAIL V7 glue/rules\.md:\d+: .*substitution")
+        self.assertRegex(v.stdout, r"FAIL V7 glue/h1\.md:2: .*substitution")
+        write(os.path.join(wd, "glue", "rules.md"), read(os.path.join(wd, "glue", "rules.md")).replace("$2", "$(2)"))
+        write(os.path.join(wd, "glue", "h1.md"), "<!-- part 1 -->\n")
+        v = self.rebuild_verify(wd, cov)
+        self.assertEqual(v.returncode, 0, v.stdout)
+
+    def test_t10c_v2_blocks(self):
+        wd, cov = self.built()
+        cases = [([{"id": "B1", "start": 5, "end": 8}], r"FAIL V2 .*gap at lines 9–9"),
+                 ([{"id": "B1", "start": 5, "end": 10}], r"FAIL V2 .*block H1 overlaps lines 10–10"),
+                 ([{"id": "B1", "start": 5, "end": 9}, {"id": "B1", "start": 5, "end": 9}], r"FAIL V2 .*duplicate block id B1"),
+                 ([{"id": "B1", "start": 5, "end": 9}, {"id": "B4", "start": 20, "end": 21}], r"FAIL V2 .*gap at lines 22–22 \(body end\)")]
+        for repl, rx in cases:
+            c = json.loads(json.dumps(cov))
+            ids = {b["id"] for b in repl}
+            c["blocks"] = [b for b in c["blocks"] if b["id"] not in ids] + repl
+            save_cov(wd, c)
+            v = run("verify", wd)
+            self.assertEqual(v.returncode, 3, (repl, v.stdout))
+            self.assertRegex(v.stdout, rx)
+
     def test_t11_unresolved_pointer(self):
         wd, cov = self.built()
         write(os.path.join(wd, "glue", "see.md"), "See ${CLAUDE_SKILL_DIR}/parts/03-gamma.md.\n")
@@ -272,9 +348,23 @@ class TestBuildVerify(Base):
                                     {"block": "H1", "dup": True}, {"block": "H2", "dup": True}, {"block": "B4"}]
         v = self.rebuild_verify(wd, cov)
         self.assertRegex(v.stdout, r"FAIL V9 .*02-beta\.md.*orphan|FAIL V9 .*orphan.*02-beta\.md")
-        write(os.path.join(self.tmp, "skills/tiny/parts/99-old.md"), "old\n")
-        v = run("verify", wd)
-        self.assertRegex(v.stdout, r"FAIL V9 .*99-old\.md")
+
+    def test_t12b_strays_only_from_an_earlier_build(self):
+        wd, cov = self.built()
+        write(os.path.join(self.tmp, "skills/tiny/parts/99-old.md"), "pre-existing\n")
+        write(os.path.join(self.tmp, "skills/tiny/refs/ornith.md"), "pre-existing\n")
+        cov["layout"]["refs_dir"] = "skills/tiny/refs"
+        v = self.rebuild_verify(wd, cov)
+        self.assertNotIn("V9", v.stdout)
+        for name in ("rules.md", "ix2.md"):
+            p = os.path.join(wd, "glue", name)
+            write(p, read(p).replace("02-beta.md", "02-gamma.md"))
+        cov["files"][2]["path"] = "skills/tiny/parts/02-gamma.md"
+        v = self.rebuild_verify(wd, cov)
+        self.assertEqual(v.returncode, 3, v.stdout)
+        self.assertRegex(v.stdout, r"FAIL V9 skills/tiny/parts/02-beta\.md: stray")
+        self.assertNotIn("99-old", v.stdout)
+        self.assertNotIn("ornith", v.stdout)
 
     def test_t13_parts_under_commands(self):
         wd, _ = self.built(router=".claude/commands/tiny.md", base=".claude/commands/tiny",
@@ -285,8 +375,9 @@ class TestBuildVerify(Base):
         tmp = self.new_tmp()
         wd, _ = self.built(tmp, router=".claude/commands/tiny/SKILL.md", base=".claude/commands/tiny", sub="")
         v = run("verify", wd)
-        self.assertEqual(v.returncode, 0, v.stdout)
-        self.assertIn("WARN V9", v.stdout)
+        self.assertEqual(v.returncode, 3, v.stdout)
+        self.assertRegex(v.stdout, r"FAIL V9 .*commands")
+        self.assertNotIn("WARN V9", v.stdout)
 
     def test_t14_frontmatter(self):
         wd, cov = self.built()
@@ -408,14 +499,22 @@ class TestState(Base):
         rec("02-approval.md", "STATUS: pending-owner\n")
         s = st()
         self.assertEqual((s["phase"], s["reason"]), ("02", "owner approval pending"))
-        rec("02-approval.md", "STATUS: approved\n")
+        rec("02-approval.md", "STATUS: rejected\n")
+        self.assertEqual(st()["phase"], "02")
+        design = s["design"]
+        self.assertEqual(len(design), 64)
+        rec("02-approval.md", f"STATUS: approved\nDESIGN: {design}\n")
         self.assertEqual(st()["phase"], "03")
-        rec("03-build.md", "STATUS: done\n")
+        rec("03-build.md", f"STATUS: done\nDESIGN: {design}\n")
         cov = happy(tmp, wd)
         s = st()
         self.assertEqual(s["phase"], "04")
         self.assertIn("FAIL", s["reason"])
         self.assertEqual(run("build", wd).returncode, 0)
+        s = st()
+        self.assertEqual(s["phase"], "04")
+        self.assertIn("WARN not accepted", s["reason"])
+        accept_warns(wd)
         s = st()
         self.assertEqual(s["phase"], "05")
         self.assertEqual(len(s["fingerprint"]), 64)
@@ -429,9 +528,78 @@ class TestState(Base):
         self.assertEqual(self.rebuild_verify(wd, cov).returncode, 0)
         rec("05-review.md", f"STATUS: done\nFINGERPRINT: {st()['fingerprint']}\n")
         self.assertEqual(st()["phase"], "06")
+        rec("06-proof.md", "STATUS: partial\n")
+        self.assertEqual(st()["reason"], "live run pending")
         rec("06-proof.md", "STATUS: done\n")
         self.assertEqual(st()["phase"], "complete")
         self.init(tmp, target, "--threshold", "10")
+
+    def test_t26_state_from_worktree(self):
+        tmp = self.tmp
+        target = self.make(tmp)
+        git(tmp, "init", "-q")
+        git(tmp, "add", TARGET)
+        git(tmp, "commit", "-qm", "x")
+        r = run("init", target, "--threshold", "10", cwd=tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        wd = json.loads(r.stdout)["workdir"]
+        wt = os.path.join(tmp, ".claude", "worktrees", "w")
+        git(tmp, "worktree", "add", "-q", wt, "-b", "split/tiny")
+        for t in (target, TARGET):
+            r = run("state", t, cwd=wt)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(json.loads(r.stdout)["workdir"], wd, t)
+
+    def test_t27_target_drift(self):
+        tmp = self.tmp
+        target = self.make(tmp)
+        wd = self.init(tmp, target, "--threshold", "10")["workdir"]
+        write(target, TINY + "late edit\n")
+        s = self.state(tmp, target)
+        self.assertEqual(s["phase"], "stop")
+        self.assertIn("target changed", s["reason"])
+        write(target, TINY)
+        happy(tmp, wd)
+        self.assertEqual(run("build", wd).returncode, 0)
+        self.assertEqual(self.state(tmp, target)["phase"], "01")
+
+    def test_t28_two_open_dirs(self):
+        tmp = self.tmp
+        target = self.make(tmp)
+        wd = self.init(tmp, target, "--threshold", "10")["workdir"]
+        shutil.copytree(wd, wd + "-2")
+        s = self.state(tmp, target)
+        self.assertEqual(s["phase"], "stop")
+        self.assertIn(wd + "-2", s["reason"])
+        self.init(tmp, target, "--threshold", "10", "--new")
+        s = self.state(tmp, target)
+        self.assertEqual(s["phase"], "01")
+        self.assertNotIn(s["workdir"], (wd, wd + "-2"))
+
+    def test_t29_redesign_reopens_gate_and_build(self):
+        tmp = self.tmp
+        target = self.make(tmp)
+        wd = self.init(tmp, target, "--threshold", "10")["workdir"]
+        rec = lambda name, text: write(os.path.join(wd, name), text)  # noqa: E731
+        rec("01-inventory.md", "STATUS: done\nVERDICT: split\n")
+        rec("02-design.md", "STATUS: done\nparts: 2\n")
+        old = self.state(tmp, target)["design"]
+        rec("02-approval.md", f"STATUS: approved\nDESIGN: {old}\n")
+        rec("03-build.md", f"STATUS: done\nDESIGN: {old}\n")
+        happy(tmp, wd)
+        self.assertEqual(run("build", wd).returncode, 0)
+        accept_warns(wd)
+        self.assertEqual(self.state(tmp, target)["phase"], "05")
+        rec("02-design.md", "STATUS: partial\nparts: 3 — phase 04 needs a new boundary\n")
+        self.assertEqual(self.state(tmp, target)["phase"], "02")
+        rec("02-design.md", "STATUS: done\nparts: 3\n")
+        s = self.state(tmp, target)
+        self.assertEqual(s["phase"], "02")
+        self.assertIn("DESIGN", s["reason"])
+        rec("02-approval.md", f"STATUS: approved\nDESIGN: {s['design']}\n")
+        s = self.state(tmp, target)
+        self.assertEqual(s["phase"], "03")
+        self.assertIn("older design", s["reason"])
 
 
 def jsonl(path, entries):
@@ -446,11 +614,12 @@ def tool(name, inp, side=False):
 
 
 class TestTrace(Base):
-    def entries(self, first_touch=None, content="whole text", boundary=True, attach=True):
+    def entries(self, first_touch=None, content="whole text", boundary=True, attach=True,
+                skill=None):
         pre = [tool("Read", {"file_path": "/x/skills/tiny/parts/01-alpha.md"})]
         bnd = [{"type": "system", "subtype": "compact_boundary", "compactMetadata": {"trigger": "manual"}}]
-        att = [{"type": "attachment", "attachment": {"type": "invoked_skills", "skills": [
-            {"name": "tiny", "path": "/x/skills/tiny/SKILL.md", "content": content}]}}]
+        skill = skill or {"name": "tiny", "path": "projectSettings:tiny"}
+        att = [{"type": "attachment", "attachment": {"type": "invoked_skills", "skills": [{**skill, "content": content}]}}]
         post = [tool("Read", {"file_path": "/x/skills/tiny/parts/01-alpha.md"}, side=True),
                 tool("Bash", {"command": "sed -n '1,40p' /y/skills/tiny/parts/02-beta.md"})]
         if first_touch:
@@ -481,6 +650,11 @@ class TestTrace(Base):
         r = self.trace(wd, self.entries(attach=False))
         self.assertEqual(r.returncode, 3, r.stdout)
         self.assertIn("router: absent", r.stdout)
+        r = self.trace(wd, self.entries(skill={"path": "userSettings:tiny"}))
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("router: whole", r.stdout)
+        r = self.trace(wd, self.entries(skill={"name": "other", "path": "projectSettings:other"}))
+        self.assertIn("router: absent", r.stdout)
 
 
 class TestRefs(Base):
@@ -489,7 +663,9 @@ class TestRefs(Base):
         target = self.make(tmp)
         wd = self.init(tmp, target, "--threshold", "10")["workdir"]
         files = {"a.md": "see skills/tiny/SKILL.md\n", "b.json": '{"anchor": "## Step 2 — Beta"}\n',
-                 "c.sh": "cat skills/tiny/$X\n", "d.md": "run /tiny now\n",
+                 "c.sh": "cat skills/tiny/$X\n", "d.md": "run /tiny now\n", "g.md": "see /tiny Step 2.\n",
+                 "h.py": "# Step 2 alone\n", "i.md": "/tiny Step 21 is not Step 2.5\n",
+                 "j.md": "/other Step 2, then run /tiny later\n",
                  "node_modules/e.md": "skills/tiny/SKILL.md\n", "docs/tmp/f.md": "skills/tiny/SKILL.md\n"}
         for rel, text in files.items():
             write(os.path.join(tmp, rel), text)
@@ -498,10 +674,27 @@ class TestRefs(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         out = json.loads(read(os.path.join(wd, "01-refs.json")))
         got = sorted((os.path.relpath(h["file"], tmp), h["kind"]) for h in out["hits"])
-        self.assertEqual(got, [("a.md", "path"), ("b.json", "heading"), ("c.sh", "dirglob"), ("d.md", "invocation")])
+        self.assertEqual(got, [("a.md", "path"), ("b.json", "heading"), ("c.sh", "dirglob"), ("d.md", "invocation"),
+                               ("g.md", "label"), ("i.md", "invocation"), ("j.md", "invocation")])
         self.assertFalse(out["truncated"])
-        run("refs", wd, "--max", "1")
+        r = run("refs", wd, "--max", "1")
         self.assertTrue(json.loads(read(os.path.join(wd, "01-refs.json")))["truncated"])
+        self.assertIn("TRUNCATED", r.stdout)
+
+    def test_t24b_refs_no_cap_at_2000_and_per_dir(self):
+        tmp = self.tmp
+        target = self.make(tmp)
+        wd = self.init(tmp, target, "--threshold", "10")["workdir"]
+        write(os.path.join(tmp, "specs", "old.md"), "see skills/tiny/SKILL.md\n" * 2100)
+        write(os.path.join(tmp, "tools", "x.ts"), "// skills/tiny/SKILL.md\n")
+        r = run("refs", wd)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(read(os.path.join(wd, "01-refs.json")))
+        self.assertFalse(out["truncated"])
+        self.assertEqual(len(out["hits"]), 2101)
+        base = os.path.basename(tmp)
+        self.assertIn(f"{base}/specs: 2100 hits in 1 files", r.stdout)
+        self.assertIn(f"{base}/tools: 1 hits in 1 files", r.stdout)
 
 
 if __name__ == "__main__":

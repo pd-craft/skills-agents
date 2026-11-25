@@ -34,10 +34,10 @@ On a dpf path, the project's procedure (dp-forge: `claude-artifacts/standards/DP
 
 ## 4. Commit, merge, rollback
 
-1. One commit on the branch for the split (router + parts + refs); body: what moved where, the `impact trace:` block, the `md check:` line, `split: <workdir> fingerprint <hex>`. Each companion reader update: its own commit on the same branch, its tests green.
-2. Merge only when every model's trace passed, `<CS> verify` exits 0 on the branch head, the companion tests are green, and the owner confirms the run gap. Then remove the worktree.
+1. One commit on the branch for the split (router + parts + refs); body: what moved where, the `impact trace:` block, the `md check:` line, `split: <workdir> fingerprint <hex>`. Each companion reader update: its own commit on the same branch, its tests green. A commit already on the branch (`git log split/<wd>`) is not made again; a `06-trace-<model>.txt` that passed is not run again.
+2. Merge only when every model's trace passed, `<CS> verify` exits 0 on the branch head, the companion tests are green, the owner confirms the run gap, and the target did not change on the main branch since the branch: `git diff --quiet $(git merge-base split/<wd> <main>) <main> -- <target path>` exits 0 (non-zero → stop: the merge would revert that change; owner). Keep the worktree until § 5 is written.
 3. Rollback: `git revert -m 1 <merge sha>` restores the single file; the parts are plain files with no other state; a run record is per worktree, never committed, safe to delete.
 
 ## 5. Record `06-proof.md`
 
-Line 1 `STATUS: done` (`partial` while a run is pending), line 2 `FINGERPRINT: <fingerprint>`, then: per model the trace verdict and transcript path · the impact trace · commits and merge sha · rollback. Run `<CS> state <target>` — it returns `complete`.
+Line 1 `STATUS: done` (`partial` while a run is pending), line 2 `FINGERPRINT: <fingerprint>`, then: per model the trace verdict and transcript path · the impact trace · commits and merge sha · rollback. Only then remove the worktree (before this record, a `state` call would verify a removed root and send the run back to build). Run `<CS> state <target>` — it returns `complete`.

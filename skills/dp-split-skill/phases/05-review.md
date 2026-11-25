@@ -6,6 +6,8 @@ Input: the built files, `coverage.json`, `00-original.md`, `01-inventory.md`, `0
 
 ## 1. Reviewer — Opus, effort xhigh, one run
 
+`05-review-opus.md` exists → it is the result; never a second run.
+
 Brief: the paths of `00-original.md`, every built file, `coverage.json`, `01-inventory.md`, `02-design.md`; the task below; the result file `05-review-opus.md`. MUST NOT hold the verify output or this session's conclusions.
 Task — find what the split loses or breaks that a line-level check cannot see:
 
@@ -21,7 +23,7 @@ Output: `| # | file:line | finding | fix: glue · boundary · design · owner |`
 ## 2. Scenario readers
 
 Format and scenarios: `<skill dir>/refs/scenarios.md`. Models: each model of `02-design.md` § Proof plan, weakest first; a local model runs alone, this session idle until its result lands (the project's GPU rule, e.g. dp-forge `CLAUDE.md` rule 4). Expected answers stay in `02-design.md`.
-Pass per scenario: the expected part (or `complete` / `STOP`), only the router and that part opened, no stall, guess, double answer or dead reference.
+Pass per scenario: the expected part (or `complete` / `STOP`), only the router, that part and the refs its row lists opened, no stall, guess, double answer or dead reference.
 
 ## 3. md check
 

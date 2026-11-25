@@ -49,12 +49,14 @@ FILE_REL = [re.compile(r"([\w.-]+\.(?:md|sh|py|json)) \(this dir\)"), re.compile
 REL_WORD = re.compile(r"\b(below|above|the following|as follows|this step|previous step|next step)\b", re.I)
 WORD_FIRST = {"above", "previous step"}
 WORD_LAST = {"below", "the following", "as follows", "next step"}
-PART_NAME = re.compile(r"^\d{2}-.+\.md$")
+BUILT = "03-built.txt"
 TRUNC_MARK = "[... skill content truncated for compaction"
 SKIP_DIRS = {".git", "node_modules", "worktrees", "logs", "log", "project-snapshot", "dist", "coverage"}
 SKIP_REL = {"docs/tmp", "notes/tmp"}
 MAX_FILE = 2 * 1024 * 1024
-REF_ORDER = ["path", "dirglob", "invocation", "basename", "heading"]
+REF_ORDER = ["label", "path", "dirglob", "invocation", "basename", "heading"]
+LABEL = re.compile(r"^(.*?\d[\w.]*)\s*(?: [—–-] |: )")
+REFS_MAX = 200000
 PHASE_FILES = {"01": "01-inventory.md", "02": "02-design.md", "03": "03-build.md", "04": "04-verify.md",
                "05": "05-review.md", "06": "06-prove.md"}
 Ctx = collections.namedtuple("Ctx", "wd cov orig fm_end blocks glue measure")
@@ -135,8 +137,27 @@ def git_toplevel(cwd):
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
 
 
+def main_worktree(cwd):
+    """The main worktree's root, so a cwd inside a linked worktree finds the same work dirs."""
+    try:
+        r = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=cwd,
+                           capture_output=True, text=True)
+    except OSError:
+        return None
+    common = r.stdout.strip()
+    return os.path.dirname(common) if r.returncode == 0 and os.path.basename(common) == ".git" else None
+
+
 def repo_dir(opt):
-    return os.path.realpath(opt) if opt else (git_toplevel(os.getcwd()) or os.getcwd())
+    if opt:
+        return os.path.realpath(opt)
+    cwd = os.getcwd()
+    return main_worktree(cwd) or git_toplevel(cwd) or cwd
+
+
+def target_path(target, repo):
+    """A relative target resolves against the main worktree root, never against a cwd inside a worktree."""
+    return os.path.normpath(os.path.join(repo, target))
 
 
 def wd_base(repo):
@@ -251,8 +272,8 @@ def measure(data, lines, fm_end):
         "substitution": subst_hits(lines, arg_names(lines, fm_end)),
         "imports": [entry(n, l) for n, l in enumerate(lines, 1) if IMPORT.match(l)],
         "file_relative": file_relative(lines),
-        "relative_wording": [entry(n, l, word=m.group(1).lower()) for n, l in unfenced(lines, fm_end)
-                             for m in REL_WORD.finditer(l)],
+        "relative_wording": [entry(n, l, word=w) for n, l in unfenced(lines, fm_end)
+                             for w in dict.fromkeys(m.group(1).lower() for m in REL_WORD.finditer(l))],
     }
 
 
@@ -295,7 +316,7 @@ def new_workdir(repo, name):
     if not os.path.isdir(base):
         os.makedirs(base)
         write_bytes(os.path.join(base, ".gitignore"), b"*\n")
-    stem = f"split-{name.replace(':', '-')}-{datetime.datetime.now().strftime('%Y%m%d-%H%M')}"
+    stem = f"split-{name.replace(':', '-')}-{datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d-%H%M')}"
     path, k = os.path.join(base, stem), 1
     while os.path.exists(path):
         k += 1
@@ -326,14 +347,14 @@ def target_record(a, given, real, data, lines):
 
 
 def cmd_init(a):
-    given = os.path.abspath(a.target)
+    repo = repo_dir(a.repo)
+    given = target_path(a.target, repo)
     real = os.path.realpath(given)
     need(os.path.isfile(real), f"not found: {a.target}")
     target_kind(given, real)
     data = read_bytes(real)
     lines = text_lines(data)
     rec = target_record(a, given, real, data, lines)
-    repo = repo_dir(a.repo)
     claim(repo, real, a.new)
     wd = new_workdir(repo, rec["name"])
     shutil.copyfile(real, os.path.join(wd, ORIG))
@@ -474,10 +495,20 @@ def size_line(f, data):
 def cmd_build(a):
     ctx = load(os.path.abspath(a.workdir))
     out = [(f, compose(ctx, f)) for f in ctx.cov["files"]]
+    log = sorted(set(built_log(ctx.wd)) | {f["path"] for f, _ in out})
     for f, data in out:
         write_bytes(full_path(ctx, f["path"]), data)
         print("wrote " + size_line(f, data))
+    write_bytes(os.path.join(ctx.wd, BUILT), "".join(p + "\n" for p in log).encode())
     return 0
+
+
+def built_log(wd):
+    """Every root-relative path a build of this work dir ever wrote."""
+    try:
+        return [l for l in text_lines(read_bytes(os.path.join(wd, BUILT))) if l]
+    except OSError:
+        return []
 
 
 # ---------- verify ----------
@@ -621,6 +652,23 @@ def v7(ctx):
         f = hm.get(block_of(ctx, e["line"]))
         if f is not None and f["role"] != "router":
             out.append(f"FAIL V7 {f['path']}: substitution line {e['line']} outside the router: {e['text'][:80]}")
+    return out + glue_subst(ctx)
+
+
+def glue_subst(ctx):
+    """Glue never carries an argument or shell form (the invoked router would expand it); a part or ref glue line
+    never carries ${CLAUDE_…} either (it does not expand in a file the model Reads)."""
+    args = arg_names(text_lines(b"".join(ctx.orig)), ctx.fm_end)
+    every = [re.compile(p) for p in SUBST + [rf"\${re.escape(a)}\b" for a in args]]
+    in_router = [p for p in every if "CLAUDE_" not in p.pattern]
+    seen, out = set(), []
+    for f in ctx.cov["files"]:
+        pats = in_router if f["role"] == "router" else every
+        for g in [it["glue"] for it in f["items"] if "glue" in it]:
+            for k, l in enumerate(text_lines(ctx.glue[g]), 1):
+                if (g, k) not in seen and any(p.search(l) for p in pats):
+                    seen.add((g, k))
+                    out.append(f"FAIL V7 {g}:{k}: substitution form in glue of {f['path']}: {l[:80]}")
     return out
 
 
@@ -658,34 +706,17 @@ def orphans(ctx):
     return out
 
 
-def md_files(d, flat):
-    if not os.path.isdir(d):
-        return []
-    if flat:
-        return [os.path.join(d, n) for n in sorted(os.listdir(d)) if PART_NAME.match(n)]
-    return [os.path.join(dp, n) for dp, _, ns in os.walk(d) for n in sorted(ns) if n.endswith(".md")]
-
-
 def strays(ctx):
-    lay = ctx.cov["layout"]
-    known = {full_path(ctx, f["path"]) for f in ctx.cov["files"]}
-    rdir = os.path.dirname(full_path(ctx, lay["router"]))
-    dirs = sorted({full_path(ctx, d) for d in (lay["parts_dir"], lay["refs_dir"]) if d})
-    found = [p for d in dirs for p in md_files(d, d == rdir) if p not in known]
-    root = os.path.normpath(ctx.cov["root"])
-    return [f"FAIL V9 {os.path.relpath(p, root)}: stray .md not in coverage.json files" for p in found]
+    """A file an earlier build of this work dir wrote that coverage.json no longer lists; a pre-existing file never is."""
+    known = {os.path.normpath(f["path"]) for f in ctx.cov["files"]}
+    found = [p for p in built_log(ctx.wd) if os.path.normpath(p) not in known and os.path.isfile(full_path(ctx, p))]
+    return [f"FAIL V9 {p}: stray — an earlier build wrote it, coverage.json no longer lists it" for p in found]
 
 
 def under_commands(ctx):
-    router = os.path.normpath(ctx.cov["layout"]["router"])
-    out = []
-    for f in [f for f in ctx.cov["files"] if f["role"] != "router"]:
-        path = os.path.normpath(f["path"])
-        if "commands" in path.split(os.sep)[:-1]:
-            hidden = os.path.dirname(path) == os.path.dirname(router) and os.path.basename(router) == "SKILL.md"
-            out.append(f"WARN V9 {f['path']}: beside a SKILL.md under commands/ (undocumented loader)" if hidden
-                       else f"FAIL V9 {f['path']}: under a commands/ dir — every .md there registers a command")
-    return out
+    return [f"FAIL V9 {f['path']}: under a commands/ dir — every .md there registers a command"
+            for f in ctx.cov["files"] if f["role"] != "router"
+            and "commands" in os.path.normpath(f["path"]).split(os.sep)[:-1]]
 
 
 def v10(ctx):
@@ -796,6 +827,37 @@ def fp_hash(wd, raw, cov):
     return h.hexdigest()
 
 
+def field(wd, name, key):
+    """The value of the first `KEY: value` line of a record, or None."""
+    line = next((l for l in text_lines(maybe(os.path.join(wd, name))) if l.startswith(key + ":")), None)
+    return line[len(key) + 1:].strip() if line is not None else None
+
+
+def design_hash(wd):
+    try:
+        return hashlib.sha256(read_bytes(os.path.join(wd, "02-design.md"))).hexdigest()
+    except OSError:
+        return None
+
+
+def built_in_place(wd, real):
+    """A build into the target's own checkout: the target path now holds the router, not drift."""
+    try:
+        cov = json.loads(read_bytes(os.path.join(wd, "coverage.json")))
+        return os.path.realpath(os.path.join(cov["root"], cov["layout"]["router"])) == real
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def r_drift(st, wd, fp):
+    if st("03-build.md") == "done":
+        return None
+    real = load_json(os.path.join(wd, "00-target.json"))["realpath"]
+    if maybe(real) == maybe(os.path.join(wd, ORIG)) or built_in_place(wd, real):
+        return None
+    return "stop", f"target changed since init: {real} differs from {ORIG} — start over with init --new"
+
+
 def r_inventory(st, wd, fp):
     s = st("01-inventory.md")
     if s != "done":
@@ -807,41 +869,48 @@ def r_design(st, wd, fp):
     d, ap = st("02-design.md"), st("02-approval.md")
     if d != "done":
         return "02", f"02-design.md: {d}"
-    if ap in ("approved", "not-required"):
-        return None
-    named = {"pending-owner": "owner approval pending", "rejected": "rejected — redo the design per 02-approval.md"}
-    return "02", named.get(ap, f"02-approval.md: {ap}")
+    if ap not in ("approved", "not-required"):
+        named = {"pending-owner": "owner approval pending", "rejected": "rejected — redo the design per 02-approval.md"}
+        return "02", named.get(ap, f"02-approval.md: {ap}")
+    if field(wd, "02-approval.md", "DESIGN") != design_hash(wd):
+        return "02", "02-approval.md: its DESIGN is not the current 02-design.md — owner gate again (§ 8)"
+    return None
 
 
 def r_build(st, wd, fp):
     s = st("03-build.md")
     if s != "done":
         return "03", f"03-build.md: {s}"
+    if field(wd, "03-build.md", "DESIGN") != design_hash(wd):
+        return "03", "03-build.md: built from an older design — build again"
     return None if os.path.isfile(os.path.join(wd, "coverage.json")) else ("03", "coverage.json missing")
 
 
 def r_verify(st, wd, fp):
     try:
-        n = sum(1 for l in run_verify(wd)[0] if l.startswith("FAIL"))
+        findings = run_verify(wd)[0]
     except (CSError, OSError) as e:
         return "04", f"verify error: {e}"
-    return ("04", f"verify: {n} FAIL") if n else None
+    n = sum(1 for l in findings if l.startswith("FAIL"))
+    if n:
+        return "04", f"verify: {n} FAIL"
+    acc = [l for l in text_lines(maybe(os.path.join(wd, "04-verify.txt"))) if l.startswith("accepted: ")]
+    left = [w for w in findings if w.startswith("WARN") and not any(a.startswith("accepted: " + w) for a in acc)]
+    return ("04", f"verify: {len(left)} WARN not accepted in 04-verify.txt") if left else None
 
 
 def r_review(st, wd, fp):
     s = st("05-review.md")
     if s != "done":
         return "05", f"05-review.md: {s}"
-    text = text_lines(maybe(os.path.join(wd, "05-review.md")))
-    line = next((l for l in text if l.startswith("FINGERPRINT:")), "")
-    return None if line[len("FINGERPRINT:"):].strip() == fp else ("05", "fingerprint stale")
+    return None if field(wd, "05-review.md", "FINGERPRINT") == fp else ("05", "fingerprint stale")
 
 
 def decide(wd, fp):
     st = lambda f: status(os.path.join(wd, f))  # noqa: E731
     if st("06-proof.md") == "done":
         return "complete", "06-proof.md: done — the run is complete"
-    for rule in (r_inventory, r_design, r_build, r_verify, r_review):
+    for rule in (r_drift, r_inventory, r_design, r_build, r_verify, r_review):
         hit = rule(st, wd, fp)
         if hit:
             return hit
@@ -851,26 +920,31 @@ def decide(wd, fp):
 
 def pick(cands):
     open_dirs = [c for c in cands if not finished(c)]
-    return (open_dirs or cands or [None])[-1]
+    return (open_dirs or cands or [None])[-1], open_dirs[:-1]
 
 
 def cmd_state(a):
+    others = []
     if a.workdir:
         wd = os.path.abspath(a.workdir)
     else:
         need(a.target, "state needs a target or --workdir")
-        wd = pick(candidates(repo_dir(a.repo), os.path.realpath(a.target)))
+        repo = repo_dir(a.repo)
+        wd, others = pick(candidates(repo, os.path.realpath(target_path(a.target, repo))))
     if wd is None:
         print(json.dumps({"workdir": None, "phase": "init", "read": None,
-                          "reason": "no unfinished work dir — run init", "fingerprint": None}))
+                          "reason": "no unfinished work dir — run init", "fingerprint": None, "design": None}))
         return 0
     load_json(os.path.join(wd, "00-target.json"))
     fp = fingerprint(wd)
     phase, reason = decide(wd, fp)
+    if others:
+        phase, reason = "stop", (f"{len(others) + 1} unfinished work dirs: {', '.join(others + [wd])} — keep one: "
+                                 "touch ABANDONED in each other dir, or start over with init --new")
     here = os.path.dirname(os.path.abspath(__file__))
     read = os.path.normpath(os.path.join(here, "..", "phases", PHASE_FILES[phase])) if phase in PHASE_FILES else None
-    print(json.dumps({"workdir": wd, "phase": phase, "read": read, "reason": reason, "fingerprint": fp},
-                     ensure_ascii=False))
+    print(json.dumps({"workdir": wd, "phase": phase, "read": read, "reason": reason, "fingerprint": fp,
+                      "design": design_hash(wd)}, ensure_ascii=False))
     return 0
 
 
@@ -887,19 +961,29 @@ def make_needles(tgt, meas, repo):
     rels = path_rels(tgt, repo)
     real = tgt["realpath"]
     base = f"{os.path.basename(os.path.dirname(real))}/SKILL.md" if tgt["kind"] == "skill" else os.path.basename(real)
-    out = [("path", r, None) for r in rels]
+    out: list[tuple[str, str, re.Pattern[str] | None]] = [("path", r, None) for r in rels]
     if rels and os.path.dirname(rels[0]):
         rx = re.escape(os.path.dirname(rels[0]) + "/") + r"[^\s`'\"]*[*{$]"
         out.append(("dirglob", rx, re.compile(rx)))
     inv = r"(?<![\w/.-])/" + re.escape(tgt["name"]) + r"(?![\w.-])"
     out += [("invocation", inv, re.compile(inv)), ("basename", base, None)]
     heads = [HEAD.match(s["text"]) for s in meas.get("sections", []) if 2 <= s["level"] <= 4]
-    return out + [("heading", m.group(2).strip(), None) for m in heads if m and len(m.group(2).strip()) >= 12]
+    texts = [m.group(2).strip() for m in heads if m]
+    labels = dict.fromkeys(m.group(1) for t in texts for m in [LABEL.match(t)] if m)
+    key = "(?:" + "|".join(re.escape(k) for k in (base, "/" + tgt["name"])) + ")"
+    out = [("label", lb, re.compile(key + r"[^.;|]{0,20}?(?<![\w.])" + re.escape(lb) + r"(?!\w|\.\w)"))
+           for lb in labels] + out
+    return out + [("heading", t, None) for t in texts if len(t) >= 12]
 
 
-def line_hit(line, needles, md_keys):
+def line_hit(line, needles, md_keys, name_keys):
+    """A heading label ("Step 8") counts only right after the target's /name or file name."""
+    named = None
     for kind, needle, rx in needles:
-        if kind == "heading":
+        if kind == "label":
+            named = any(k in line for k in name_keys) if named is None else named
+            hit = named and bool(rx.search(line))
+        elif kind == "heading":
             hit = needle in line and (md_keys is None or any(k in line for k in md_keys))
         else:
             hit = bool(rx.search(line)) if rx else needle in line
@@ -937,14 +1021,15 @@ def file_text(path, skip):
     return None if b"\0" in data[:8192] else text_lines(data)
 
 
-def scan(roots, needles, skip, md_keys, limit):
+def scan(roots, needles, skip, keys, limit):
+    md_keys, name_keys = keys
     hits, visited = [], set()
     for root in roots:
         for path in walk(root, skip, visited):
             lines = file_text(path, skip) or []
             keys = md_keys if path.endswith(".md") else None
             for n, l in enumerate(lines, 1):
-                hit = line_hit(l, needles, keys)
+                hit = line_hit(l, needles, keys, name_keys)
                 hits += [{"file": path, "line": n, "kind": hit[0], "needle": hit[1], "text": l[:200]}] if hit else []
                 if len(hits) >= limit:
                     return hits[:limit], True
@@ -961,14 +1046,27 @@ def cmd_refs(a):
     roots = [os.path.realpath(r) for r in [tgt.get("target_repo"), repo, *a.root] if r]
     roots = [r for k, r in enumerate(roots) if r not in roots[:k]]
     needles = make_needles(tgt, meas, repo)
-    md_keys = [n for k, n, _ in needles if k == "basename"] + ["/" + tgt["name"], "§"]
-    hits, trunc = scan(roots, needles, {os.path.realpath(wd), tgt["realpath"]}, md_keys, a.max)
+    name_keys = [n for k, n, _ in needles if k == "basename"] + ["/" + tgt["name"]]
+    hits, trunc = scan(roots, needles, {os.path.realpath(wd), tgt["realpath"]}, (name_keys + ["§"], name_keys), a.max)
     write_json(os.path.join(wd, "01-refs.json"), {"roots": roots, "needles": [{"kind": k, "needle": n} for k, n, _ in needles],
                                                   "hits": hits, "truncated": trunc})
     by = collections.Counter(h["kind"] for h in hits)
     counts = " · ".join(f"{k} {by[k]}" for k in REF_ORDER)
-    print(f"refs: {len(hits)} hits in {len({h['file'] for h in hits})} files — {counts}{' (truncated)' if trunc else ''}")
+    print(f"refs: {len(hits)} hits in {len({h['file'] for h in hits})} files — {counts}")
+    for d, (n, files) in per_dir(hits, roots):
+        print(f"  {d}: {n} hits in {len(files)} files")
+    if trunc:
+        print(f"TRUNCATED at --max {a.max}: later dirs were not scanned — run refs again with a higher --max")
     return 0
+
+
+def per_dir(hits, roots):
+    """Hit and file counts per top dir of each root, largest first."""
+    acc = collections.defaultdict(list)
+    for h in hits:
+        root = next((r for r in roots if h["file"].startswith(r + os.sep)), os.path.dirname(h["file"]))
+        acc[f"{os.path.basename(root)}/{os.path.relpath(h['file'], root).split(os.sep)[0]}"].append(h["file"])
+    return sorted(((d, (len(fs), set(fs))) for d, fs in acc.items()), key=lambda kv: (-kv[1][0], kv[0]))
 
 
 # ---------- trace ----------
@@ -1000,7 +1098,8 @@ def router_state(after, cov, tgt):
         skills = att.get("skills", []) if isinstance(att, dict) and att.get("type") == "invoked_skills" else []
         for s in skills:
             path = str(s.get("path", ""))
-            if path.endswith(router) or path.endswith(last2(router)) or s.get("name") == tgt.get("name"):
+            name = tgt.get("name")
+            if path.endswith(router) or path.endswith(last2(router)) or s.get("name") == name or (name and path.endswith(":" + name)):
                 return "truncated" if TRUNC_MARK in str(s.get("content", "")) else "whole"
     return "absent"
 
@@ -1086,7 +1185,7 @@ def parser():
                        "headings; write 01-refs.json.")
     s.add_argument("workdir")
     s.add_argument("--root", action="append", default=[])
-    s.add_argument("--max", type=int, default=2000)
+    s.add_argument("--max", type=int, default=REFS_MAX, help=f"stop after this many hits (default {REFS_MAX})")
     s.set_defaults(func=cmd_refs)
     add_rest(sub)
     return p
