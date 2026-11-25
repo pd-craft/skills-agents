@@ -8,7 +8,7 @@ Input: `02-design.md` § Proof plan, `03-build.md`, `05-review.md`. Output: `06-
 
 - Run gap: the owner confirms that no run of the target, or of anything linking it, is in flight in a linked project — a session sees only this machine.
 - Local model: the project's GPU rule (dp-forge `CLAUDE.md` rule 4) — one consumer at a time; this session stays idle during the run, waiting with a Monitor until-loop on the transcript file, never polling the model server.
-- Proof project: one per run — two proofs never share one (the transcript pick below relies on it); loads the branch's target and no live link (dp-forge command: a scratch consumer linked to the worktree with its `dp-forge link`). A personal skill `~/.claude/skills/<name>` shadows a project one: repointing it for the run changes every session on the machine → owner go, recorded.
+- Proof project: one per run — two proofs never share one (the transcript pick below relies on it); loads the branch's target and no live link (dp-forge command: a scratch consumer linked to the worktree with its `dp-forge link`). The feature branch is checked out in another worktree (a branch is held by one worktree; the feature-dir lookup needs that branch) → a `git clone --local` per proof. A personal skill `~/.claude/skills/<name>` shadows a project one: repointing it for the run changes every session on the machine → owner go, recorded.
 
 ## 2. One run per model, serial
 

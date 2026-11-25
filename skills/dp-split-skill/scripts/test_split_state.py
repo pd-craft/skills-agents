@@ -401,10 +401,12 @@ class TestStress(Base):
         write(self.p("02.md"), "# P2\n\n### Step 10 — Report\n\nStep 1\n")
         write(self.p("03.md"), "# P3\n\n5. **Generate checklist** - Create it:\n   1. **Sub** item\n")
         write(self.p("04.md"), "# P4\n\n```\n### Step 1 — Setup\n```\n")
+        write(self.p("05.md"), "# P5\n")  # a `### Step 5` heading would win over the `5. **x**` label
         self.table()
         for q, f in (("### Step 1", "01.md"), ("Step 1", "01.md"), ("Step 10", "02.md"), ("## Step 10 — Report", "02.md"),
                      ("5. **Generate checklist**", "03.md"), ("Step 5", "03.md"), ("Generate checklist", "03.md")):
-            self.assertEqual(self.st("--section", q), (0, "section: " + self.p(f)), q)
+            refs = " + " + self.p("r.md") if f == "02.md" else ""
+            self.assertEqual(self.st("--section", q), (0, "section: " + self.p(f) + refs), q)
         code, out = self.st("--section", "## User Input")
         self.assertEqual(code, 2, out)
         self.assertIn("router", out)
@@ -463,6 +465,81 @@ class TestStress(Base):
         self.touch("a")
         self.assertEqual(self.st("--done", "1"), (0, self.part(2, "r.md")))
         self.assertEqual(self.st("--done", "1"), (0, self.part(2, "r.md")))
+
+
+# The /dpf.plan pilot split (dp-forge docs/tmp/split-dpf.plan-20261125-1847): every heading, top-level `N. **x**`
+# label and fence line of each part and ref, in original order; bodies dropped.
+PILOT = {
+    "01.md": "### Step 1 — Prerequisites\n```\n```\n### Step 1.5 — Snapshot staleness gate (deterministic, read-only)\n"
+             "### Step 1.6 — Module Registry validate gate (deterministic, read-only) — ADR-023 Phase 2\n"
+             "### Step 2 — Constraint table parse + tag extraction\n### Step 2c — Spec-audit gate (cached, 24h freshness)\n"
+             "### Step 3 — Reuse short-circuit\n### Step 4 — Research dispatch (conditional)\n"
+             "### Step 4.5 — Design-approach decision gate (load-bearing rows)\n3. **Regeneration guard**: x\n",
+    "02.md": "### Step 5 — Module Placement Map (mandatory)\n```markdown\n## Module Placement Map\n```\n"
+             "7. **Reuse Plan (mandatory when a row carries a reuse signal)**: x\n9. **Registry/variant completeness**: x\n"
+             "10. **Sweep rows** (cross-cutting mechanical change): x\n```\n```\n### Step 6 — Conditional design artifacts\n"
+             "### Step 6b — Layout PASS-2 enrichment\n",
+    "03.md": "### Step 7 — API Contracts per Batch (REQUIRED unless all rows are `{S}`)\n```markdown\n"
+             "### Surface: src/features/<feature>/components/<Surface>.tsx\n```\n"
+             "### Step 7.5 — Plan gate (deterministic, MANDATORY)\n### Step 7.6 — Reality-Probe (loud-skip)\n",
+    "04.md": "### Step 8 — Cross-feature responsibility audit (loud-skip)\n"
+             "### Step 8b — Architecture & data-flow audit (loud-skip)\n1. **Route to `architectural-reviewer` FIRST** x\n"
+             "2. **Tier-mutation direction**: x\n3. **Page-vs-panel**: x\n4. **Reuse-via-composition**: x\n"
+             "5. **Tier-writer table** — x\n6. **Direction-check table** — x\n7. **Persisted-state migration note** — x\n"
+             "### Step 9 — Concurrent mutation audit (loud-skip)\n### Step 10 — Quickstart + agent context\n"
+             "1. **`quickstart.json`** x\n   ```bash\n   ```\n2. **Agent context update** — x\n",
+    "05.md": "### Step 10b — Decision ledger (MANDATORY)\n### Step 11 — Re-evaluate Constitution Check post-design\n"
+             "### Step 12 — Report\n### Step 13 — Plan audit dispatch + artifact (MANDATORY, loud-skip)\n"
+             "3. **Resolve, then re-check once.** x\n4. **Re-dispatch on every plan regeneration.** x\n",
+    "ref-common.md": "**Artifact model.** x\n\n---\n\n## Guidelines\n",
+    "ref-scope.md": "From ### Step 4.5 — Design-approach decision gate (load-bearing rows):\n",
+    "ref-plan-skeleton.md": "```json\n{}\n```\n",
+    "ref-consumer-closure.md": "8. **Consumer closure** (type/contract changes): x\n",
+}
+PILOT_REFS = [("ref-common.md", "ref-scope.md", "ref-plan-skeleton.md"),
+              ("ref-common.md", "ref-consumer-closure.md", "ref-plan-skeleton.md"),
+              ("ref-common.md", "ref-consumer-closure.md"), ("ref-common.md", "ref-scope.md", "ref-consumer-closure.md"),
+              ("ref-common.md", "ref-scope.md")]
+
+
+class TestSection(Base):
+    def pilot(self):
+        for name, text in PILOT.items():
+            write(self.p(name), text)
+        self.table(rows=[(f"0{n}.md", ",".join(r), "true") for n, r in enumerate(PILOT_REFS, 1)], record=False)
+
+    def line(self, n):
+        return "section: " + " + ".join(self.p(f) for f in (f"0{n}.md",) + PILOT_REFS[n - 1])
+
+    def test_qa5_pilot_measured_cases(self):
+        """Measured at e3fa271: Step 5 → part 4, Step 8 → ref-consumer-closure, Step 7 and Step 3 → STOP, no refs."""
+        self.pilot()
+        for q, n in (("Step 5", 2), ("Step 8", 4), ("Step 7", 3), ("Step 3", 1)):
+            self.assertEqual(self.st("--section", q), (0, self.line(n)), q)
+
+    def test_qa5_heading_beats_list_label_and_no_prefix_across_dot(self):
+        self.pilot()
+        for q, n in (("Step 1", 1), ("Step 10", 4), ("Step 10b", 5), ("Step 4", 1), ("Step 4.5", 1), ("Step 7.5", 3),
+                     ("Step 6", 2), ("### Step 7 — API Contracts per Batch (REQUIRED unless all rows are `{S}`)", 3),
+                     ("Step 7 — API Contracts per Batch (REQUIRED unless all rows are `{S}`)", 3),
+                     ("## Step 13 — Plan audit dispatch + artifact (MANDATORY, loud-skip)", 5),
+                     ("Tier-writer table", 4), ("Step 2c", 1)):
+            self.assertEqual(self.st("--section", q), (0, self.line(n)), q)
+        self.assertEqual(self.st("--section", "Consumer closure"), (0, "section: " + self.p("ref-consumer-closure.md")))
+
+    def test_qa5_fenced_headings_ignored(self):
+        self.pilot()
+        code, out = self.st("--section", "Module Placement Map")
+        self.assertEqual(code, 2, out)
+        self.assertIn("found in 0 files", out)
+        write(self.p("01.md"), PILOT["01.md"] + "````markdown\n```\n### Step 11 — fenced\n```\n````\n")
+        self.assertEqual(self.st("--section", "Step 11"), (0, self.line(5)))
+        write(self.p("01.md"), PILOT["01.md"] + "~~~\n```\n### Step 11 — fenced\n~~~\n")
+        self.assertEqual(self.st("--section", "Step 11"), (0, self.line(5)))
+        write(self.p("01.md"), PILOT["01.md"] + "```\n### Step 11 — fenced\n```\n### Step 11 — not fenced\n")
+        code, out = self.st("--section", "Step 11")
+        self.assertEqual(code, 2, out)
+        self.assertIn("in 2 files", out)
 
 
 if __name__ == "__main__":

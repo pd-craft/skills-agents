@@ -40,7 +40,7 @@ The work dir `init` makes: `<repo>/notes/tmp/split-<name>-<UTC stamp>/` when `<r
 ## Resume (fresh start, after a compaction, after an interruption)
 
 1. Run `<CS> state <target>`. Its JSON names `workdir`, `phase`, `read` (the phase file), `fingerprint`, `design`, `reason`. Disk decides — never memory, never a summary.
-2. Fresh start (this skill was just invoked; no summary of this run above) with `--new` → `<CS> init <target> --new`; else `workdir: null` → `<CS> init <target>`; `--doc` in the input → pass it to `init` too; then state again.
+2. Fresh start (this skill was just invoked; no summary of this run above) with `--new`, or a `stop` for `target changed since init` → `<CS> init <target> --new`; else `workdir: null` → `<CS> init <target>`; `--doc` in the input → pass it to `init` too; then state again.
 3. Read only the `read` file with the Read tool, whole, in one call — again after a compaction, even when you remember it. Never another phase file, nor one already done.
 4. A phase ends by writing its record, `STATUS:` on line 1; then run state again.
 5. `stop` → report the reason. `complete` → report the `06-proof.md` summary; a new run needs `--new`. `state` or `init` exits non-zero → STOP, show its output; never guess a phase.

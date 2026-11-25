@@ -4,7 +4,7 @@
 Canonical source: skills-agents `skills/dp-split-skill/scripts/split-state.py`; every shipped copy is byte-equal
 (check-split.py verify V16). The router runs it; it prints ONE line:
   part <n>[ phase <p>]: <part file>[ + <ref file>]...   Read each file, whole
-  section: <file>                                        (--section) the file that holds the heading
+  section: <file>[ + <ref file>]...                     (--section) the file that holds the heading
   complete                                               every part holds
   STOP: <reason>                                         exit 2 — never guess a part
 Exit codes: 0 a line above · 2 STOP (bad table or usage, a check or command error, a record mismatch).
@@ -40,6 +40,7 @@ RECORD_RE = re.compile(r"^git:[\w.:-]+$")
 DONE_RE = re.compile(r"^part (\d+) done(?: phase (\S+))?$")
 STEP_RE = re.compile(r"^(\d+)\. \*\*(.+?)\*\*")
 HEADING_RE = re.compile(r"^#{1,6} +(.+?)\s*$")
+FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 
 
 class StateError(Exception):
@@ -382,7 +383,7 @@ def already_done(run, cur, n, phase):
 
 
 def section(t, heading):
-    """The one part or ref holding the heading: an exact label beats a prefix ending at a word boundary."""
+    """The one part or ref holding the heading, printed with its table row's refs as a part line prints them."""
     want = re.sub(r"^#+\s*", "", heading.strip())
     files = list(dict.fromkeys(f for r in t["rows"] for f in [r["part"]] + r["refs"]))
     level = {f: match_level(full(t, f), want) for f in files}
@@ -391,28 +392,41 @@ def section(t, heading):
     if len(hits) != 1:
         fail(f"section '{want}' found in {len(hits)} files" + (": " + ", ".join(hits) if hits else
                                                               " — a router section is in context already"))
-    return "section: " + full(t, hits[0])
+    row = next((r for r in t["rows"] if r["part"] == hits[0]), {"refs": []})
+    return "section: " + " + ".join(full(t, f) for f in [hits[0]] + row["refs"])
 
 
 def labels(line):
-    """A heading's text; a top-level list step `N. **Label**`: the line, its label and `Step N`."""
+    """(label, rank) pairs: a heading's text (rank 2); a top-level list step `N. **Label**` (rank 0): the line, its
+    label and `Step N`."""
     m, s = HEADING_RE.match(line), STEP_RE.match(line)
-    return [m.group(1)] if m else [line.strip(), s.group(2), f"Step {s.group(1)}"] if s else []
+    return [(m.group(1), 2)] if m else [(x, 0) for x in (line.strip(), s.group(2), f"Step {s.group(1)}")] if s else []
+
+
+def unfenced(lines):
+    """The lines outside code fences; a fence closes on a line of its own character, at least as long as its opener."""
+    fence = ""
+    for line in lines:
+        m = FENCE_RE.match(line)
+        if not fence and m:
+            fence = m.group(1)
+        elif fence:
+            fence = "" if re.fullmatch(re.escape(fence[0]) + "{%d,}" % len(fence), line.strip()) else fence
+        else:
+            yield line
 
 
 def match_level(path, want):
-    """2 = a label equals want, 1 = a label starts with want at a word boundary, 0 = none; fenced lines skipped."""
+    """4 = a heading equals want, 3 = a heading starts with it, 2 and 1 = the same for a list label, 0 = none.
+    A start ends at a boundary: `Step 1` matches neither `Step 10` nor `Step 1.5`. Fenced lines are skipped."""
     try:
         with open(path, encoding="utf8", errors="replace") as f:
             lines = f.read().splitlines()
     except OSError as e:
         fail(f"part {path}: {e}")
-    fence, found = False, [0]
-    prefix = re.compile(re.escape(want) + r"(?!\w)")
-    for line in lines:
-        fence ^= line.lstrip().startswith(("```", "~~~"))
-        found += [2 if x == want else 1 for x in ([] if fence else labels(line)) if x == want or prefix.match(x)]
-    return max(found)
+    prefix = re.compile(re.escape(want) + r"(?!\w|\.\d)")
+    return max([0] + [rank + (2 if x == want else 1) for line in unfenced(lines) for x, rank in labels(line)
+                      if x == want or prefix.match(x)])
 
 
 # ---------- CLI ----------

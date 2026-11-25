@@ -78,6 +78,8 @@ ARGS_ONLY = re.compile(r"\$ARGUMENTS\b(?!\[)")
 TAG = re.compile(r"<(/?)([A-Za-z][\w:-]*)(?:\s[^<>]*)?>")
 RESTORE_TYPES = ("file", "compact_file_reference", "already_read_file")
 RECORD = re.compile(r"^git:[\w.:-]+$")
+TEST_F_JQ = re.compile(r"test -f (\S+)\s*&&\s*jq -e\b.*\s\1(?:\s|$)")
+RECORD_DIRS = {"specs", "docs", "reviews", "doc_archived"}
 Ctx = collections.namedtuple("Ctx", "wd cov orig fm_end blocks glue measure")
 
 
@@ -1159,7 +1161,44 @@ def v17(ctx):
     return out
 
 
-CHECKS = (v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17)
+def index_headings(ctx):
+    """(block id, heading text) of every heading line the router repeats as a dup block: its index."""
+    for it in block_items(router_file(ctx)):
+        s, e = ctx.blocks[it["block"]]
+        heads = [HEAD.match(dec(l).rstrip("\r\n")) for l in ctx.orig[s - 1:e]] if it.get("dup") else []
+        yield from ((it["block"], m.group(2)) for m in heads if m)
+
+
+def v18(ctx):
+    """Every index heading, and its `Step N` label, resolves through split-state.py --section to the part holding it."""
+    t, mod, hm = ctx.cov["table"], state_module(), home(ctx)
+    try:
+        table = mod.parse_table(full_path(ctx, t["path"])) if t else None
+    except mod.StateError:
+        return []
+    asks = [(q, hm[bid]["path"]) for bid, text in index_headings(ctx) if table and bid in hm
+            for q in dict.fromkeys([text] + [m.group(1) for m in [LABEL.match(text)] if m])]
+    return [f"FAIL V18 {router_file(ctx)['path']}: --section '{q}' {got}" for q, want in asks
+            for got in [section_miss(ctx, mod, table, q, want)] if got]
+
+
+def section_miss(ctx, mod, table, q, want):
+    try:
+        got = mod.section(table, q)[len("section: "):].split(" + ")[0]
+    except mod.StateError as e:
+        return f"STOPs ({e}) — it must print {want}"
+    rel = os.path.relpath(got, ctx.cov["root"]).replace(os.sep, "/")
+    return None if os.path.normpath(got) == full_path(ctx, want) else f"resolves to {rel}, not {want}, the part holding it"
+
+
+def v19(ctx):
+    t = ctx.cov["table"] or {}
+    return [f"WARN V19 {t['path']}: row {n} check `test -f` before `jq -e` on {m.group(1)} — use `test -s`: `jq -e` on an "
+            "empty file exits 4 and STOPs the run" for n, r in enumerate(t.get("rows") or [], 1)
+            for m in [TEST_F_JQ.search(r["check"])] if m]
+
+
+CHECKS = (v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19)
 
 
 def run_verify(wd):
@@ -1403,18 +1442,31 @@ def file_text(path, skip):
     return None if b"\0" in data[:8192] else text_lines(data)
 
 
-def scan(roots, needles, skip, keys, limit):
+def file_hits(path, needles, skip, keys):
     md_keys, name_keys = keys
+    k = md_keys if path.endswith(".md") else None
+    return [{"file": path, "line": n, "kind": h[0], "needle": h[1], "text": l[:200]}
+            for n, l in enumerate(file_text(path, skip) or [], 1) for h in [line_hit(l, needles, k, name_keys)] if h]
+
+
+def record_dir(root, path):
+    top = os.path.relpath(path, root).split(os.sep)[0]
+    return f"{os.path.basename(root)}/{top}" if top in RECORD_DIRS else None
+
+
+def scan(roots, needles, skip, keys, limit, records=None):
+    """Hits, truncated; with a records dict, a record dir's hits are only counted there, per dir."""
     hits, visited = [], set()
     for root in roots:
         for path in walk(root, skip, visited):
-            lines = file_text(path, skip) or []
-            keys = md_keys if path.endswith(".md") else None
-            for n, l in enumerate(lines, 1):
-                hit = line_hit(l, needles, keys, name_keys)
-                hits += [{"file": path, "line": n, "kind": hit[0], "needle": hit[1], "text": l[:200]}] if hit else []
-                if len(hits) >= limit:
-                    return hits[:limit], True
+            found = file_hits(path, needles, skip, keys)
+            if records is not None and found and (rec := record_dir(root, path)):
+                count = records.setdefault(rec, {"hits": 0, "files": 0})
+                count["hits"], count["files"] = count["hits"] + len(found), count["files"] + 1
+            else:
+                hits += found
+            if len(hits) >= limit:
+                return hits[:limit], True
     return hits, False
 
 
@@ -1429,14 +1481,19 @@ def cmd_refs(a):
     roots = [r for k, r in enumerate(roots) if r not in roots[:k]]
     needles = make_needles(tgt, meas, repo)
     name_keys = [n for k, n, _ in needles if k == "basename"] + ["/" + tgt["name"]]
-    hits, trunc = scan(roots, needles, {os.path.realpath(wd), tgt["realpath"]}, (name_keys + ["§"], name_keys), a.max)
+    records = {} if a.no_records else None
+    hits, trunc = scan(roots, needles, {os.path.realpath(wd), tgt["realpath"]}, (name_keys + ["§"], name_keys), a.max,
+                       records)
     write_json(os.path.join(wd, "01-refs.json"), {"roots": roots, "needles": [{"kind": k, "needle": n} for k, n, _ in needles],
-                                                  "hits": hits, "truncated": trunc})
+                                                  "hits": hits, "truncated": trunc, "records": records})
     by = collections.Counter(h["kind"] for h in hits)
     counts = " · ".join(f"{k} {by[k]}" for k in REF_ORDER)
     print(f"refs: {len(hits)} hits in {len({h['file'] for h in hits})} files — {counts}")
     for d, (n, files) in per_dir(hits, roots):
         print(f"  {d}: {n} hits in {len(files)} files")
+    if records:
+        print("records, not listed: " + " · ".join(f"{d} {c['hits']} hits in {c['files']} files" for d, c in
+                                                   sorted(records.items(), key=lambda kv: (-kv[1]["hits"], kv[0]))))
     if trunc:
         print(f"TRUNCATED at --max {a.max}: later dirs were not scanned — run refs again with a higher --max")
     return 0
@@ -1599,6 +1656,8 @@ def parser():
     s.add_argument("workdir")
     s.add_argument("--root", action="append", default=[])
     s.add_argument("--max", type=int, default=REFS_MAX, help=f"stop after this many hits (default {REFS_MAX})")
+    s.add_argument("--no-records", action="store_true", help="hits under a record dir (" + ", ".join(sorted(RECORD_DIRS))
+                   + " at a root's top) only counted per dir, in `records`")
     s.set_defaults(func=cmd_refs)
     add_rest(sub)
     return p
@@ -1611,7 +1670,7 @@ def add_rest(sub):
                        "through a symlink, and an existing file (or a differing split-state.py) no build of this work dir wrote.")
     s.add_argument("workdir")
     s.set_defaults(func=cmd_build)
-    s = sub.add_parser("verify", description="Run checks V1-V17 over coverage.json and the built files; one line per "
+    s = sub.add_parser("verify", description="Run checks V1-V19 over coverage.json and the built files; one line per "
                        "finding, then sizes and a verdict line. Exit 3 on any FAIL.",
                        epilog=SCHEMA, formatter_class=argparse.RawDescriptionHelpFormatter)
     s.add_argument("workdir")

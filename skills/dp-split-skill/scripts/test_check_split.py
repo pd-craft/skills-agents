@@ -1119,5 +1119,62 @@ class TestStress(Base):
                 self.assertLessEqual(os.path.getsize(os.path.join(dp, n)), 12000, n)
 
 
+class TestPilotFriction(Base):
+    """The /dpf.plan pilot (07-opus-split-plan-design.md): QA5 and § Skill friction."""
+
+    def test_qa5_v18_index_resolves_to_its_own_part(self):
+        wd, _ = self.built()
+        v = run("verify", wd)
+        self.assertNotIn("V18", v.stdout)
+        text = TINY.replace("Beta line two.\n", "### Step 1 — Alpha, again\n")
+        wd, _ = self.built(self.new_tmp(), text=text)
+        v = run("verify", wd)
+        self.assertEqual(v.returncode, 3, v.stdout)
+        fails = [x for x in v.stdout.splitlines() if x.startswith("FAIL")]
+        self.assertEqual(len(fails), 1, fails)
+        self.assertRegex(fails[0], r"^FAIL V18 skills/tiny/SKILL\.md: --section 'Step 1' .*2 files")
+
+    def test_qa5_v18_wrong_part(self):
+        wd, _ = self.built(self.new_tmp(), text=TINY.replace("Alpha line two, see below.\n", "### Step 2\n"))
+        v = run("verify", wd)
+        self.assertEqual(v.returncode, 3, v.stdout)
+        self.assertRegex(v.stdout, r"FAIL V18 skills/tiny/SKILL\.md: --section 'Step 2' resolves to "
+                                   r"skills/tiny/parts/01-alpha\.md, not skills/tiny/parts/02-beta\.md")
+        self.assertNotIn("'## Step 2 — Beta'", v.stdout)
+
+    def test_f5_v19_test_f_before_jq(self):
+        wd, cov = self.built()
+        c = copy(cov)
+        c["table"]["rows"][0]["check"] = "test -f out/a.json && jq -e .x out/a.json"
+        v = self.rebuild_verify(wd, c)
+        self.assertRegex(v.stdout, r"WARN V19 skills/tiny/parts/parts\.tsv: row 1 .*test -s")
+        c["table"]["rows"][0]["check"] = "test -s out/a.json && jq -e .x out/a.json"
+        v = self.rebuild_verify(wd, c)
+        self.assertNotIn("V19", v.stdout)
+
+    def test_f3_refs_no_records(self):
+        tmp = self.tmp
+        target = self.make(tmp)
+        wd = self.init(tmp, target, "--threshold", "10")["workdir"]
+        for rel, k in (("specs/001/a.md", 3), ("docs/plans/b.md", 2), ("reviews/c.md", 1), ("tools/x.ts", 1)):
+            write(os.path.join(tmp, rel), "see skills/tiny/SKILL.md\n" * k)
+        r = run("refs", wd, "--no-records")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(read(os.path.join(wd, "01-refs.json")))
+        self.assertEqual([os.path.relpath(h["file"], tmp) for h in out["hits"]], ["tools/x.ts"])
+        base = os.path.basename(tmp)
+        self.assertEqual(out["records"], {f"{base}/docs": {"hits": 2, "files": 1}, f"{base}/reviews": {"hits": 1, "files": 1},
+                                          f"{base}/specs": {"hits": 3, "files": 1}})
+        self.assertIn(f"records, not listed: {base}/specs 3 hits in 1 files", r.stdout)
+        r = run("refs", wd)
+        self.assertEqual(len(json.loads(read(os.path.join(wd, "01-refs.json")))["hits"]), 7)
+
+    def test_skill_md_rules(self):
+        with open(os.path.join(os.path.dirname(HERE), "SKILL.md"), encoding="utf8") as f:
+            text = f.read()
+        self.assertNotIn("!`", text)
+        self.assertIn("target changed since init", text)
+
+
 if __name__ == "__main__":
     unittest.main()
