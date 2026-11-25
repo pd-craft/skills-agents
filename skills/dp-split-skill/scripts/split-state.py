@@ -8,26 +8,38 @@ Canonical source: skills-agents `skills/dp-split-skill/scripts/split-state.py`; 
   complete                                               every part holds
   STOP: <reason>                                         exit 2 — never guess a part
 Exit codes: 0 a line above · 2 STOP (bad table or usage, a check or command error, a record mismatch).
+Run it from the project root: the record is the cwd checkout's.
 """
 import argparse
 import datetime
+import hashlib
 import json
 import os
+import re
+import signal
 import subprocess
 import sys
+import time
 from typing import NoReturn
 
 TABLE_FORMAT = """parts.tsv, one record per line, fields split by TAB; '#' lines and blank lines are skipped:
   name    <invoked name, e.g. dpf.plan>                         required
-  record  git:<file> | <path relative to the cwd>               optional: the run record
+  record  git:<file>                                            optional: the run record, in the cwd's git dir
   locate  <command>                                             optional: prints JSON or KEY=VALUE lines for checks
   loop    <first> <last> <phases command>                       optional: rows first..last repeat per phase;
                                                                 the command prints every phase id, in order
   <n>     <part> <refs: comma list or -> <check>                rows 1..m in order
 Paths are relative to the table's dir. A check runs in bash from the cwd with RECORD, PART, PHASE and every
-locate variable in its environment: exit 0 = done, 1 = not done, anything else = STOP."""
-TIMEOUT_S = 120
+locate variable in its environment: exit 0 = done, 1 = not done, anything else = STOP.
+Record: line 1 `run <UTC> /<name> branch=<b> args=<sha256[:12] of the args> [phase=<p>]`, then `part N done[ phase P]`
+lines, `complete` last. --start on a record of the same command, branch, args and pin that is not complete resumes it."""
+BUDGET_S = 60
+LINE_MAX = 300
 DIRECTIVES = ("name", "record", "locate", "loop")
+RECORD_RE = re.compile(r"^git:[\w.:-]+$")
+DONE_RE = re.compile(r"^part (\d+) done(?: phase (\S+))?$")
+STEP_RE = re.compile(r"^(\d+)\. \*\*(.+?)\*\*")
+HEADING_RE = re.compile(r"^#{1,6} +(.+?)\s*$")
 
 
 class StateError(Exception):
@@ -42,9 +54,9 @@ def fail(msg) -> NoReturn:
 
 def parse_table(path):
     try:
-        with open(path, encoding="utf8") as f:
+        with open(path, encoding="utf8", errors="replace") as f:
             lines = f.read().splitlines()
-    except OSError as e:
+    except (OSError, ValueError) as e:
         fail(f"table {path}: {e}")
     t = {"dir": os.path.dirname(os.path.abspath(path)), "name": None, "record": None, "locate": None,
          "loops": [], "rows": []}
@@ -70,8 +82,9 @@ def add_line(t, f, where):
 def check_table(t, path):
     if not t["name"]:
         fail(f"table {path}: no name line")
-    if [r["n"] for r in t["rows"]] != list(range(1, len(t["rows"]) + 1)):
-        fail(f"table {path}: rows must be numbered 1..m in order")
+    if t["record"] and not RECORD_RE.match(t["record"]):
+        fail(f"table {path}: record must be git:<name> (the cwd checkout's git dir), not {t['record']}")
+    check_rows(t, path)
     taken = set()
     for lp in t["loops"]:
         span = set(range(lp["first"], lp["last"] + 1))
@@ -80,24 +93,41 @@ def check_table(t, path):
         taken |= span
 
 
+def check_rows(t, path):
+    if not t["rows"] or [r["n"] for r in t["rows"]] != list(range(1, len(t["rows"]) + 1)):
+        fail(f"table {path}: no part rows, or rows not numbered 1..m in order")
+    missing = [f for r in t["rows"] for f in [r["part"]] + r["refs"] if not os.path.isfile(full(t, f))]
+    if missing:
+        fail(f"table {path}: part or ref missing: {', '.join(missing)}")
+
+
 def full(t, rel):
     return os.path.abspath(os.path.join(t["dir"], rel))
 
 
 # ---------- commands ----------
 
-def sh(cmd, env, what):
+def sh(cmd, env, what, deadline):
+    """Run a command in its own process group; past the call's one time budget, kill the group and STOP."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        fail(f"{what} not run: the {BUDGET_S}s time budget of this call is spent: {cmd}")
     try:
-        r = subprocess.run(["bash", "-c", cmd], env=env, capture_output=True, text=True, timeout=TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        fail(f"{what} timed out after {TIMEOUT_S}s: {cmd}")
+        p = subprocess.Popen(["bash", "-c", cmd], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             encoding="utf8", errors="replace", start_new_session=True)
     except OSError as e:
         fail(f"{what} cannot run (bash: {e})")
-    return r
+    try:
+        out, err = p.communicate(timeout=left)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        fail(f"{what} killed: the {BUDGET_S}s time budget of this call is spent: {cmd}")
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
 
 def first_line(r):
-    return next((l for l in (r.stderr + r.stdout).splitlines() if l.strip()), "no output")
+    return next((l for l in (r.stderr + r.stdout).splitlines() if l.strip()), "no output")[:200]
 
 
 def parse_vars(out):
@@ -116,8 +146,11 @@ class Run:
 
     def __init__(self, t, pin):
         self.t, self.pin, self.vars, self.order = t, pin, None, []
+        self.deadline = time.monotonic() + BUDGET_S
         self.record = record_path(t["record"]) if t["record"] else None
         self.lines = read_record(self.record) if self.record else None
+        if self.lines is not None:
+            self.pin = check_header(self, pin)
 
     def env(self, n, p):
         if self.vars is None:
@@ -128,24 +161,29 @@ class Run:
     def locate(self):
         if not self.t["locate"]:
             return {}
-        r = sh(self.t["locate"], dict(os.environ), "locate")
+        r = sh(self.t["locate"], dict(os.environ), "locate", self.deadline)
         if r.returncode != 0:
             fail(f"locate exited {r.returncode}: {first_line(r)}")
-        return parse_vars(r.stdout)
+        found = parse_vars(r.stdout)
+        if not found:
+            fail(f"locate printed no variables ({first_line(r)}): {self.t['locate']}")
+        return found
 
     def holds(self, row, p):
         if self.lines is not None and done_line(row["n"], p) not in self.lines:
             return False
-        r = sh(row["check"], self.env(row["n"], p), f"part {row['n']} check")
+        r = sh(row["check"], self.env(row["n"], p), f"part {row['n']} check", self.deadline)
         if r.returncode not in (0, 1):
             fail(f"part {row['n']} check exited {r.returncode} ({first_line(r)}): {row['check']}")
         return r.returncode == 0
 
     def phases(self, lp):
-        r = sh(lp["phases"], self.env(lp["first"], None), "phases command")
+        r = sh(lp["phases"], self.env(lp["first"], None), "phases command", self.deadline)
         if r.returncode != 0:
             fail(f"phases command exited {r.returncode} ({first_line(r)}): {lp['phases']}")
         order = r.stdout.split()
+        if not order:
+            fail(f"phases command printed no phase: {lp['phases']}")
         if self.pin and self.pin not in order:
             fail(f"--phase {self.pin}: not a phase of {lp['phases']} ({' '.join(order) or 'none'})")
         self.order = order
@@ -154,25 +192,58 @@ class Run:
 
 # ---------- record ----------
 
-def record_path(spec):
-    if not spec.startswith("git:"):
-        return os.path.abspath(spec)
+def git(*args):
     try:
-        r = subprocess.run(["git", "rev-parse", "--git-path", spec[4:]], capture_output=True, text=True)
+        return subprocess.run(["git", *args], capture_output=True, encoding="utf8", errors="replace")
     except OSError as e:
-        fail(f"record {spec}: git cannot run ({e})")
+        fail(f"git cannot run ({e})")
+
+
+def record_path(spec):
+    r = git("rev-parse", "--git-path", spec[4:])
     if r.returncode != 0:
         fail(f"record {spec}: not inside a git repo ({first_line(r)})")
     return os.path.abspath(r.stdout.strip())
 
 
+def branch():
+    r = git("symbolic-ref", "--short", "-q", "HEAD")
+    return r.stdout.strip() if r.returncode == 0 else "HEAD"
+
+
+def header(t, pin, args):
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    digest = hashlib.sha256(" ".join((args or "").split()).encode()).hexdigest()[:12]
+    return f"run {stamp} /{t['name']} branch={branch()} args={digest}" + (f" phase={pin}" if pin else "")
+
+
+def header_fields(line):
+    w = line.split()
+    if len(w) < 4 or w[0] != "run" or not w[2].startswith("/"):
+        return None
+    return {"name": w[2][1:], **dict(x.split("=", 1) for x in w[3:] if "=" in x)}
+
+
+def check_header(run, pin):
+    """The record is this command's run on this branch; returns the pin: --phase, else the one the record keeps."""
+    h, name = header_fields(run.lines[0] if run.lines else ""), run.t["name"]
+    if h is None or "branch" not in h:
+        fail(f"record {run.record}: no run header — /{name} typed starts a run (--start)")
+    if h["name"] != name or h["branch"] != branch():
+        fail(f"record {run.record} is a run of /{h['name']} on branch {h['branch']}, not /{name} on {branch()} — "
+             f"/{name} typed starts a run here (--start)")
+    if pin and h.get("phase") != pin:
+        fail(f"--phase {pin}: the run is pinned to phase {h.get('phase') or 'none'} — /{name} typed starts a new run")
+    return pin or h.get("phase")
+
+
 def read_record(path):
     try:
-        with open(path, encoding="utf8") as f:
+        with open(path, encoding="utf8", errors="replace") as f:
             return [l.rstrip("\n") for l in f]
     except FileNotFoundError:
         return None
-    except OSError as e:
+    except (OSError, ValueError) as e:
         fail(f"record {path}: {e}")
 
 
@@ -212,37 +283,44 @@ def in_loop(run, lp):
     return None
 
 
-def later(run, cur, line):
-    """A `part j done[ phase q]` line after the current part (n, p): it no longer counts once n is current."""
-    w = line.split()
-    if len(w) not in (3, 5) or w[0] != "part" or not w[1].isdigit() or w[2] != "done":
-        return False
-    j, q, (n, p) = int(w[1]), w[4] if len(w) == 5 else None, cur
-    if p is None or q is None:
-        return j >= n
-    rank = {x: i for i, x in enumerate(run.order)}
-    return rank.get(q, -1) > rank.get(p, -1) or (q == p and j >= n)
+def pos(run, n, p):
+    """Run order of part n in phase p: rows before a loop < each loop phase in phase order < rows after the loop."""
+    lp = loop_of(run.t, n)
+    return (lp["first"] if lp else n, run.order.index(p) if lp and p in run.order else -1, n)
 
 
-def drop_stale(run, cur):
-    """An earlier part is current again → every later part counts as not done."""
-    keep = [l for l in run.lines if not later(run, cur, l)]
-    if keep != run.lines:
-        run.lines = keep
-        write_record(run.record, keep)
+def recorded(run, key, after):
+    """The record's `part N done` lines at (after=False: at or after) or strictly after the run position key."""
+    hits = [DONE_RE.match(l) for l in run.lines or []]
+    return [m.group(0) for m in hits if m and (pos(run, int(m.group(1)), m.group(2)) > key
+                                               or not after and pos(run, int(m.group(1)), m.group(2)) == key)]
 
 
-def report(run, cur):
+def settle(run, cur, drop):
+    """An earlier part is current again: --done drops the later lines; a query writes nothing and STOPs."""
+    stale = recorded(run, pos(run, *cur), not drop)
+    if stale and drop:
+        run.lines = [l for l in run.lines if l not in stale]
+        write_record(run.record, run.lines)
+    elif stale:
+        fail(f"{label(cur)} no longer holds, but the record has `{stale[-1]}` after it — restore its output and "
+             f"run this again, or redo part {cur[0]} and run --done {cur[0]} (that drops the later lines)")
+
+
+def label(cur):
+    return f"part {cur[0]}" + (f" phase {cur[1]}" if cur[1] else "")
+
+
+def report(run, cur, drop=False):
     if cur is None:
         if run.lines is not None and run.lines[-1:] != ["complete"]:
             write_record(run.record, run.lines + ["complete"])
         return "complete"
     if run.lines is not None:
-        drop_stale(run, cur)
+        settle(run, cur, drop)
     row = run.t["rows"][cur[0] - 1]
     files = [full(run.t, row["part"])] + [full(run.t, r) for r in row["refs"]]
-    head = f"part {cur[0]}" + (f" phase {cur[1]}" if cur[1] else "")
-    return f"{head}: " + " + ".join(files)
+    return f"{label(cur)}: " + " + ".join(files)
 
 
 # ---------- modes ----------
@@ -259,20 +337,23 @@ def query(t, pin):
     return "complete" if finished(run) else report(run, current(run))
 
 
-def start(t, pin):
+def start(t, pin, args, restart):
+    """A typed run: resume the same unfinished run (same command, branch, args, pin), else write a new record."""
     if t["record"]:
-        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        write_record(record_path(t["record"]), [f"run {stamp} /{t['name']}"])
+        path, head = record_path(t["record"]), header(t, pin, args)
+        old = read_record(path) or [""]
+        if restart or old[0].split()[2:] != head.split()[2:] or old[-1] == "complete":
+            write_record(path, [head])
     return query(t, pin)
 
 
-def done(t, n, pin):
+def done(t, n, pin, phase):
     run = Run(t, pin)
     if finished(run):
         return "complete"
     cur = current(run)
-    if cur is None or cur[0] != n:
-        return already_done(run, cur, n)
+    if cur is None or cur != (n, phase or cur[1]):
+        return already_done(run, cur, n, phase)
     return advance(run, cur)
 
 
@@ -285,58 +366,93 @@ def advance(run, cur):
         fail(f"part {cur[0]} ended, but its check still fails: {run.t['rows'][cur[0] - 1]['check']}")
     if run.lines is not None:
         write_record(run.record, run.lines)
-    return report(run, nxt)
+    return report(run, nxt, drop=True)
 
 
-def already_done(run, cur, n):
-    """--done N again (a retry): N holds already → the current line; else N is not the current part → STOP."""
-    if run.lines is None or any(l.startswith(f"part {n} done") for l in run.lines):
+def already_done(run, cur, n, phase):
+    """--done N [--in P] again (a retry): N (in P) is recorded or behind the current part → the current line;
+    else N is not the current part → STOP."""
+    if run.lines is not None:
+        retry = any(l == done_line(n, phase) or not phase and l.startswith(f"part {n} done") for l in run.lines)
+    else:
+        retry = cur is None or n < cur[0] or loop_of(run.t, n) is not None
+    if retry:
         return report(run, cur)
-    fail(f"--done {n}: part {cur[0] if cur else 'none (complete)'} is current, not {n}")
+    fail(f"--done {n}{' --in ' + phase if phase else ''}: {label(cur) if cur else 'none (complete)'} is current")
 
 
 def section(t, heading):
-    want = heading.rstrip()
+    """The one part or ref holding the heading: an exact label beats a prefix ending at a word boundary."""
+    want = re.sub(r"^#+\s*", "", heading.strip())
     files = list(dict.fromkeys(f for r in t["rows"] for f in [r["part"]] + r["refs"]))
-    hits = [f for f in files if has_heading(full(t, f), want)]
+    level = {f: match_level(full(t, f), want) for f in files}
+    best = max(level.values())
+    hits = [f for f in files if best and level[f] == best]
     if len(hits) != 1:
-        fail(f"section '{want}' found in {len(hits)} files" + (": " + ", ".join(hits) if hits else ""))
+        fail(f"section '{want}' found in {len(hits)} files" + (": " + ", ".join(hits) if hits else
+                                                              " — a router section is in context already"))
     return "section: " + full(t, hits[0])
 
 
-def has_heading(path, want):
+def labels(line):
+    """A heading's text; a top-level list step `N. **Label**`: the line, its label and `Step N`."""
+    m, s = HEADING_RE.match(line), STEP_RE.match(line)
+    return [m.group(1)] if m else [line.strip(), s.group(2), f"Step {s.group(1)}"] if s else []
+
+
+def match_level(path, want):
+    """2 = a label equals want, 1 = a label starts with want at a word boundary, 0 = none; fenced lines skipped."""
     try:
-        with open(path, encoding="utf8") as f:
-            lines = [l.rstrip() for l in f]
+        with open(path, encoding="utf8", errors="replace") as f:
+            lines = f.read().splitlines()
     except OSError as e:
         fail(f"part {path}: {e}")
-    return want in lines or any(l.startswith("#") and l.startswith(want) for l in lines)
+    fence, found = False, [0]
+    prefix = re.compile(re.escape(want) + r"(?!\w)")
+    for line in lines:
+        fence ^= line.lstrip().startswith(("```", "~~~"))
+        found += [2 if x == want else 1 for x in ([] if fence else labels(line)) if x == want or prefix.match(x)]
+    return max(found)
 
 
 # ---------- CLI ----------
 
+class Parser(argparse.ArgumentParser):
+    def error(self, message) -> NoReturn:
+        fail(f"usage: {message} (--help)")
+
+
 def parser():
-    p = argparse.ArgumentParser(prog="split-state.py", description=__doc__, epilog=TABLE_FORMAT,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = Parser(prog="split-state.py", description=__doc__, epilog=TABLE_FORMAT,
+               formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("table")
     g = p.add_mutually_exclusive_group()
-    g.add_argument("--start", action="store_true", help="a fresh run: write the run record, then decide")
+    g.add_argument("--start", action="store_true", help="typed: resume the same unfinished run, else start one")
+    g.add_argument("--restart", action="store_true", help="typed, the user asks to start over: a fresh record")
     g.add_argument("--done", type=int, metavar="N", help="part N ended: record it, then decide")
     g.add_argument("--section", metavar="HEADING", help="print the part or ref that holds this heading")
+    p.add_argument("--args", metavar="TEXT", help="with --start/--restart: the arguments typed after /<name>")
+    p.add_argument("--in", dest="in_phase", metavar="P", help="with --done: the loop phase its state line named")
     p.add_argument("--phase", metavar="P", help="the loop phase: pins the loop to P (a caller scoped to one phase)")
     return p
 
 
+def decide(a):
+    t = parse_table(a.table)
+    if a.phase and not t["loops"]:
+        fail("--phase given, but the table has no loop")
+    if a.section:
+        return section(t, a.section)
+    if a.start or a.restart:
+        return start(t, a.phase, a.args, a.restart)
+    return done(t, a.done, a.phase, a.in_phase) if a.done is not None else query(t, a.phase)
+
+
 def main(argv=None):
-    a = parser().parse_args(argv)
     try:
-        t = parse_table(a.table)
-        if a.phase and not t["loops"]:
-            fail("--phase given, but the table has no loop")
-        line = (section(t, a.section) if a.section else start(t, a.phase) if a.start
-                else done(t, a.done, a.phase) if a.done is not None else query(t, a.phase))
+        line = decide(parser().parse_args(argv))
     except StateError as e:
-        print(f"STOP: {e}")
+        print(f"STOP: {e}"[:LINE_MAX])
         return 2
     print(line)
     return 0

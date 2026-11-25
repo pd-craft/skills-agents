@@ -77,6 +77,7 @@ VERBATIM_INPUT = re.compile(r"(?i)\b(verbatim|exact(ly)?|as typed|unchanged|lite
 ARGS_ONLY = re.compile(r"\$ARGUMENTS\b(?!\[)")
 TAG = re.compile(r"<(/?)([A-Za-z][\w:-]*)(?:\s[^<>]*)?>")
 RESTORE_TYPES = ("file", "compact_file_reference", "already_read_file")
+RECORD = re.compile(r"^git:[\w.:-]+$")
 Ctx = collections.namedtuple("Ctx", "wd cov orig fm_end blocks glue measure")
 
 
@@ -310,7 +311,7 @@ def wd_key(path):
     return (m.group(1), int(m.group(2) or 1)) if m else (os.path.basename(path), 0)
 
 
-def candidates(repo, real):
+def candidates(repo, real, abandoned=False):
     base = wd_base(repo)
     if not os.path.isdir(base):
         return []
@@ -318,15 +319,15 @@ def candidates(repo, real):
     for d in os.listdir(base):
         p = os.path.join(base, d)
         rec = os.path.join(p, "00-target.json")
-        if d.startswith("split-") and os.path.isfile(rec) and not os.path.exists(os.path.join(p, "ABANDONED")):
+        if d.startswith("split-") and os.path.isfile(rec) and (abandoned or not os.path.exists(os.path.join(p, "ABANDONED"))):
             out += [p] if load_json(rec).get("realpath") == real else []
     return sorted(out, key=wd_key)
 
 
-def work_dirs(repo, real):
+def work_dirs(repo, real, abandoned=False):
     """The cwd repo's work dirs for the target; none there → those in the target's own repo (init ran there)."""
     own = main_worktree(os.path.dirname(real)) or git_toplevel(os.path.dirname(real))
-    return candidates(repo, real) or (candidates(own, real) if own and own != repo else [])
+    return candidates(repo, real, abandoned) or (candidates(own, real, abandoned) if own and own != repo else [])
 
 
 def finished(wd):
@@ -359,6 +360,14 @@ def new_workdir(repo, name):
 
 # ---------- init ----------
 
+def built_router(repo, real, data):
+    """The target is a router a build of one of its work dirs wrote (abandoned ones too): it is no original."""
+    h = hashlib.sha256(data).hexdigest()
+    hits = [d for d in work_dirs(repo, real, True) if dec(maybe(os.path.join(d, ROUTER_SUM))).strip() == h]
+    need(not hits, f"{real} is the router a build of {hits[-1] if hits else ''} wrote — init its original "
+         "(restore it first: git checkout <base> -- <path>)")
+
+
 def claim(repo, real, new):
     open_dirs = [c for c in work_dirs(repo, real) if not finished(c)]
     need(not open_dirs or new, f"unfinished work dir {open_dirs[-1] if open_dirs else ''} — use --new")
@@ -375,6 +384,7 @@ def target_record(a, given, real, data, lines):
             "name": target_name(kind, given, real, lines, fm_end), "target_repo": top,
             "rel_path": os.path.relpath(real, top) if top else None, "fm_end": fm_end, "lines": len(lines),
             "body_chars": len(dec(body)), "body_bytes": len(body), "threshold": a.threshold,
+            "sha256": hashlib.sha256(data).hexdigest(),
             "verdict": "split" if len(dec(body)) >= a.threshold else "no-split", "created": utc_now()}
 
 
@@ -387,6 +397,7 @@ def cmd_init(a):
     data = read_bytes(real)
     lines = text_lines(data)
     rec = target_record(a, given, real, data, lines)
+    built_router(repo, real, data)
     claim(repo, real, a.new)
     wd = new_workdir(repo, rec["name"])
     shutil.copyfile(real, os.path.join(wd, ORIG))
@@ -463,6 +474,8 @@ def check_table_shape(t):
                                                  and all(isinstance(x, str) for x in r["refs"]) for r in t["rows"]),
          "coverage.json: table.rows items are {part, refs: [path], check}")
     need(not any(c in v for v in flat_strings(t) for c in "\t\n"), "coverage.json: a table string holds a TAB or newline")
+    need(t["record"] is None or RECORD.match(t["record"]) is not None, "coverage.json: table.record must be null or "
+         "git:<name> — a record path could write through a linked dir into another checkout")
 
 
 def check_transforms(trs):
@@ -542,8 +555,8 @@ def load(wd):
     blocks = check_refs(cov, fm_end, len(orig))
     check_paths(cov)
     glue = load_glue(wd, cov)
-    meas = load_json(os.path.join(wd, "01-measure.json"))
-    return Ctx(wd, cov, orig, fm_end, blocks, glue, meas)
+    data = b"".join(orig)
+    return Ctx(wd, cov, orig, fm_end, blocks, glue, measure(data, text_lines(data), fm_end))
 
 
 def frontmatter(ctx):
@@ -704,6 +717,14 @@ def block_items(f):
 
 def router_file(ctx):
     return next(f for f in ctx.cov["files"] if f["role"] == "router")
+
+
+def v0(ctx):
+    want = load_json(os.path.join(ctx.wd, "00-target.json")).get("sha256")
+    if want == hashlib.sha256(b"".join(ctx.orig)).hexdigest():
+        return []
+    return [f"FAIL V0 {ORIG}: differs from the target init copied (00-target.json sha256 {want or 'missing'}) — "
+            "start over with init --new"]
 
 
 def v1(ctx):
@@ -903,7 +924,7 @@ def v8(ctx):
 
 
 def v9(ctx):
-    return orphans(ctx) + strays(ctx) + under_commands(ctx)
+    return orphans(ctx) + strays(ctx) + dir_strays(ctx) + under_commands(ctx)
 
 
 def orphans(ctx):
@@ -926,6 +947,24 @@ def strays(ctx):
     known = {os.path.normpath(f["path"]) for f in ctx.cov["files"]} | {os.path.normpath(t[k]) for k in ("path", "script") if k in t}
     found = [p for p in built_log(ctx.wd) if os.path.normpath(p) not in known and os.path.isfile(full_path(ctx, p))]
     return [f"FAIL V9 {p}: stray — an earlier build wrote it, coverage.json no longer lists it" for p in found]
+
+
+def dir_strays(ctx):
+    """A file in parts_dir or refs_dir that coverage.json, a build and git do not know: it was put there by hand."""
+    lay, t = ctx.cov["layout"], ctx.cov["table"] or {}
+    known = {os.path.normpath(p) for p in [f["path"] for f in ctx.cov["files"]] + built_log(ctx.wd)
+             + [t[k] for k in ("path", "script") if k in t]}
+    return [f"FAIL V9 {p}: stray — in {d}, but coverage.json does not list it and git does not track it"
+            for d in sorted({lay["parts_dir"], lay.get("refs_dir")} - {None}) for p in untracked(ctx, d)
+            if os.path.normpath(p) not in known]
+
+
+def untracked(ctx, d):
+    full = full_path(ctx, d)
+    names = sorted(n for n in os.listdir(full) if os.path.isfile(os.path.join(full, n))) if os.path.isdir(full) else []
+    r = subprocess.run(["git", "-C", ctx.cov["root"], "ls-files", "-z", "--", d], capture_output=True)
+    tracked = {os.path.normpath(p) for p in dec(r.stdout).split("\0") if p} if r.returncode == 0 else set()
+    return [p for p in (os.path.join(d, n) for n in names) if os.path.normpath(p) not in tracked]
 
 
 def under_commands(ctx):
@@ -993,7 +1032,21 @@ def v14(ctx):
         starts = [ctx.blocks[it["block"]][0] for it in block_items(f)]
         if any(b <= a for a, b in zip(starts, starts[1:])):
             out.append(f"WARN V14 {f['path']}: blocks out of original order")
-    return out
+    return out + v14_rows(ctx)
+
+
+def first_line(ctx, f):
+    starts = [ctx.blocks[it["block"]][0] for it in block_items(f) if not it.get("dup")]
+    return min(starts) if starts else None
+
+
+def v14_rows(ctx):
+    """Table rows run the text in original order: each part's first block starts after the part of the row before."""
+    files = {os.path.normpath(f["path"]): f for f in ctx.cov["files"]}
+    parts = [r["part"] for r in (ctx.cov["table"] or {}).get("rows") or [] if os.path.normpath(r["part"]) in files]
+    seq = [(n, p, s) for n, p in enumerate(parts, 1) for s in [first_line(ctx, files[os.path.normpath(p)])] if s]
+    return [f"FAIL V14 {p}: starts at original line {s}, before row {m}'s part (line {t}) — the table rows run the "
+            "text out of original order" for (m, _, t), (_, p, s) in zip(seq, seq[1:]) if s <= t]
 
 
 def v15(ctx):
@@ -1015,7 +1068,8 @@ def v15_transforms(ctx):
     out = []
     for x in ctx.cov["transforms"]:
         line = dec(ctx.orig[x["line"] - 1]) if x["line"] <= len(ctx.orig) else ""
-        out += [] if IMPORT.match(line) else [f"FAIL V15 coverage.json: transform line {x['line']} is not an @-import"]
+        out += transform_text(ctx, x, line) if IMPORT.match(line) else [
+            f"FAIL V15 coverage.json: transform line {x['line']} is not an @-import"]
         out += [f"FAIL V15 coverage.json: transform line {x['line']} ref {r} is missing" for r in x["refs"]
                 if not os.path.isfile(full_path(ctx, r))]
         out += [f"FAIL V15 coverage.json: transform line {x['line']} ref {r} is named by no table row" for r in x["refs"]
@@ -1023,6 +1077,21 @@ def v15_transforms(ctx):
     s = status(os.path.join(ctx.wd, "02-approval.md"))
     unapproved = ctx.cov["transforms"] and s != "approved"
     return out + ([f"FAIL V15 coverage.json: transforms need the owner's approval: 02-approval.md is {s}"] if unapproved else [])
+
+
+def transform_text(ctx, x, line):
+    """The transform's refs hold every line of the imported file — or that file is the --doc index naming them."""
+    token = line.strip()[1:]
+    p = import_file(ctx, token)
+    if p is None:
+        return [f"FAIL V15 coverage.json: transform line {x['line']}: @{token} resolves to no file"]
+    imp = read_bytes(p)
+    if all(r in dec(imp) for r in x["refs"]):
+        return []
+    have = {norm(l) for r in x["refs"] for l in text_lines(read_or_none(full_path(ctx, r)) or b"")}
+    miss = [l for l in text_lines(imp) if l.strip() and norm(l) not in have]
+    return [f"FAIL V15 coverage.json: transform line {x['line']}: its refs lack {len(miss)} lines of {token}, "
+            f"e.g. {miss[0][:60]}"] if miss else []
 
 
 def v16(ctx):
@@ -1090,7 +1159,7 @@ def v17(ctx):
     return out
 
 
-CHECKS = (v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17)
+CHECKS = (v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17)
 
 
 def run_verify(wd):

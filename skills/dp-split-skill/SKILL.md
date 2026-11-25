@@ -3,12 +3,12 @@ name: dp-split-skill
 description: "Split ONE long Claude Code skill or slash command (body of 10,000 chars or more) into a small router plus parts loaded one at a time, so the procedure survives compaction and a resumed run reads only its current part. Six phases: inventory, design + owner gate, build, verify, review + stress, live proof. Moves text verbatim; rewrites nothing."
 argument-hint: "<path to SKILL.md, command .md, or with --doc an imported .md> [--doc] [--new]"
 disable-model-invocation: true
-allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/check-split.py *)
+allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/check-split.py *), Bash("${CLAUDE_SKILL_DIR}/scripts/check-split.py" *)
 ---
 
 # Split a skill or command into a router + parts
 
-Skill dir: `${CLAUDE_SKILL_DIR}` · `<CS>` = `${CLAUDE_SKILL_DIR}/scripts/check-split.py` (run it directly; it prints JSON or one line per finding).
+Skill dir: `${CLAUDE_SKILL_DIR}` · `<CS>` = `"${CLAUDE_SKILL_DIR}/scripts/check-split.py"` (run it directly; it prints JSON or one line per finding).
 The line above still shows a variable, not a path (the skill was not loaded by Claude Code, e.g. not linked) → the skill dir is the dir of this SKILL.md.
 
 ## Input

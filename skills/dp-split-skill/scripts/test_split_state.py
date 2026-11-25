@@ -2,12 +2,14 @@
 python3 -m unittest discover -s scripts -p 'test_*.py'
 """
 import contextlib
+import hashlib
 import importlib.util
 import io
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -41,6 +43,8 @@ class Base(unittest.TestCase):
             write(self.p(f"0{i}.md"), f"# Part {i}\n\n### Step {i} — X\n\nText {i}.\n")
         write(self.p("r.md"), "# Ref\n\nShared.\n")
         self.rec = os.path.join(self.repo, ".git", "demo-run")
+        self.branch = subprocess.run(["git", "symbolic-ref", "--short", "HEAD"], cwd=self.repo, capture_output=True,
+                                     text=True).stdout.strip()
 
     def p(self, name):
         return os.path.join(self.repo, "p", name)
@@ -61,8 +65,12 @@ class Base(unittest.TestCase):
         for n in names:
             write(os.path.join(self.repo, "out", n), "x\n")
 
-    def record(self, *lines):
-        write(self.rec, "".join(l + "\n" for l in ("run 2026-01-01T00:00:00Z /demo",) + lines))
+    def head(self, name="demo", args="", phase=None):
+        h = hashlib.sha256(" ".join(args.split()).encode()).hexdigest()[:12]
+        return f"run 2026-01-01T00:00:00Z /{name} branch={self.branch} args={h}" + (f" phase={phase}" if phase else "")
+
+    def record(self, *lines, head=None):
+        write(self.rec, "".join(l + "\n" for l in (head or self.head(),) + lines))
 
     def lines(self):
         with open(self.rec, encoding="utf8") as f:
@@ -79,7 +87,7 @@ class TestQuery(Base):
         self.assertEqual(self.st("--start"), (0, self.part(1)))
         lines = self.lines()
         self.assertEqual(len(lines), 1, lines)
-        self.assertRegex(lines[0], r"^run \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ /demo$")
+        self.assertRegex(lines[0], rf"^run \d{{4}}-\d\d-\d\dT\d\d:\d\d:\d\dZ /demo branch={self.branch} args=[0-9a-f]{{12}}$")
 
     def test_s2_query_without_record_stops(self):
         self.table()
@@ -121,15 +129,20 @@ class TestQuery(Base):
         self.assertEqual(self.st(), (0, "complete"))
         self.assertEqual(self.lines().count("complete"), 1)
 
-    def test_s10_stale_dropped(self):
+    def test_s10_stale_kept_by_query_dropped_by_done(self):
         self.table()
-        self.record("part 1 done", "part 2 done", "part 3 done")
+        self.record("part 1 done", "part 3 done", "part 4 done")
         self.touch("a", "c")
-        self.assertEqual(self.st(), (0, self.part(2, "r.md")))
+        before = self.lines()
+        code, out = self.st()
+        self.assertEqual(code, 2, out)
+        self.assertIn("part 2", out)
+        self.assertEqual(self.lines(), before)
+        self.touch("b")
+        self.assertEqual(self.st("--done", "2"), (0, self.part(4)))
         lines = self.lines()
-        self.assertIn("part 1 done", lines)
-        self.assertNotIn("part 2 done", lines)
-        self.assertNotIn("part 3 done", lines)
+        self.assertIn("part 3 done", lines)
+        self.assertNotIn("part 4 done", lines)
 
 
 class TestDone(Base):
@@ -185,6 +198,7 @@ class TestDone(Base):
         self.assertEqual(self.st("--start", "--phase", "2"), (0, self.part(1)))
         self.st("--done", "1", "--phase", "2")
         self.assertEqual(self.st("--done", "2", "--phase", "2"), (0, self.part(3, phase="2")))
+        self.record("part 1 done", "part 2 done", head=self.head(phase="9"))
         code, out = self.st("--phase", "9")
         self.assertEqual(code, 2)
         self.assertIn("not a phase", out)
@@ -231,7 +245,11 @@ class TestTable(Base):
                  ("name\tdemo\n2\t" + row, "numbered 1..m"),
                  ("name\tdemo\n1\t01.md\ttrue\n", "parts.tsv:2"),
                  ("name\tdemo\nloop\t2\t3\tx\nloop\t3\t4\tx\n" + "".join(f"{i}\t" + row for i in range(1, 5)), "overlapping"),
-                 ("name\tdemo\nloop\t4\t9\tx\n" + "".join(f"{i}\t" + row for i in range(1, 5)), "outside the rows")]
+                 ("name\tdemo\nloop\t4\t9\tx\n" + "".join(f"{i}\t" + row for i in range(1, 5)), "outside the rows"),
+                 ("name\tdemo\nrecord\tx/.run\n1\t" + row, "record must be git:"),
+                 ("name\tdemo\n", "no part rows"),
+                 ("name\tdemo\n1\tmissing.md\t-\ttrue\n", "missing.md"),
+                 ("name\tdemo\n1\t01.md\tgone.md\ttrue\n", "gone.md")]
         for text, want in cases:
             self.raw_table(text)
             code, out = self.st()
@@ -241,7 +259,7 @@ class TestTable(Base):
 
     def test_s17_timeout(self):
         mod = load_module()
-        setattr(mod, "TIMEOUT_S", 1)
+        setattr(mod, "BUDGET_S", 1)
         rows = list(ROWS)
         rows[0] = ("01.md", "-", "sleep 3")
         self.table(rows, record=False)
@@ -249,13 +267,197 @@ class TestTable(Base):
         with contextlib.redirect_stdout(buf):
             code = mod.main([self.p("parts.tsv")])
         self.assertEqual(code, 2)
-        self.assertIn("timed out", buf.getvalue())
+        self.assertIn("time budget", buf.getvalue())
 
     def test_s18_shipped_copies_equal(self):
         mod = load_module()
         self.assertTrue(callable(mod.parse_table))
         for word in ("name", "record", "locate", "loop"):
             self.assertIn(word, mod.TABLE_FORMAT)
+
+
+def pid_gone(pid):
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf8") as f:
+            return f.read().split(") ")[1].startswith("Z")
+    except OSError:
+        return True
+
+
+class TestStress(Base):
+    """The 2026-11-25 stress-test defects (04-opus-split-skill-v2-stress.md), one test per defect."""
+
+    def test_d1_query_never_drops_progress(self):
+        self.table()
+        self.touch("a", "b")
+        self.st("--start")
+        self.st("--done", "1")
+        self.assertEqual(self.st("--done", "2"), (0, self.part(3)))
+        before = self.lines()
+        os.rename(os.path.join(self.repo, "out", "a"), os.path.join(self.repo, "out", "a.bak"))
+        code, out = self.st()
+        self.assertEqual(code, 2, out)
+        self.assertRegex(out, r"^STOP: part 1 .*no longer holds.*part 2")
+        self.assertEqual(self.lines(), before)
+        os.rename(os.path.join(self.repo, "out", "a.bak"), os.path.join(self.repo, "out", "a"))
+        self.assertEqual(self.st(), (0, self.part(3)))
+
+    def loop_table(self):
+        rows = list(ROWS)
+        rows[2] = ("03.md", "-", 'test -f "$D/c$PHASE"')
+        rows[3] = ("04.md", "-", 'test -f "$D/d$PHASE"')
+        self.table(rows, loops=[(3, 4, "echo 1 2")])
+        self.touch("a", "b")
+
+    def test_d2_phase_pin_kept_in_record(self):
+        self.loop_table()
+        self.st("--start", "--phase", "2")
+        self.assertTrue(self.lines()[0].endswith(" phase=2"), self.lines())
+        self.st("--done", "1")
+        self.assertEqual(self.st("--done", "2"), (0, self.part(3, phase="2")))
+        self.assertEqual(self.st(), (0, self.part(3, phase="2")))
+        before = self.lines()
+        code, out = self.st("--phase", "1")
+        self.assertEqual(code, 2, out)
+        self.assertIn("pinned to phase 2", out)
+        self.assertEqual(self.lines(), before)
+
+    def test_d5_record_identity(self):
+        self.table()
+        self.touch("a")
+        cases = [((self.head(name="other"), "part 1 done"), "/other"), (("complete",), "no run header"),
+                 (("",), "no run header"), (("junk",), "no run header")]
+        for lines, want in cases:
+            write(self.rec, "".join(l + "\n" for l in lines))
+            code, out = self.st()
+            self.assertEqual(code, 2, (lines, out))
+            self.assertIn(want, out)
+        self.st("--start")
+        self.st("--done", "1")
+        subprocess.run(["git", "symbolic-ref", "HEAD", "refs/heads/feat-b"], cwd=self.repo, check=True)
+        code, out = self.st()
+        self.assertEqual(code, 2, out)
+        self.assertIn(f"branch {self.branch}", out)
+        self.assertEqual(self.st("--start"), (0, self.part(1)))
+        self.assertIn("branch=feat-b", self.lines()[0])
+
+    def test_owner_resume_on_retype(self):
+        self.table()
+        self.touch("a")
+        self.assertEqual(self.st("--start", "--args", "sec  x"), (0, self.part(1)))
+        self.st("--done", "1")
+        self.assertEqual(self.st("--start", "--args", "sec x"), (0, self.part(2, "r.md")))
+        self.assertIn("part 1 done", self.lines())
+        self.assertEqual(self.st("--restart", "--args", "sec x"), (0, self.part(1)))
+        self.assertEqual(len(self.lines()), 1)
+        self.st("--done", "1")
+        self.assertEqual(self.st("--start", "--args", "other"), (0, self.part(1)))
+        self.assertEqual(len(self.lines()), 1)
+        self.record(*[f"part {i} done" for i in range(1, 6)], "complete")
+        self.assertEqual(self.st("--start"), (0, self.part(1)))
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_d6_loop_with_no_phase_stops(self):
+        rows = list(ROWS)
+        self.table(rows, loops=[(3, 4, "true")])
+        self.touch("a", "b")
+        self.st("--start")
+        self.st("--done", "1")
+        code, out = self.st("--done", "2")
+        self.assertEqual(code, 2, out)
+        self.assertIn("printed no phase", out)
+
+    def test_d7_one_budget_and_group_kill(self):
+        mod = load_module()
+        self.assertLessEqual(mod.BUDGET_S, 60)
+        setattr(mod, "BUDGET_S", 1)
+        pidfile = os.path.join(self.repo, "pid")
+        rows = list(ROWS)
+        rows[0] = ("01.md", "-", "sleep 0.6")
+        rows[1] = ("02.md", "-", "sleep 0.6")
+        self.table(rows, record=False, locate=None)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(mod.main([self.p("parts.tsv")]), 2)
+        self.assertIn("time budget", buf.getvalue())
+        rows[0] = ("01.md", "-", f"sleep 30 & echo $! > {pidfile}; wait")
+        self.table(rows, record=False, locate=None)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(mod.main([self.p("parts.tsv")]), 2)
+        with open(pidfile, encoding="utf8") as f:
+            pid = int(f.read())
+        deadline = time.monotonic() + 3
+        while not pid_gone(pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(pid_gone(pid), f"orphan {pid}")
+
+    def test_d8_section_matching(self):
+        write(self.p("01.md"), "# P1\n\n### Step 1 — Setup\n\nx\n")
+        write(self.p("02.md"), "# P2\n\n### Step 10 — Report\n\nStep 1\n")
+        write(self.p("03.md"), "# P3\n\n5. **Generate checklist** - Create it:\n   1. **Sub** item\n")
+        write(self.p("04.md"), "# P4\n\n```\n### Step 1 — Setup\n```\n")
+        self.table()
+        for q, f in (("### Step 1", "01.md"), ("Step 1", "01.md"), ("Step 10", "02.md"), ("## Step 10 — Report", "02.md"),
+                     ("5. **Generate checklist**", "03.md"), ("Step 5", "03.md"), ("Generate checklist", "03.md")):
+            self.assertEqual(self.st("--section", q), (0, "section: " + self.p(f)), q)
+        code, out = self.st("--section", "## User Input")
+        self.assertEqual(code, 2, out)
+        self.assertIn("router", out)
+
+    def test_d9_every_answer_is_one_line(self):
+        self.table()
+        with open(self.rec, "wb") as f:
+            f.write(b"\xff\xfe\x00junk\n")
+        code, out = self.st()
+        self.assertEqual((code, len(out.splitlines())), (2, 1), out)
+        self.assertTrue(out.startswith("STOP: "), out)
+        rows = list(ROWS)
+        for check in ("printf '\\xff\\xfe'; exit 2", "python3 -c \"import sys; sys.stderr.write('E' * 50000); sys.exit(2)\""):
+            rows[0] = ("01.md", "-", check)
+            self.table(rows, record=False)
+            code, out = self.st()
+            self.assertEqual((code, len(out.splitlines())), (2, 1), out[:400])
+            self.assertLessEqual(len(out), 300)
+        r = subprocess.run([sys.executable, SCRIPT, "p/parts.tsv", "--done", "abc"], cwd=self.repo, capture_output=True,
+                           text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(r.stderr, "")
+        self.assertTrue(r.stdout.startswith("STOP: ") and len(r.stdout.splitlines()) == 1, r.stdout)
+
+    def test_d10_locate_without_variables_stops(self):
+        for locate in ("echo Something went wrong", "echo {}", "echo [1,2]"):
+            self.table(locate=locate)
+            self.record("part 1 done")
+            code, out = self.st()
+            self.assertEqual(code, 2, (locate, out))
+            self.assertIn("locate printed no variables", out)
+
+    def test_d15_done_in_a_loop_names_its_phase(self):
+        self.loop_table()
+        self.st("--start")
+        self.st("--done", "1")
+        self.st("--done", "2")
+        self.touch("c1", "d1")
+        self.st("--done", "3", "--in", "1")
+        self.assertEqual(self.st("--done", "4", "--in", "1"), (0, self.part(3, phase="2")))
+        self.assertEqual(self.st("--done", "4", "--in", "1"), (0, self.part(3, phase="2")))
+        self.touch("c2")
+        before = self.lines()
+        self.assertEqual(self.st("--done", "3", "--in", "1"), (0, self.part(3, phase="2")))
+        code, out = self.st("--done", "3", "--in", "9")
+        self.assertEqual(code, 2, out)
+        self.assertIn("part 3 phase 2 is current", out)
+        self.assertEqual(self.lines(), before)
+        self.assertEqual(self.st("--done", "3", "--in", "2"), (0, self.part(4, phase="2")))
+
+    def test_d18_done_without_record_checks_the_part(self):
+        self.table(record=False)
+        code, out = self.st("--done", "3")
+        self.assertEqual(code, 2, out)
+        self.assertIn("part 1 is current", out)
+        self.touch("a")
+        self.assertEqual(self.st("--done", "1"), (0, self.part(2, "r.md")))
+        self.assertEqual(self.st("--done", "1"), (0, self.part(2, "r.md")))
 
 
 if __name__ == "__main__":

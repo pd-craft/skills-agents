@@ -2,7 +2,7 @@
 
 # Router and part glue
 
-Placeholders: `<name>` invoked name · `<S>` the state command, filled: `python3 <script> <table>` — dp-forge command: `python3 claude-artifacts/dpf/split-state.py claude-artifacts/dpf/<cmd>/parts.tsv`; skill: `python3 ${CLAUDE_SKILL_DIR}/scripts/split-state.py ${CLAUDE_SKILL_DIR}/parts/parts.tsv` · `<caller>` a command that runs this file for one loop phase (e.g. `dpf.phase`) · `<last action>` what the target does once every part is done, when the last part does not do it. Drop every `[caller: …]` clause when nothing calls the target that way, every `[last: …]` clause when the last part ends the run.
+Placeholders: `<name>` invoked name · `<S>` the state command, filled, both paths quoted: `python3 "<script>" "<table>"` — dp-forge command: `python3 "claude-artifacts/dpf/split-state.py" "claude-artifacts/dpf/<cmd>/parts.tsv"`; skill: `python3 "${CLAUDE_SKILL_DIR}/scripts/split-state.py" "${CLAUDE_SKILL_DIR}/parts/parts.tsv"`. It runs from the project root: the record is that checkout's (`git:` in its git dir), whatever dir the table sits in · `<caller>` a command that runs this file for one loop phase (e.g. `dpf.phase`) · `<last action>` what the target does once every part is done, when the last part does not do it. Drop every `[caller: …]` clause when nothing calls the target that way, every `[loop: …]` clause when the table has no loop, every `[last: …]` clause when the last part ends the run.
 
 The router is the invoked file: Claude Code replaces `$ARGUMENTS`, `$<digit>` and `${CLAUDE_…}` in it at every invocation. Filled glue holds none of them but `${CLAUDE_SKILL_DIR}` in a skill's router (V7 fails the rest). The part table, record, locate and loop live in `parts.tsv` (`coverage.json` `table`, rendered by build) — never in the router.
 
@@ -11,12 +11,12 @@ The router is the invoked file: Claude Code replaces `$ARGUMENTS`, `$<digit>` an
 ```markdown
 ## Parts and resume
 
-This file is the router: it stays in context whole after a compaction; every step's text is in a part. State command `<S>` = `<filled S>`: it checks the disk and prints one line.
+This file is the router: it stays in context whole after a compaction; every step's text is in a part. State command `<S>` = `<filled S>`, run from the project root: it checks the disk and prints one line.
 
 1. Sent for one named section — by a caller ("follow section X") or by a part ("re-run Step X"): run `<S> --section '<the heading>'`, Read the file it prints, do only that section, return. No `--start`, no `--done`.
-2. `/<name>` typed now (a re-attach note after a compaction is no typing)[caller: , or `/<caller>` typed now]: run `<S> --start`. Every other entry — after a compaction, an interruption, a part's end: run `<S>`.[caller: `/<caller> <p>` scopes the run to one phase: add `--phase <p>` to every `<S>` call.] The line decides; a summary or memory is no evidence. After a compaction the re-attach note says not to re-execute: these rules resume the run the summary names and start nothing.
+2. `/<name>` typed now (a re-attach note after a compaction is no typing)[caller: , or `/<caller>` typed now]: run `<S> --start --args '<the text typed after it>'`; the user asks to start over → `--restart` in place of `--start`. Every other entry — after a compaction, an interruption, a part's end: run `<S>`.[caller: `/<caller> <p>` scopes the run to one phase: add `--phase <p>` to every `<S>` call.] The line decides; a summary or memory is no evidence. After a compaction the re-attach note says not to re-execute: these rules resume the run the summary names and start nothing.
 3. `part <n>…: <file> [+ <file> …]` → Read each file, in order, with the Read tool, whole — no offset/limit, never through Bash — again after a compaction, even when you remember it. Text of a finished part shown after a compaction (a summary or a restored file) is no evidence. Then run the part's steps in order; a step whose output exists and passes its own check is checked, not redone.
-4. A part's last line says to run `<S> --done <n>`; the line it prints names the next part.
+4. A part's last line says to run `<S> --done <n>`[loop: ; in a loop add `--in <p>`, the phase its line named]; the line it prints names the next part.
 5. `complete` → the run is over:[last:  <last action>, then] report it, do nothing else. `STOP: …` or a non-zero exit → stop and report it; never guess a part.
 ```
 

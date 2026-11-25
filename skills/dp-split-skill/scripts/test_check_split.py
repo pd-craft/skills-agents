@@ -376,6 +376,8 @@ class TestBuildVerify(Base):
         wd, cov = self.built()
         write(os.path.join(self.tmp, "skills/tiny/parts/99-old.md"), "pre-existing\n")
         write(os.path.join(self.tmp, "skills/tiny/refs/ornith.md"), "pre-existing\n")
+        git(self.tmp, "init", "-q")
+        git(self.tmp, "add", "skills/tiny/parts/99-old.md", "skills/tiny/refs/ornith.md")
         cov["layout"]["refs_dir"] = "skills/tiny/refs"
         v = self.rebuild_verify(wd, cov)
         self.assertNotIn("V9", v.stdout)
@@ -468,6 +470,8 @@ class TestBuildVerify(Base):
         self.assertRegex(v.stdout, r"FAIL V12 .*FORMAT\.md")
         tmp = self.new_tmp()
         self.make(tmp, "skills/tiny/FORMAT.md", "# Format\n")
+        git(tmp, "init", "-q")
+        git(tmp, "add", "skills/tiny/FORMAT.md")
         wd, _ = self.built(tmp, text=text, sub="")
         v = run("verify", wd)
         self.assertEqual(v.returncode, 0, v.stdout)
@@ -629,6 +633,7 @@ class TestState(Base):
         self.assertEqual(st()["reason"], "live run pending")
         rec("06-proof.md", "STATUS: done\n")
         self.assertEqual(st()["phase"], "complete")
+        write(target, TINY)
         self.init(tmp, target, "--threshold", "10")
 
     def test_t26_state_from_worktree(self):
@@ -882,7 +887,7 @@ class TestV2(Base):
         ref = "skills/tiny/refs/big.md"
         cov["transforms"] = [{"line": 9, "kind": "import-to-ref", "refs": [ref]}]
         cov["layout"]["refs_dir"] = "skills/tiny/refs"
-        write(os.path.join(wd, "glue", "refbig.md"), "<!-- LLM-PRIMARY: /tiny shared text — big; read by parts 1. -->\n")
+        write(os.path.join(wd, "glue", "refbig.md"), "<!-- LLM-PRIMARY: /tiny shared text — big; read by parts 1. -->\nbig\n")
         cov["files"].append({"path": ref, "role": "ref", "items": [{"glue": "glue/refbig.md"}]})
         cov["table"]["rows"][0]["refs"] = [ref]
         design = hashlib.sha256(b"STATUS: done\n").hexdigest()
@@ -1013,6 +1018,105 @@ class TestV2(Base):
         r = run("verify", wd)
         self.assertEqual(r.returncode, 2, r.stdout)
         self.assertIn("TAB", r.stderr)
+
+
+class TestStress(Base):
+    """The 2026-11-25 stress-test defects (04-opus-split-skill-v2-stress.md), one test per defect."""
+
+    def test_d3_parts_out_of_original_order_fail(self):
+        wd, cov = self.built()
+        c = copy(cov)
+        c["table"]["rows"].reverse()
+        v = self.rebuild_verify(wd, c)
+        self.assertEqual(v.returncode, 3, v.stdout)
+        self.assertRegex(v.stdout, r"FAIL V14 skills/tiny/parts/01-alpha\.md: .*original line 10.*row 1")
+        c = copy(cov)
+        c["files"][1]["items"][1:3], c["files"][2]["items"][1:3] = c["files"][2]["items"][1:3], c["files"][1]["items"][1:3]
+        v = self.rebuild_verify(wd, c)
+        self.assertRegex(v.stdout, r"FAIL V14 skills/tiny/parts/02-beta\.md")
+
+    def test_d4_original_bound_to_init(self):
+        wd, cov = self.built()
+        rec = json.loads(read(os.path.join(wd, "00-target.json")))
+        self.assertEqual(rec["sha256"], hashlib.sha256(TINY.encode()).hexdigest())
+        p = os.path.join(wd, "00-original.md")
+        write(p, read(p).replace("Beta line one.", "Beta line ONE."))
+        v = self.rebuild_verify(wd, cov)
+        self.assertEqual(v.returncode, 3, v.stdout)
+        self.assertIn("FAIL V0 00-original.md: differs from the target init copied", v.stdout)
+
+    def test_d11_stray_file_in_parts_dir(self):
+        wd, _ = self.built()
+        write(os.path.join(self.tmp, "skills/tiny/parts/04-extra.md"), "# extra\n")
+        write(os.path.join(self.tmp, "skills/tiny/parts/kept.md"), "# tracked before the split\n")
+        git(self.tmp, "init", "-q")
+        git(self.tmp, "add", "skills/tiny/parts/kept.md")
+        v = run("verify", wd)
+        self.assertEqual(v.returncode, 3, v.stdout)
+        self.assertIn("FAIL V9 skills/tiny/parts/04-extra.md: stray", v.stdout)
+        self.assertNotIn("kept.md", v.stdout)
+
+    def transform(self, ref_text, imported="big\n"):
+        write(os.path.join(self.tmp, "big.md"), imported)
+        wd, cov = self.prepare(text=BIG_IN_B1)
+        cov["blocks"][0]["end"] = 8
+        cov["blocks"].insert(1, {"id": "T1", "start": 9, "end": 9})
+        ref = "skills/tiny/refs/big.md"
+        cov["transforms"] = [{"line": 9, "kind": "import-to-ref", "refs": [ref]}]
+        cov["layout"]["refs_dir"] = "skills/tiny/refs"
+        write(os.path.join(wd, "glue", "refbig.md"), ref_text)
+        cov["files"].append({"path": ref, "role": "ref", "items": [{"glue": "glue/refbig.md"}]})
+        cov["table"]["rows"][0]["refs"] = [ref]
+        design = hashlib.sha256(b"STATUS: done\n").hexdigest()
+        write(os.path.join(wd, "02-approval.md"), f"STATUS: approved\nDESIGN: {design}\n")
+        return self.rebuild_verify(wd, cov)
+
+    def test_d12_transform_ref_holds_the_imported_text(self):
+        v = self.transform("<!-- LLM-PRIMARY: /tiny shared text — big; read by parts 1. -->\n")
+        self.assertEqual(v.returncode, 3, v.stdout)
+        self.assertIn("FAIL V15 coverage.json: transform line 9: its refs lack 1 lines of big.md", v.stdout)
+        self.tmp = self.new_tmp()
+        v = self.transform("<!-- head -->\nbig\n", imported="## Index\n\n## Ref 1 — skills/tiny/refs/big.md\n")
+        self.assertNotIn("FAIL V15", v.stdout)
+
+    def test_d13_measure_derived_from_the_original(self):
+        wd, cov = self.built()
+        c = copy(cov)
+        c["files"][0]["items"] = [i for i in c["files"][0]["items"] if i.get("block") != "B1"]
+        c["files"][1]["items"].insert(1, {"block": "B1"})
+        v = self.rebuild_verify(wd, c)
+        self.assertIn("FAIL V7 skills/tiny/parts/01-alpha.md", v.stdout)
+        m = os.path.join(wd, "01-measure.json")
+        write(m, json.dumps({**json.loads(read(m)), "substitution": []}))
+        self.assertIn("FAIL V7 skills/tiny/parts/01-alpha.md", run("verify", wd).stdout)
+
+    def test_d14_record_is_git_only(self):
+        wd, cov = self.built()
+        cov["table"]["record"] = "claude-artifacts/dpf/x/.run"
+        save_cov(wd, cov)
+        r = run("verify", wd)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("record must be null or git:<name>", r.stderr)
+
+    def test_d16_init_refuses_a_built_router(self):
+        self.built()
+        r = run("init", os.path.join(self.tmp, TARGET), "--repo", self.tmp, "--new", "--threshold", "10")
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("is the router a build of", r.stderr)
+
+    def test_d17_paths_quoted(self):
+        with open(os.path.join(os.path.dirname(HERE), "SKILL.md"), encoding="utf8") as f:
+            self.assertIn('`<CS>` = `"${CLAUDE_SKILL_DIR}/scripts/check-split.py"`', f.read())
+        with open(os.path.join(os.path.dirname(HERE), "refs", "router-template.md"), encoding="utf8") as f:
+            t = f.read()
+        self.assertIn('python3 "claude-artifacts/dpf/split-state.py" "claude-artifacts/dpf/<cmd>/parts.tsv"', t)
+        self.assertIn('python3 "${CLAUDE_SKILL_DIR}/scripts/split-state.py" "${CLAUDE_SKILL_DIR}/parts/parts.tsv"', t)
+
+    def test_md_sizes(self):
+        skill = os.path.dirname(HERE)
+        for dp, _, ns in os.walk(skill):
+            for n in [n for n in ns if n.endswith(".md")]:
+                self.assertLessEqual(os.path.getsize(os.path.join(dp, n)), 12000, n)
 
 
 if __name__ == "__main__":
