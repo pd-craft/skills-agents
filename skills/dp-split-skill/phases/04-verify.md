@@ -16,7 +16,7 @@ Input: `coverage.json`, the built files, `00-original.md`. Output: `04-verify.tx
 | V4 | original lines missing or extra across the new files | a block is missing or text was typed — use blocks |
 | V5 | a glue line repeats an original line | put the block there instead |
 | V6 | router over 5,000 bytes (the whole file plus its `@` imports) or a part over its hard budget | move a block to another part or a ref (new boundary → phase 02) |
-| V7 | a substitution line outside the router · a substitution form in a glue line (`${CLAUDE_…}` only in a skill's router glue) | move its block into the router · reword the glue (awk field `$(2)`, never `$2`; refs go in the table row) |
+| V7 | a substitution line outside the router · a substitution form in a glue line (`${CLAUDE_…}` only in a skill's router glue; none in a `layout.tree` router, original lines too) | move its block into the router · reword the glue (awk field `$(2)`, never `$2`; refs go in the table row) |
 | V8 | a pointer resolves to no file | fix the glue path |
 | V9 | a part no table row names, a ref nothing names, a stray (a file listed in `03-built.txt` that `coverage.json` no longer lists, or a file in the parts or refs dir that `coverage.json`, a build and git do not know), a part or ref under `commands/` | point at it · delete the stray (a git-tracked file is never reported) · another dir (phase 02) |
 | V10 | router frontmatter differs from the original | restore; only `frontmatter_add` may add lines |

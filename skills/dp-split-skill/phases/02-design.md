@@ -11,12 +11,15 @@ Input: `01-inventory.md`, `01-measure.json`, `01-refs.json` (query it with `jq`)
 | Target | Router | Parts · refs | Pointer form | Table · state script |
 |---|---|---|---|---|
 | skill `…/<name>/SKILL.md` | unchanged path | `<skill>/parts/NN-<slug>.md` · `<skill>/refs/<slug>.md`; the original has file-relative references → parts flat in `<skill>/` | `${CLAUDE_SKILL_DIR}/parts/NN-<slug>.md` | `<skill>/parts/parts.tsv` · `<skill>/scripts/split-state.py` |
-| command on a dpf path | unchanged path: keeps `/name`, the link and every path reader | a non-command dir already shipped with the command to every project (dp-forge: a subdir of `claude-artifacts/dpf/`) — owner decision | repo-relative, like the command's other references | `<parts dir>/parts.tsv` · one shared `claude-artifacts/dpf/split-state.py` (ships with the dir via `dp-forge link`) |
-| any other command | unchanged path, parts in a non-command dir every linking project reaches — or convert to `.claude/skills/<name>/SKILL.md` (path changes; a namespaced `/<ns>:<name>` loses its prefix) — owner decision | row 1 or 2 | like row 1 or 2 |
+| skill on a dpf path in a shipped non-`.claude` tree `<tree>`, reached through `.claude/skills/<name>` (dp-forge: `claude-artifacts/dpf-skills`) | real path `<tree>/<name>/SKILL.md` | flat in `<tree>/<name>/`: `NN-<slug>.md` · `ref-<slug>.md` | repo-relative, never `${CLAUDE_SKILL_DIR}` | `<tree>/<name>/parts.tsv` · one shared `<tree>/split-state.py` · `layout.tree` = `<tree>`, no `frontmatter_add` |
+| command on a dpf path | unchanged path: keeps `/name`, the link and every path reader | a non-command dir already shipped with the command to every project — owner decision | repo-relative, like the command's other references | `<parts dir>/parts.tsv` · one shared `split-state.py` at that dir's root (ships with it) |
+| any other command | unchanged path, parts in a non-command dir every linking project reaches — or convert to `.claude/skills/<name>/SKILL.md` (path changes; a namespaced `/<ns>:<name>` loses its prefix) — owner decision | row 1, 2 or 3 | like row 1, 2 or 3 |
 | `--doc` target `<dir>/<file>.md` | unchanged path: the index | refs `<dir>/<stem>/NN-<slug>.md` | repo-relative | no table, no script |
 | FORBIDDEN | — | any dir under a `commands/` tree: every `.md` there registers `/<dir>:<file>` | — | — |
 
 - A command file has no skill dir: `${CLAUDE_SKILL_DIR}` does not expand in it. Nothing expands in a part: `$ARGUMENTS`, `${CLAUDE_…}` and the shell-injection forms (phase 01 § 4) work only in the invoked file. So a part names no pointer: its table row lists its refs.
+- Pointer form: `${CLAUDE_SKILL_DIR}` only when every reader invokes the file; a file any reader Reads by path (operator prompt, `@`-import, agent, drift check) is repo-relative, run from the project root — a skill too.
+- A linked skill loads (`${CLAUDE_SKILL_DIR}` = the link path); `init` records the realpath; build writes in `dirname(realpath(SKILL.md))`, never through the link.
 - A project rule that prescribes another layout for a split command (dp-forge: `DPF-COMMAND-AUTHORING.md` R7, `references/*.md`), or a flat scanner in `01-inventory.md` that would miss a subdir → name both in the owner question (§ 8); the choice never puts a file under `commands/`.
 - A skill dir wins over a same-name command; a personal skill (`~/.claude/skills`) wins over a project one.
 - Router path ≠ original path, or `/name` changes → every path reader in `01-inventory.md` needs an update.

@@ -26,7 +26,8 @@ SCHEMA = r"""coverage.json schema (version 2):
     "router": "<root-relative router path = the target's path in root>",
     "parts_dir": "<root-relative dir>",
     "refs_dir": "<root-relative dir or null>",
-    "pointer_prefixes": [{"prefix": "<text a pointer starts with>", "base": "<root-relative dir it stands for>"}]
+    "pointer_prefixes": [{"prefix": "<text a pointer starts with>", "base": "<root-relative dir it stands for>"}],
+    "tree": "<root-relative shipped tree dir: a tree skill only, else absent>"
   },
   "frontmatter_add": ["name: <x>"],
   "blocks": [{"id": "<unique>", "start": 1, "end": 1, "note": "<optional>"}],
@@ -44,6 +45,9 @@ SCHEMA = r"""coverage.json schema (version 2):
 - There is exactly one `router` file, and its path equals `layout.router`.
 - `blocks` use the line numbers of `00-original.md` and must not include frontmatter lines.
 - `allow` and `incoming` are optional (`allow` falls back to the defaults, `incoming` to `[]`), and `frontmatter_add` defaults to `[]`.
+- `layout.tree` (a skill in a shipped tree, phase 02 § 1): router = `<tree>/<name>/SKILL.md` by its real path,
+  parts_dir = its dir, refs_dir null or that dir, table.path = `<that dir>/parts.tsv`, table.script =
+  `<tree>/split-state.py`, frontmatter_add empty; no `${CLAUDE_…}` in the router (V7).
 - `table` is required for kind skill or command and absent (null) for kind doc; rows are numbered by their order; no TAB or
   newline in any table string. Build renders it to `table.path` and installs `table.script` (the canonical split-state.py).
 - A transform's block is exactly its one `@` line and sits in no file; its refs replace it in the table rows.
@@ -53,6 +57,7 @@ ALLOW = {"router_max_bytes": 5000, "router_warn_bytes": 4500, "read_budget_bytes
 ORIG = "00-original.md"
 HEAD = re.compile(r"^(#{1,4}) (.+)$")
 SUBST = [r"\$ARGUMENTS\b", r"\$ARGUMENTS\[\d+\]", r"\$\d+(?!\w)", r"\$\{CLAUDE_[A-Z_]+\}", r"!`", r"```!"]
+CLAUDE_VAR = re.compile(SUBST[3])
 IMPORT = re.compile(r"^\s*@[\w./~-]+\.md\b")
 FILE_REL = [re.compile(r"([\w.-]+\.(?:md|sh|py|json)) \(this dir\)"), re.compile(r"\]\((\.{1,2}/[^)]+)\)"),
             re.compile(r"`(\.{1,2}/[^`]+)`")]
@@ -441,6 +446,8 @@ def check_layout(lay):
     need(isinstance(pp, list) and all(isinstance(p, dict) and isinstance(p.get("prefix"), str)
                                       and isinstance(p.get("base"), str) for p in pp),
          "coverage.json: layout.pointer_prefixes must be a list of {prefix, base}")
+    need(lay.get("tree") is None or isinstance(lay["tree"], str),
+         "coverage.json: layout.tree must be a root-relative dir or absent")
 
 
 def check_v2(cov):
@@ -527,6 +534,29 @@ def check_paths(cov):
         under_root(root, rel)
 
 
+def tree_problems(cov):
+    """`layout.tree`: what each layout value must be — flat in the router's dir, one state script at the tree root."""
+    lay, t, tree = cov["layout"], cov["table"] or {}, os.path.normpath(cov["layout"]["tree"])
+    d = os.path.dirname(os.path.normpath(lay["router"]))
+    rules = [("layout.router", lay["router"], os.path.join(tree, os.path.basename(d), "SKILL.md")),
+             ("layout.parts_dir", lay["parts_dir"], d), ("layout.refs_dir", lay.get("refs_dir") or d, d),
+             ("table.path", t.get("path", ""), os.path.join(d, "parts.tsv")),
+             ("table.script", t.get("script", ""), os.path.join(tree, STATE_SCRIPT))]
+    bad = [f"{k} is {have or '-'}, must be {want}" for k, have, want in rules if os.path.normpath(have or "-") != want]
+    return bad + (["frontmatter_add must be [] (no name:)"] if cov["frontmatter_add"] else [])
+
+
+def check_tree(cov):
+    """A tree skill is written in its real dir: never through a link (e.g. `.claude/skills/<name>`) into it."""
+    if cov["layout"].get("tree") is None:
+        return
+    bad = tree_problems(cov)
+    need(not bad, f"coverage.json: layout.tree {cov['layout']['tree']}: " + "; ".join(bad))
+    d = os.path.join(cov["root"], os.path.dirname(os.path.normpath(cov["layout"]["router"])))
+    need(os.path.realpath(d) == d, f"coverage.json: layout.tree: router dir {os.path.relpath(d, cov['root'])} is "
+         "reached through a link — give its real path (00-target.json rel_path)")
+
+
 def under_root(root, rel):
     full = os.path.normpath(os.path.join(root, rel))
     need(not os.path.isabs(rel) and os.path.commonpath([root, full]) == root,
@@ -556,6 +586,7 @@ def load(wd):
     check_shape(cov)
     blocks = check_refs(cov, fm_end, len(orig))
     check_paths(cov)
+    check_tree(cov)
     glue = load_glue(wd, cov)
     data = b"".join(orig)
     return Ctx(wd, cov, orig, fm_end, blocks, glue, measure(data, text_lines(data), fm_end))
@@ -852,8 +883,12 @@ def v6(ctx):
 
 def import_lines(ctx, f):
     """(original line, token) of every @ line in a file's blocks, dup items included."""
-    nums = [n for it in block_items(f) for n in range(ctx.blocks[it["block"]][0], ctx.blocks[it["block"]][1] + 1)]
-    return [(n, dec(ctx.orig[n - 1]).strip()[1:]) for n in nums if IMPORT.match(dec(ctx.orig[n - 1]))]
+    return [(n, dec(ctx.orig[n - 1]).strip()[1:]) for n in block_lines(ctx, f) if IMPORT.match(dec(ctx.orig[n - 1]))]
+
+
+def block_lines(ctx, f):
+    """Every original line number in a file's blocks, dup items included."""
+    return [n for it in block_items(f) for n in range(ctx.blocks[it["block"]][0], ctx.blocks[it["block"]][1] + 1)]
 
 
 def import_file(ctx, token):
@@ -875,7 +910,16 @@ def v7(ctx):
         f = hm.get(block_of(ctx, e["line"]))
         if f is not None and f["role"] != "router":
             out.append(v7_line(ctx, f, e, router_args))
-    return out + glue_subst(ctx)
+    return out + glue_subst(ctx) + v7_tree(ctx)
+
+
+def v7_tree(ctx):
+    """A `layout.tree` router is Read by path, where ${CLAUDE_…} stays literal: none in its original lines either."""
+    if ctx.cov["layout"].get("tree") is None:
+        return []
+    f = router_file(ctx)
+    return [f"FAIL V7 {f['path']}: line {n} has ${{CLAUDE_…}} in a layout.tree router — a reader Reads it by path; "
+            "fix the original in its own commit" for n in block_lines(ctx, f) if CLAUDE_VAR.search(dec(ctx.orig[n - 1]))]
 
 
 def v7_line(ctx, f, e, router_args):
@@ -890,11 +934,13 @@ def v7_line(ctx, f, e, router_args):
 
 def glue_subst(ctx):
     """Glue never carries an argument or shell form (the invoked router would expand it); a part or ref glue line
-    never carries ${CLAUDE_…} either (it does not expand in a file the model Reads), nor a command's router."""
+    never carries ${CLAUDE_…} either (it does not expand in a file the model Reads), nor a command's or a
+    `layout.tree` router."""
     args = arg_names(text_lines(b"".join(ctx.orig)), ctx.fm_end)
     every = [re.compile(p) for p in SUBST + [rf"\${re.escape(a)}\b" for a in args]]
-    command = load_json(os.path.join(ctx.wd, "00-target.json")).get("kind") != "skill"
-    in_router = every if command else [p for p in every if "CLAUDE_" not in p.pattern]
+    kind = load_json(os.path.join(ctx.wd, "00-target.json")).get("kind")
+    skill_dir = kind == "skill" and ctx.cov["layout"].get("tree") is None
+    in_router = [p for p in every if "CLAUDE_" not in p.pattern] if skill_dir else every
     seen, out = set(), []
     for f in ctx.cov["files"]:
         pats = in_router if f["role"] == "router" else every

@@ -1109,7 +1109,7 @@ class TestStress(Base):
             self.assertIn('`<CS>` = `"${CLAUDE_SKILL_DIR}/scripts/check-split.py"`', f.read())
         with open(os.path.join(os.path.dirname(HERE), "refs", "router-template.md"), encoding="utf8") as f:
             t = f.read()
-        self.assertIn('python3 "claude-artifacts/dpf/split-state.py" "claude-artifacts/dpf/<cmd>/parts.tsv"', t)
+        self.assertIn('python3 "claude-artifacts/dpf-skills/split-state.py" "claude-artifacts/dpf-skills/<name>/parts.tsv"', t)
         self.assertIn('python3 "${CLAUDE_SKILL_DIR}/scripts/split-state.py" "${CLAUDE_SKILL_DIR}/parts/parts.tsv"', t)
 
     def test_md_sizes(self):
@@ -1174,6 +1174,137 @@ class TestPilotFriction(Base):
             text = f.read()
         self.assertNotIn("!`", text)
         self.assertIn("target changed since init", text)
+
+
+TREE = "claude-artifacts/dpf-skills"
+TREE_SKILL = f"{TREE}/dpf.x"
+TREE_ROUTER = f"{TREE_SKILL}/SKILL.md"
+TREE_LINK = ".claude/skills/dpf.x"
+TREE_TEXT = TINY.replace("name: tiny\n", "disable-model-invocation: true\n")  # S5: no name:, same line count
+
+
+class TestTreeSkill(Base):
+    """Layout S: a skill in a shipped tree (dp-forge `claude-artifacts/dpf-skills`), reached through .claude/skills."""
+
+    def tree(self, tmp=None, text=TREE_TEXT, name="dpf.x"):
+        tmp = tmp or self.tmp
+        skill, link = f"{TREE}/{name}", f".claude/skills/{name}"
+        if not os.path.isdir(os.path.join(tmp, ".git")):
+            git(tmp, "init", "-q")
+        self.make(tmp, f"{skill}/SKILL.md", text)
+        os.makedirs(os.path.join(tmp, ".claude", "skills"), exist_ok=True)
+        os.symlink(f"../../{skill}", os.path.join(tmp, link))
+        out = self.init(tmp, os.path.join(tmp, link, "SKILL.md"), "--threshold", "10")
+        approve(out["workdir"])
+        cov = happy(tmp, out["workdir"], router=f"{skill}/SKILL.md", base=skill, sub="", prefix=f"{skill}/")
+        cov["layout"].update(tree=TREE, pointer_prefixes=[{"prefix": f"{TREE}/", "base": TREE}])
+        cov["table"]["script"] = f"{TREE}/split-state.py"
+        write(os.path.join(out["workdir"], "glue", "rules.md"),
+              f'## Parts\n\nState: python3 "{TREE}/split-state.py" "{skill}/parts.tsv"\n\n')
+        save_cov(out["workdir"], cov)
+        return out, cov
+
+    def test_s1_init_on_the_link_records_the_realpath(self):
+        out, _ = self.tree()
+        self.assertEqual(out["path"], os.path.join(self.tmp, TREE_LINK, "SKILL.md"))
+        self.assertEqual(out["realpath"], os.path.join(self.tmp, TREE_ROUTER))
+        self.assertEqual((out["kind"], out["name"], out["rel_path"]), ("skill", "dpf.x", TREE_ROUTER))
+        self.assertEqual(self.state(self.tmp, f"{TREE_LINK}/SKILL.md")["workdir"], out["workdir"])
+        self.assertEqual(self.state(self.tmp, TREE_ROUTER)["workdir"], out["workdir"])
+
+    def test_s2_build_flat_with_one_shared_script(self):
+        out, _ = self.tree()
+        r = run("build", out["workdir"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.tmp, TREE_SKILL))),
+                         ["01-alpha.md", "02-beta.md", "SKILL.md", "parts.tsv"])
+        with open(os.path.join(self.tmp, TREE, "split-state.py"), "rb") as a, \
+                open(os.path.join(HERE, "split-state.py"), "rb") as b:
+            self.assertEqual(a.read(), b.read())
+        self.assertTrue(os.path.islink(os.path.join(self.tmp, TREE_LINK)))
+        v = run("verify", out["workdir"])
+        self.assertEqual(v.returncode, 0, v.stdout)
+        self.assertEqual([x for x in v.stdout.splitlines() if x.startswith("FAIL")], [])
+        out2, _ = self.tree(name="dpf.y")
+        r = run("build", out2["workdir"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("kept claude-artifacts/dpf-skills/split-state.py script", r.stdout)
+
+    def test_s3_layout_values_refused(self):
+        out, cov = self.tree()
+        cases = [
+            (("table", "script", f"{TREE_SKILL}/scripts/split-state.py"),
+             r"table\.script is .*, must be claude-artifacts/dpf-skills/split-state\.py"),
+            (("table", "path", f"{TREE_SKILL}/parts/parts.tsv"),
+             r"table\.path is .*, must be claude-artifacts/dpf-skills/dpf\.x/parts\.tsv"),
+            (("layout", "parts_dir", f"{TREE_SKILL}/parts"), r"layout\.parts_dir is "),
+            (("layout", "refs_dir", f"{TREE_SKILL}/refs"), r"layout\.refs_dir is "),
+            ((None, "frontmatter_add", ["name: dpf.x"]), r"frontmatter_add must be \[\]"),
+            (("layout", "tree", 7), r"layout\.tree must be a root-relative dir"),
+        ]
+        for (sec, key, val), pat in cases:
+            c = copy(cov)
+            (c[sec] if sec else c)[key] = val
+            save_cov(out["workdir"], c)
+            for cmd in ("build", "verify"):
+                r = run(cmd, out["workdir"])
+                self.assertEqual(r.returncode, 2, f"{cmd} {key}: {r.stdout}{r.stderr}")
+                self.assertRegex(r.stderr, pat)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, TREE_SKILL, "parts.tsv")))
+
+    def test_s4_never_through_the_link(self):
+        out, _ = self.tree()
+        wd = out["workdir"]
+        cov = happy(self.tmp, wd, router=f"{TREE_LINK}/SKILL.md", base=TREE_LINK, sub="", prefix=f"{TREE_LINK}/")
+        cov["layout"]["tree"] = ".claude/skills"
+        cov["table"]["script"] = ".claude/skills/split-state.py"
+        save_cov(wd, cov)
+        r = run("build", wd)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("reached through a link", r.stderr)
+        self.assertEqual(read(os.path.join(self.tmp, TREE_ROUTER)), TREE_TEXT)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, TREE_SKILL, "01-alpha.md")))
+
+    def test_s5_v7_no_claude_var_in_a_tree_router(self):
+        out, cov = self.tree()
+        self.assertEqual(run("build", out["workdir"]).returncode, 0)
+        write(os.path.join(out["workdir"], "glue", "see.md"), "Skill dir: ${CLAUDE_SKILL_DIR}.\n")
+        cov["files"][0]["items"].append({"glue": "glue/see.md"})
+        v = self.rebuild_verify(out["workdir"], cov)
+        self.assertEqual(v.returncode, 3, v.stdout)
+        self.assertIn(f"FAIL V7 glue/see.md:1: substitution form in glue of {TREE_ROUTER}", v.stdout)
+        tmp = self.new_tmp()
+        out, _ = self.tree(tmp, text=TREE_TEXT.replace("Input: $ARGUMENTS\n", "Input: $ARGUMENTS ${CLAUDE_SKILL_DIR}\n"))
+        r = run("build", out["workdir"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        v = run("verify", out["workdir"])
+        self.assertEqual(v.returncode, 3, v.stdout)
+        self.assertIn(f"FAIL V7 {TREE_ROUTER}: line 8 has ${{CLAUDE_…}} in a layout.tree router", v.stdout)
+
+    def test_s6_v16_byte_equal_at_the_tree_root(self):
+        out, _ = self.tree()
+        self.assertEqual(run("build", out["workdir"]).returncode, 0)
+        with open(os.path.join(self.tmp, TREE, "split-state.py"), "a", encoding="utf8") as f:
+            f.write("# drift\n")
+        v = run("verify", out["workdir"])
+        self.assertEqual(v.returncode, 3, v.stdout)
+        self.assertIn("FAIL V16 claude-artifacts/dpf-skills/split-state.py: missing or differs", v.stdout)
+
+    def test_s7_tree_layout_docs(self):
+        skill = os.path.dirname(HERE)
+        want = {
+            "phases/02-design.md": ["`layout.tree` = `<tree>`", "repo-relative, never `${CLAUDE_SKILL_DIR}`",
+                                    "- Pointer form: `${CLAUDE_SKILL_DIR}` only when every reader invokes the file"],
+            "phases/01-inventory.md": ["`.claude/skills/dpf.*`"],
+            "phases/03-build.md": ["`layout.tree` = `<tree>` for a tree skill"],
+            "refs/router-template.md": [
+                'python3 "claude-artifacts/dpf-skills/split-state.py" "claude-artifacts/dpf-skills/<name>/parts.tsv"'],
+        }
+        for rel, needles in want.items():
+            text = read(os.path.join(skill, rel))
+            for n in needles:
+                self.assertIn(n, text, rel)
+            self.assertNotIn("claude-artifacts/dpf/split-state.py", text, rel)
 
 
 if __name__ == "__main__":
