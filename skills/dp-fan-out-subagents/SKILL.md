@@ -1,6 +1,6 @@
 ---
 name: dp-fan-out-subagents
-description: Route work to the cheapest subagent that does it well, and run it — free local Ornith or Qwen 27B, Claude Haiku, Sonnet or Opus. Load it BEFORE any Agent/subagent call, and whenever the user says fan out, use subagents, delegate, use ornith, use haiku, use local, local agent, or do it for free. Covers which model and effort fit, the local server state, session size and splitting, result files, parallel limits and the temporary review counts.
+description: Route work to the cheapest subagent that does it well, and run it — free local Ornith or Qwen 27B, Claude Haiku, Sonnet or Opus. Load it BEFORE any Agent/subagent call, and whenever the user says fan out, use subagents, delegate, use ornith, use haiku, use local, local agent, or do it for free. Covers which model and effort fit, the local server state, session size and splitting, result files, parallel limits and the temporary review counts. Not for the subagent calls inside a running repo pipeline command such as `/dpf.*`: those run as the command says.
 allowed-tools: Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/local.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/local-status.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/run-dir.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/reviews.py:*)
 compatibility:
   tools:
@@ -14,6 +14,7 @@ compatibility:
 
 For delegated work the main session is the orchestrator: it routes, writes briefs and reads result-file summaries.
 It doesn't pre-investigate or read the source material; the worker reads its inputs and writes a file.
+Out of scope: the subagent calls a repo pipeline command makes while it runs (`/dpf.specify`, `/dpf.plan`, `/dpf.tasks`, `/dpf.implement`, `/dpf.phase` and the like). They are the product's: each runs at the model and effort the command or its agent file sets, and this skill adds no route, local model, review pass or parallel cap to them.
 This skill is the only place that sets workers, models, efforts and parallel caps; repo files don't (a repo's selection
 guide only names agent types). A worker the user names wins; if the table disagrees, say so once.
 
@@ -48,7 +49,7 @@ processing), the 27B the Haiku and Sonnet rows (and Ornith's row). Don't switch 
   or Haiku. A scripted test (self-asserting, the repo's testing guide) needs no LLM: the session runs it. Only an
   exploratory run goes to the local model via `local.sh`, with a fixed driver script and only that script allowed
   (`--allowedTools "Bash(<driver>:*)"`); the repo's testing guide sets how the driver signals processes.
-- Claude workers use `subagent_type: general-purpose` (Explore and Plan can't write the result file). A repo's selection guide picks the agent type for its roles: use that type with the model and effort from this table; on a local model, `local.sh --agent <type>`. Repo pipelines (e.g. `/dpf.*`) are products and keep their own parallel setting.
+- Claude workers use `subagent_type: general-purpose` (Explore and Plan can't write the result file). A repo's selection guide picks the agent type for its roles: use that type with the model and effort from this table; on a local model, `local.sh --agent <type>`. Repo pipelines (e.g. `/dpf.*`) are out of scope (above).
 - If this session itself runs on a local model, `opus`, `sonnet` and `haiku` map to it or fail with `model_not_found`: use `local.sh` or work inline, don't retry, and skip the reviews.
 - Details: Ornith `refs/ornith.md` (fit, limits, checks, tested briefs in `refs/briefs/`), Haiku `refs/haiku.md`, 27B `refs/local-27b.md`.
 
