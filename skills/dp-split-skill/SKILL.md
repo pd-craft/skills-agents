@@ -25,7 +25,7 @@ The target = the first path above; pass it to `<CS>` as given (a relative path i
 2. Verbatim: original text moves unchanged — no rewording, condensing, reordering inside a block, no fixes. Condensing (`md-optimizer`) is a later, separate change, and FORBIDDEN on a runner or pipeline prompt.
 3. New text is glue only: router sections, part header and footer, pointers (`refs/router-template.md`). A glue line never repeats an original line.
 4. Files are written by `<CS> build` from `coverage.json`, never typed or pasted by hand.
-5. The original stays intact until phase 06 passes: build on a branch or worktree when any project links the target live; merge only after the proof. `00-original.md` in the work dir is the reference copy.
+5. The original stays intact until phase 06 passes: build in a worktree of the target's own repo when any project links it live — never in that checkout, never through a link; merge only after the proof. `00-original.md` in the work dir is the reference copy.
 6. Pinned lines stay where their reader looks: frontmatter and substitution lines (the argument, skill-variable and shell-injection forms of phase 01 § 4) in the router — they expand only in the invoked file; heading lines a parser or citation binds to as router index lines.
 7. Parts never live under a `commands/` dir: each `.md` there registers a slash command.
 8. Budgets: split only when the body is ≥ 10,000 chars · router body ≤ 6,000 chars (hard 8,000) · each part or ref ≤ 12,000 bytes (hard 15,000 = the Read budget).
@@ -42,7 +42,7 @@ The target = the first path above; pass it to `<CS>` as given (a relative path i
 | 05 Review + stress | `phases/05-review.md` | `05-review.md` `STATUS: done`, its `FINGERPRINT` current |
 | 06 Live proof + land | `phases/06-prove.md` | `06-proof.md` `STATUS: done` — final, the run is complete |
 
-Paths are relative to the skill dir. Records live in the work dir `init` makes: `<repo>/notes/tmp/split-<name>-<UTC stamp>/` when `<repo>/notes/tmp` exists, else `<repo>/docs/tmp/…`; `<repo>` = the main worktree of the cwd's repo.
+Paths are relative to the skill dir. Records live in the work dir `init` makes: `<repo>/notes/tmp/split-<name>-<UTC stamp>/` when `<repo>/notes/tmp` exists, else `<repo>/docs/tmp/…`; `<repo>` = the main worktree of the cwd's repo; `state` also looks in the target's own repo. A run started from a third repo: `<CS> state <target> --repo <that repo>` or `--workdir <wd>` — never `init` over it.
 
 ## Resume (fresh start, after a compaction, after an interruption)
 
@@ -53,7 +53,7 @@ Paths are relative to the skill dir. Records live in the work dir `init` makes: 
 5. `stop` → report the reason (it names the way out). `complete` → report the `06-proof.md` summary; a new run of the same target needs `--new`. `state` or `init` exits non-zero → STOP and show its output; never guess a phase.
 6. Re-entering a phase (a compaction, a redesign, a fix loop): a step whose output exists and passes its check is checked, not redone — an existing worktree, branch, glue file or result file is reused.
 
-After a compaction this router is in context whole; the summary is no evidence. First action: `<CS> state <target>`. Re-read the current phase file even when you remember it.
+After a compaction this router is in context whole; the summary is no evidence. The re-attach note above it says not to re-execute: these rules resume the run in progress the summary names; they start nothing — a fresh start needs `/dp-split-skill` typed now. First action: `<CS> state <target>`. Re-read the current phase file even when you remember it.
 
 ## Files
 

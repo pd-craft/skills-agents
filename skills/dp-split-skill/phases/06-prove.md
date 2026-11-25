@@ -35,8 +35,9 @@ On a dpf path, the project's procedure (dp-forge: `claude-artifacts/standards/DP
 ## 4. Commit, merge, rollback
 
 1. One commit on the branch for the split (router + parts + refs); body: what moved where, the `impact trace:` block, the `md check:` line, `split: <workdir> fingerprint <hex>`. Each companion reader update: its own commit on the same branch, its tests green. A commit already on the branch (`git log split/<wd>`) is not made again; a `06-trace-<model>.txt` that passed is not run again.
-2. Merge only when every model's trace passed, `<CS> verify` exits 0 on the branch head, the companion tests are green, the owner confirms the run gap, and the target did not change on the main branch since the branch: `git diff --quiet $(git merge-base split/<wd> <main>) <main> -- <target path>` exits 0 (non-zero → stop: the merge would revert that change; owner). Keep the worktree until § 5 is written.
-3. Rollback: `git revert -m 1 <merge sha>` restores the single file; the parts are plain files with no other state; a run record is per worktree, never committed, safe to delete.
+2. `git merge --no-ff split/<wd>` (one merge commit, even when main has not moved) only when every model's trace passed, `<CS> verify` exits 0 on the branch head, the companion tests are green, the owner confirms the run gap, and the target did not change on the main branch since the branch: `git diff --quiet $(git merge-base split/<wd> <main>) <main> -- <target path>` exits 0 (non-zero → stop: the merge would revert that change; owner). Keep the worktree until § 5 is written.
+3. Rollback: `git revert -m 1 <merge sha>` restores the single file and reverts the companion commits; the parts are plain files with no other state; a run record is per worktree, never committed, safe to delete.
+4. No repo (`target_repo: null`): `cmp <target> <workdir>/00-original.md` (differs → stop: the target changed; owner); move the original dir to `<dir>.pre-split-<UTC stamp>` (never delete it), move the copy in. Rollback = move it back.
 
 ## 5. Record `06-proof.md`
 

@@ -4,7 +4,7 @@
 
 Input: `coverage.json`, the built files, `00-original.md`. Output: `04-verify.txt`.
 
-1. `<CS> verify <workdir> > <workdir>/04-verify.txt; echo "exit=$?"`, then read `04-verify.txt`. Exit 0 = pass (warnings allowed), 3 = at least one FAIL, 2 = bad input (missing file, invalid `coverage.json`). The redirect drops earlier `accepted:` lines (step 3).
+1. `W=<workdir>; grep -h '^accepted: ' "$W/04-verify.txt" > "$W/acc.tmp" 2>/dev/null; <CS> verify "$W" > "$W/04-verify.txt"; echo "exit=$?"; cat "$W/acc.tmp" >> "$W/04-verify.txt"; rm -f "$W/acc.tmp"`, then read `04-verify.txt`. Exit 0 = pass (warnings allowed), 3 = at least one FAIL, 2 = bad input (missing file, invalid `coverage.json`, a file reached through a symlink). Earlier `accepted:` lines (step 3) are kept; one whose WARN is gone does no harm.
 2. Fix every FAIL in `coverage.json` or a glue file, `<CS> build <workdir>`, verify again. MUST NOT edit a built file by hand (V1 fails, the next build reverts it). MUST NOT change original text to pass a check.
 
 | Check | Meaning | Fix |
@@ -15,7 +15,7 @@ Input: `coverage.json`, the built files, `00-original.md`. Output: `04-verify.tx
 | V4 | original lines missing or extra across the new files | a block is missing or text was typed — use blocks |
 | V5 | a glue line repeats an original line | put the block there instead |
 | V6 | router or part over its hard budget | move a block to another part or a ref (new boundary → phase 02) |
-| V7 | a substitution line outside the router · a substitution form in a glue line (`${CLAUDE_…}` only in router glue) | move its block into the router · reword the glue (awk field `$(2)`, never `$2`; refs go in the router part table) |
+| V7 | a substitution line outside the router · a substitution form in a glue line (`${CLAUDE_…}` only in a skill's router glue) | move its block into the router · reword the glue (awk field `$(2)`, never `$2`; refs go in the router part table) |
 | V8 | a pointer resolves to no file | fix the glue path |
 | V9 | a part no router pointer names, a ref nothing names, a stray (a file listed in `03-built.txt` that `coverage.json` no longer lists), a part or ref under `commands/` | point at it · delete the stray (a file no build wrote is never reported) · another dir (phase 02) |
 | V10 | router frontmatter differs from the original | restore; only `frontmatter_add` may add lines |

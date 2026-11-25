@@ -1,6 +1,7 @@
 """Tests for check-split.py (unittest). Run from the skill dir:
 python3 -m unittest discover -s scripts -p 'test_*.py'
 """
+import hashlib
 import importlib.util
 import json
 import os
@@ -67,6 +68,14 @@ def accept_warns(wd):
     warns = [x for x in out.splitlines() if x.startswith("WARN")]
     write(os.path.join(wd, "04-verify.txt"), out + "".join(f"accepted: {w} — fixture\n" for w in warns))
     return warns
+
+
+def approve(wd):
+    """Phases 01 and 02 done, owner gate not required: build may write."""
+    write(os.path.join(wd, "01-inventory.md"), "STATUS: done\nVERDICT: split\n")
+    write(os.path.join(wd, "02-design.md"), "STATUS: done\n")
+    design = hashlib.sha256(b"STATUS: done\n").hexdigest()
+    write(os.path.join(wd, "02-approval.md"), f"STATUS: not-required\nDESIGN: {design}\n")
 
 
 def write(path, text):
@@ -144,6 +153,7 @@ class Base(unittest.TestCase):
         router = kw.get("router", TARGET)
         target = self.make(tmp, router, kw.pop("text", TINY))
         wd = self.init(tmp, target, "--threshold", "10")["workdir"]
+        approve(wd)
         cov = happy(tmp, wd, **kw)
         r = run("build", wd)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -227,7 +237,9 @@ class TestInit(Base):
         self.assertEqual(out["verdict"], "no-split")
         write(os.path.join(out["workdir"], "01-inventory.md"),
               f"STATUS: done\nVERDICT: no-split — body {out['body_chars']} chars\n")
-        self.assertEqual(self.state(self.tmp, target)["phase"], "stop")
+        s = self.state(self.tmp, target)
+        self.assertEqual(s["phase"], "stop")
+        self.assertIn("init <target> --new --threshold <n>", s["reason"])
         second = self.init(self.tmp, target, "--threshold", "10")["workdir"]
         r = run("init", target, "--repo", self.tmp, "--threshold", "10")
         self.assertEqual(r.returncode, 2)
@@ -241,6 +253,7 @@ class TestBuildVerify(Base):
     def test_t5_happy(self):
         target = self.make(self.tmp)
         wd = self.init(self.tmp, target, "--threshold", "10")["workdir"]
+        approve(wd)
         happy(self.tmp, wd)
         r = run("build", wd)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -300,9 +313,10 @@ class TestBuildVerify(Base):
         v = self.rebuild_verify(wd, cov)
         self.assertEqual(v.returncode, 3)
         self.assertRegex(v.stdout, r"FAIL V7 .*line 8")
-        lines = ["Run ${CLAUDE_SKILL_DIR}/x", "!`date`", "$1 here", "${IMPL_PLAN}", "CLAUDE_AUTO_X"]
+        lines = ["Run ${CLAUDE_SKILL_DIR}/x", "!`date`", "$1 here", "${IMPL_PLAN}", "CLAUDE_AUTO_X",
+                 "awk '{print a$1}'", "x=$$1", "  ```!", "text ```! date ```", "\\$1 escaped", "$(2) and $1x"]
         hits = load_module().subst_hits(lines)
-        self.assertEqual([h["line"] for h in hits], [1, 2, 3])
+        self.assertEqual([h["line"] for h in hits], [1, 2, 3, 6, 7, 8, 9, 10])
 
     def test_t10b_glue_substitution(self):
         wd, cov = self.built()
@@ -365,6 +379,32 @@ class TestBuildVerify(Base):
         self.assertRegex(v.stdout, r"FAIL V9 skills/tiny/parts/02-beta\.md: stray")
         self.assertNotIn("99-old", v.stdout)
         self.assertNotIn("ornith", v.stdout)
+
+    def test_t12c_no_overwrite_of_a_file_no_build_wrote(self):
+        target = self.make(self.tmp)
+        wd = self.init(self.tmp, target, "--threshold", "10")["workdir"]
+        approve(wd)
+        happy(self.tmp, wd)
+        old = os.path.join(self.tmp, "skills/tiny/parts/02-beta.md")
+        write(old, "PRE-EXISTING — must survive\n")
+        r = run("build", wd)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("would overwrite a file no build wrote: skills/tiny/parts/02-beta.md", r.stderr)
+        self.assertEqual(read(old), "PRE-EXISTING — must survive\n")
+        self.assertEqual(read(target), TINY)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "skills/tiny/parts/01-alpha.md")))
+        os.remove(old)
+        self.assertEqual(run("build", wd).returncode, 0)
+        self.assertEqual(run("build", wd).returncode, 0)
+
+    def test_t13b_claude_var_in_command_router_glue(self):
+        kw = {"router": ".claude/commands/tiny.md", "base": "docs/tiny", "prefix": "docs/tiny/"}
+        for tmp, kind_fails in ((self.new_tmp(), True), (self.new_tmp(), False)):
+            wd, cov = self.built(tmp, **(kw if kind_fails else {}))
+            write(os.path.join(wd, "glue", "see.md"), "Skill dir: ${CLAUDE_SKILL_DIR}.\n")
+            cov["files"][0]["items"].append({"glue": "glue/see.md"})
+            v = self.rebuild_verify(wd, cov)
+            self.assertEqual("FAIL V7 glue/see.md:1" in v.stdout, kind_fails, v.stdout)
 
     def test_t13_parts_under_commands(self):
         wd, _ = self.built(router=".claude/commands/tiny.md", base=".claude/commands/tiny",
@@ -447,6 +487,7 @@ class TestBuildVerify(Base):
     def test_t20_bad_input(self):
         target = self.make(self.tmp)
         wd = self.init(self.tmp, target, "--threshold", "10")["workdir"]
+        approve(wd)
 
         def bad_json(c):
             write(os.path.join(wd, "coverage.json"), "{")
@@ -473,12 +514,50 @@ class TestBuildVerify(Base):
     def test_t21_outside_root(self):
         target = self.make(self.tmp)
         wd = self.init(self.tmp, target, "--threshold", "10")["workdir"]
+        approve(wd)
         for bad in ("../evil.md", "/abs.md"):
             cov = happy(self.tmp, wd)
             cov["files"][1]["path"] = bad
             save_cov(wd, cov)
             self.assertEqual(run("build", wd).returncode, 2, bad)
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "..", "evil.md")))
+
+    def test_t21b_no_write_through_a_linked_dir(self):
+        shared = self.new_tmp()
+        live = self.make(shared)
+        os.makedirs(os.path.join(self.tmp, ".claude", "skills"))
+        os.symlink(os.path.join(shared, "skills", "tiny"), os.path.join(self.tmp, ".claude", "skills", "tiny"))
+        router = ".claude/skills/tiny/SKILL.md"
+        wd = self.init(self.tmp, os.path.join(self.tmp, router), "--threshold", "10")["workdir"]
+        approve(wd)
+        happy(self.tmp, wd, router=router, base=".claude/skills/tiny")
+        for cmd in ("build", "verify"):
+            r = run(cmd, wd)
+            self.assertEqual(r.returncode, 2, (cmd, r.stdout))
+            self.assertIn("through a symlink", r.stderr)
+        self.assertEqual(read(live), TINY)
+        self.assertFalse(os.path.exists(os.path.join(shared, "skills", "tiny", "parts")))
+        self.assertEqual(self.state(self.tmp, os.path.join(self.tmp, router))["phase"], "03")
+        happy(os.path.join(self.tmp, ".claude", "skills", "tiny"), wd, router="SKILL.md", base=".")
+        r = run("build", wd)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("through a symlink", r.stderr)
+        self.assertEqual(read(live), TINY)
+
+    def test_t30_build_waits_for_the_owner_gate(self):
+        target = self.make(self.tmp)
+        wd = self.init(self.tmp, target, "--threshold", "10")["workdir"]
+        happy(self.tmp, wd)
+        r = run("build", wd)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("01-inventory.md", r.stderr)
+        approve(wd)
+        write(os.path.join(wd, "02-approval.md"), "STATUS: pending-owner\n")
+        r = run("build", wd)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("pending-owner", r.stderr)
+        self.assertEqual(read(target), TINY)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "skills/tiny/parts")))
 
 
 class TestState(Base):
@@ -496,12 +575,20 @@ class TestState(Base):
         rec("01-inventory.md", "STATUS: done\nVERDICT: split — body 200 chars\n")
         self.assertEqual(st()["phase"], "02")
         rec("02-design.md", "STATUS: done\n")
+        self.assertTrue(st()["reason"].endswith("§ 8"), st())
         rec("02-approval.md", "STATUS: pending-owner\n")
         s = st()
-        self.assertEqual((s["phase"], s["reason"]), ("02", "owner approval pending"))
-        rec("02-approval.md", "STATUS: rejected\n")
-        self.assertEqual(st()["phase"], "02")
+        self.assertEqual(s["phase"], "02")
+        self.assertIn("pending-owner — § 8", s["reason"])
         design = s["design"]
+        for text in ("STATUS: rejected\nno\n", f"STATUS: rejected\nDESIGN: {design}\nno\n"):
+            rec("02-approval.md", text)
+            s = st()
+            self.assertEqual(s["phase"], "02")
+            self.assertIn("redo § 1–7", s["reason"])
+            self.assertNotIn("§ 8", s["reason"])
+        rec("02-approval.md", f"STATUS: rejected\nDESIGN: {'0' * 64}\nno\n")
+        self.assertTrue(st()["reason"].endswith("§ 8"), st())
         self.assertEqual(len(design), 64)
         rec("02-approval.md", f"STATUS: approved\nDESIGN: {design}\n")
         self.assertEqual(st()["phase"], "03")
@@ -550,6 +637,21 @@ class TestState(Base):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(json.loads(r.stdout)["workdir"], wd, t)
 
+    def test_t26b_state_from_another_repo(self):
+        shared, session = self.tmp, self.new_tmp()
+        target = self.make(shared)
+        for repo in (shared, session):
+            git(repo, "init", "-q")
+        r = run("init", target, "--threshold", "10", cwd=shared)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        wd = json.loads(r.stdout)["workdir"]
+        r = run("state", target, cwd=session)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["workdir"], wd)
+        r = run("init", target, "--threshold", "10", cwd=session)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("unfinished", r.stderr)
+
     def test_t27_target_drift(self):
         tmp = self.tmp
         target = self.make(tmp)
@@ -559,9 +661,17 @@ class TestState(Base):
         self.assertEqual(s["phase"], "stop")
         self.assertIn("target changed", s["reason"])
         write(target, TINY)
-        happy(tmp, wd)
+        approve(wd)
+        cov = happy(tmp, wd)
         self.assertEqual(run("build", wd).returncode, 0)
-        self.assertEqual(self.state(tmp, target)["phase"], "01")
+        self.assertEqual(self.state(tmp, target)["phase"], "03")
+        cov["files"][1]["items"].pop()
+        save_cov(wd, cov)
+        self.assertEqual(self.state(tmp, target)["phase"], "03")
+        write(target, read(target) + "late edit\n")
+        s = self.state(tmp, target)
+        self.assertEqual(s["phase"], "stop")
+        self.assertIn("target changed", s["reason"])
 
     def test_t28_two_open_dirs(self):
         tmp = self.tmp

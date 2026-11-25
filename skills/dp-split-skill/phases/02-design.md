@@ -2,7 +2,7 @@
 
 # Phase 02 — Design + owner gate
 
-Entry: `02-design.md` is `STATUS: done` (state's reason names `02-approval.md`) → go straight to § 8.
+Entry by state's reason: it says `redo § 1–7` → redo them per the answer in `02-approval.md`, then § 8; it names § 8 → go straight to § 8; else start at § 1.
 
 Input: `01-inventory.md`, `01-measure.json`, `01-refs.json` (query it with `jq`), `00-original.md` (by section). Output: `02-design.md`, `02-approval.md`. Glue wording: `<skill dir>/refs/router-template.md` (skill dir = the router's `Skill dir:` line).
 
@@ -41,7 +41,7 @@ Input: `01-inventory.md`, `01-measure.json`, `01-refs.json` (query it with `jq`)
 
 1. Frontmatter unchanged (a converted command may add `name:` only — `frontmatter_add`).
 2. The original blocks that bind every step: input / `$ARGUMENTS`, global artifact or tool rules, guidelines.
-3. Glue from `refs/router-template.md`: the part table (part, steps, re-derive on entry, done evidence, next) and the resume rules 1–8.
+3. Glue from `refs/router-template.md`: the part table (part, read with, steps, re-derive on entry, done evidence, next) and the resume rules 1–8.
 4. Index — only when a reader binds to headings: a `## Part N — <pointer>` glue line per part, each followed by that part's pinned heading lines (dup blocks).
 
 ## 5. Readers after the split
@@ -50,18 +50,18 @@ Per reader row of `01-inventory.md`: `holds` (why) or `update` (the exact change
 
 ## 6. Proof plan
 
-Branch or worktree (required when any project links the target live) · a proof project that loads the branch's target and no live link (recipe: phase 06 § 1; dp-forge: a scratch consumer linked to the worktree by the worktree's own `dp-forge link`) · models (every model the target serves, weakest first; dpf: Haiku and the local 27B) · a real input · the trigger part for the forced `/compact` (a middle part) · the expected answer of each scenario in `refs/scenarios.md` — held here, never given to a reader.
+Branch or worktree (required when any project links the target live) · a proof project that loads the branch's target and no live link (dp-forge: a scratch consumer linked to the worktree by the worktree's own `dp-forge link`) · models (every model the target serves, weakest first; dpf: Haiku and the local 27B) · a real input · the trigger part for the forced `/compact` (a middle part) · the expected answer of each scenario in `refs/scenarios.md` — held here, never given to a reader.
 
 ## 7. Record `02-design.md`
 
-Line 1 `STATUS: done`, then: **Location** (row of § 1 + reason) · **Parts** (`file | blocks | bytes | steps | re-derive on entry | done evidence | next`) · **Refs** (`file | blocks | bytes | read by`) · **Run record** (path, or `none` + why) · **Router outline** (sections + char estimate) · **Blocks** (`id | lines | dest | dup`) · **Reader updates** · **Findings** · **Proof plan**.
+Line 1 `STATUS: done`, then: **Location** (row of § 1 + reason) · **Parts** (`file | blocks | bytes | read with | steps | re-derive on entry | done evidence | next`) · **Refs** (`file | blocks | bytes | read by`) · **Run record** (path, or `none` + why) · **Router outline** (sections + char estimate) · **Blocks** (`id | lines | dest | dup`) · **Reader updates** · **Findings** · **Proof plan**.
 A later phase that needs a new boundary sets line 1 to `STATUS: partial` with the reason; state then returns here.
 
 ## 8. Owner gate → `02-approval.md`
 
 | Condition | Record |
 |---|---|
-| dpf path · local-model input · router path or `/name` change · a machine-reader update · a run record · a location row marked owner decision | `STATUS: pending-owner`, then below it the owner summary: Location, Parts, Run record, Reader updates, Findings, Proof plan, and the owner questions numbered; show it; wait. Yes → line 1 `STATUS: approved`, line 2 `DESIGN: <design>`, then the answer verbatim + date. No → `STATUS: rejected` + reason; redo § 1–7 per the answer |
+| dpf path · local-model input · router path or `/name` change · a machine-reader update · a run record · a location row marked owner decision | `STATUS: pending-owner`, then below it the owner summary: Location, Parts, Run record, Reader updates, Findings, Proof plan, and the owner questions numbered; show it; wait. Yes → line 1 `STATUS: approved`, line 2 `DESIGN: <design>`, then the answer verbatim + date. No → line 1 `STATUS: rejected`, line 2 `DESIGN: <design>`, then the answer verbatim; redo § 1–7 per the answer, then § 8 again |
 | none of these | line 1 `STATUS: not-required`, line 2 `DESIGN: <design>`, then the reason |
 
 `<design>` = the `design` value of `<CS> state` (a hash of `02-design.md`): any later change of `02-design.md` voids the approval and state returns here. A session with no owner present MUST NOT pass `pending-owner`. Then run `<CS> state <target>`.

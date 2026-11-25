@@ -42,7 +42,7 @@ SCHEMA = r"""coverage.json schema (version 1):
 ALLOW = {"router_max_chars": 8000, "router_warn_chars": 6000, "read_budget_bytes": 15000, "part_warn_bytes": 12000}
 ORIG = "00-original.md"
 HEAD = re.compile(r"^(#{1,4}) (.+)$")
-SUBST = [r"\$ARGUMENTS\b", r"\$ARGUMENTS\[\d+\]", r"(?<![\w$])\$\d+\b", r"\$\{CLAUDE_[A-Z_]+\}", r"!`", r"^```!"]
+SUBST = [r"\$ARGUMENTS\b", r"\$ARGUMENTS\[\d+\]", r"\$\d+(?!\w)", r"\$\{CLAUDE_[A-Z_]+\}", r"!`", r"```!"]
 IMPORT = re.compile(r"^\s*@[\w./~-]+\.md\b")
 FILE_REL = [re.compile(r"([\w.-]+\.(?:md|sh|py|json)) \(this dir\)"), re.compile(r"\]\((\.{1,2}/[^)]+)\)"),
             re.compile(r"`(\.{1,2}/[^`]+)`")]
@@ -50,6 +50,7 @@ REL_WORD = re.compile(r"\b(below|above|the following|as follows|this step|previo
 WORD_FIRST = {"above", "previous step"}
 WORD_LAST = {"below", "the following", "as follows", "next step"}
 BUILT = "03-built.txt"
+ROUTER_SUM = "03-router.sha256"
 TRUNC_MARK = "[... skill content truncated for compaction"
 SKIP_DIRS = {".git", "node_modules", "worktrees", "logs", "log", "project-snapshot", "dist", "coverage"}
 SKIP_REL = {"docs/tmp", "notes/tmp"}
@@ -297,6 +298,12 @@ def candidates(repo, real):
     return sorted(out, key=wd_key)
 
 
+def work_dirs(repo, real):
+    """The cwd repo's work dirs for the target; none there → those in the target's own repo (init ran there)."""
+    own = main_worktree(os.path.dirname(real)) or git_toplevel(os.path.dirname(real))
+    return candidates(repo, real) or (candidates(own, real) if own and own != repo else [])
+
+
 def finished(wd):
     if status(os.path.join(wd, "06-proof.md")) == "done":
         return True
@@ -328,7 +335,7 @@ def new_workdir(repo, name):
 # ---------- init ----------
 
 def claim(repo, real, new):
-    open_dirs = [c for c in candidates(repo, real) if not finished(c)]
+    open_dirs = [c for c in work_dirs(repo, real) if not finished(c)]
     need(not open_dirs or new, f"unfinished work dir {open_dirs[-1] if open_dirs else ''} — use --new")
     for d in open_dirs:
         write_bytes(os.path.join(d, "ABANDONED"), (utc_now() + "\n").encode())
@@ -422,11 +429,19 @@ def check_refs(cov, fm_end, n):
 
 
 def check_paths(cov):
+    """Every file stays under root, also after symlinks resolve: a linked dir (a project's .claude/skills/<name>
+    link into a shared checkout) would carry the build into a live checkout."""
     root = os.path.normpath(cov["root"])
+    need(os.path.isabs(root), f"coverage.json: root {root} is not absolute")
+    need(os.path.realpath(root) == root, f"coverage.json: root {root} is reached through a symlink — give the "
+         "real path of a worktree of the target's own repo")
     for f in cov["files"]:
         full = os.path.normpath(os.path.join(root, f["path"]))
         need(not os.path.isabs(f["path"]) and os.path.commonpath([root, full]) == root,
              f"coverage.json: path {f['path']} is absolute or outside root")
+        real = os.path.realpath(full)
+        need(os.path.commonpath([root, real]) == root, f"coverage.json: {f['path']} resolves outside root through "
+             f"a symlink ({real}) — build in a worktree of the target's own repo")
 
 
 def load_glue(wd, cov):
@@ -494,12 +509,22 @@ def size_line(f, data):
 
 def cmd_build(a):
     ctx = load(os.path.abspath(a.workdir))
+    st = lambda f: status(os.path.join(ctx.wd, f))  # noqa: E731
+    for rule in (r_inventory, r_design):
+        hit = rule(st, ctx.wd, None)
+        need(hit is None, f"build waits for phases 01–02: {hit[1] if hit else ''} — run state")
     out = [(f, compose(ctx, f)) for f in ctx.cov["files"]]
-    log = sorted(set(built_log(ctx.wd)) | {f["path"] for f, _ in out})
+    done = {os.path.normpath(p) for p in built_log(ctx.wd)}
+    clash = [f["path"] for f, _ in out if f["role"] != "router" and os.path.normpath(f["path"]) not in done
+             and os.path.lexists(full_path(ctx, f["path"]))]
+    need(not clash, f"would overwrite a file no build wrote: {', '.join(clash)} — pick another name (phase 02)")
+    log = sorted(done | {os.path.normpath(f["path"]) for f, _ in out})
+    write_bytes(os.path.join(ctx.wd, BUILT), "".join(p + "\n" for p in log).encode())
+    router = next(data for f, data in out if f["role"] == "router")
+    write_bytes(os.path.join(ctx.wd, ROUTER_SUM), (hashlib.sha256(router).hexdigest() + "\n").encode())
     for f, data in out:
         write_bytes(full_path(ctx, f["path"]), data)
         print("wrote " + size_line(f, data))
-    write_bytes(os.path.join(ctx.wd, BUILT), "".join(p + "\n" for p in log).encode())
     return 0
 
 
@@ -657,10 +682,11 @@ def v7(ctx):
 
 def glue_subst(ctx):
     """Glue never carries an argument or shell form (the invoked router would expand it); a part or ref glue line
-    never carries ${CLAUDE_…} either (it does not expand in a file the model Reads)."""
+    never carries ${CLAUDE_…} either (it does not expand in a file the model Reads), nor a command's router."""
     args = arg_names(text_lines(b"".join(ctx.orig)), ctx.fm_end)
     every = [re.compile(p) for p in SUBST + [rf"\${re.escape(a)}\b" for a in args]]
-    in_router = [p for p in every if "CLAUDE_" not in p.pattern]
+    command = load_json(os.path.join(ctx.wd, "00-target.json")).get("kind") == "command"
+    in_router = every if command else [p for p in every if "CLAUDE_" not in p.pattern]
     seen, out = set(), []
     for f in ctx.cov["files"]:
         pats = in_router if f["role"] == "router" else every
@@ -841,12 +867,8 @@ def design_hash(wd):
 
 
 def built_in_place(wd, real):
-    """A build into the target's own checkout: the target path now holds the router, not drift."""
-    try:
-        cov = json.loads(read_bytes(os.path.join(wd, "coverage.json")))
-        return os.path.realpath(os.path.join(cov["root"], cov["layout"]["router"])) == real
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
+    """A build into the target's own checkout: the target holds exactly the router the last build wrote, not drift."""
+    return dec(maybe(os.path.join(wd, ROUTER_SUM))).strip() == hashlib.sha256(maybe(real)).hexdigest()
 
 
 def r_drift(st, wd, fp):
@@ -862,18 +884,23 @@ def r_inventory(st, wd, fp):
     s = st("01-inventory.md")
     if s != "done":
         return "01", f"01-inventory.md: {s}"
-    return ("stop", "01-inventory.md: VERDICT no-split") if no_split(wd) else None
+    return ("stop", "01-inventory.md: VERDICT no-split — to split anyway: init <target> --new --threshold <n>"
+            ) if no_split(wd) else None
 
 
 def r_design(st, wd, fp):
     d, ap = st("02-design.md"), st("02-approval.md")
     if d != "done":
         return "02", f"02-design.md: {d}"
+    seen = field(wd, "02-approval.md", "DESIGN")
+    if ap == "rejected" and seen in (None, design_hash(wd)):
+        return "02", "02-approval.md: rejected — redo § 1–7 per its answer"
+    if ap == "rejected":
+        return "02", "02-approval.md: rejected, 02-design.md changed since — owner gate again, § 8"
     if ap not in ("approved", "not-required"):
-        named = {"pending-owner": "owner approval pending", "rejected": "rejected — redo the design per 02-approval.md"}
-        return "02", named.get(ap, f"02-approval.md: {ap}")
-    if field(wd, "02-approval.md", "DESIGN") != design_hash(wd):
-        return "02", "02-approval.md: its DESIGN is not the current 02-design.md — owner gate again (§ 8)"
+        return "02", f"02-approval.md: {ap} — § 8" + (": show the owner summary, wait" if ap == "pending-owner" else "")
+    if seen != design_hash(wd):
+        return "02", "02-approval.md: its DESIGN is not the current 02-design.md — owner gate again, § 8"
     return None
 
 
@@ -930,7 +957,7 @@ def cmd_state(a):
     else:
         need(a.target, "state needs a target or --workdir")
         repo = repo_dir(a.repo)
-        wd, others = pick(candidates(repo, os.path.realpath(target_path(a.target, repo))))
+        wd, others = pick(work_dirs(repo, os.path.realpath(target_path(a.target, repo))))
     if wd is None:
         print(json.dumps({"workdir": None, "phase": "init", "read": None,
                           "reason": "no unfinished work dir — run init", "fingerprint": None, "design": None}))
@@ -1175,7 +1202,8 @@ def parser():
     s.add_argument("--new", action="store_true", help="abandon an unfinished work dir for the target")
     s.set_defaults(func=cmd_init)
     s = sub.add_parser("state", description="Find the target's work dir and decide the current phase from disk; "
-                       "print {workdir, phase, read, reason, fingerprint}. Re-runs verify from phase 04 on.")
+                       "print {workdir, phase, read, reason, fingerprint}. Re-runs verify from phase 04 on. Looks in the "
+                       "cwd repo, then in the target's own repo.")
     s.add_argument("target", nargs="?")
     s.add_argument("--workdir")
     s.add_argument("--repo")
@@ -1193,7 +1221,9 @@ def parser():
 
 def add_rest(sub):
     s = sub.add_parser("build", description="Compose every file of coverage.json from blocks of 00-original.md and glue "
-                       "files, byte-exact, and write it under root. Never deletes a file.")
+                       "files, byte-exact, and write it under root. Never deletes a file. Refuses (exit 2) before phases 01-02 are "
+                       "done, a file that resolves outside root through a symlink, and an existing file no build "
+                       "of this work dir wrote.")
     s.add_argument("workdir")
     s.set_defaults(func=cmd_build)
     s = sub.add_parser("verify", description="Run checks V1-V14 over coverage.json and the built files; one line per "
