@@ -9,7 +9,7 @@ allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/check-split.py *), Bash("${CLAUD
 # Split a skill or command into a router + parts
 
 Skill dir: `${CLAUDE_SKILL_DIR}` · `<CS>` = `"${CLAUDE_SKILL_DIR}/scripts/check-split.py"` (run it directly; it prints JSON or one line per finding).
-The line above still shows a variable, not a path (the skill was not loaded by Claude Code, e.g. not linked) → the skill dir is the dir of this SKILL.md.
+The line above still shows a variable, not a path → the skill dir is the dir of this SKILL.md.
 
 ## Input
 
@@ -24,7 +24,7 @@ The target = the first path above; pass it to `<CS>` as given (a relative path i
 1. One target per run.
 2. Verbatim: original text moves unchanged — no rewording, condensing, reordering inside a block, no fixes; the one exception is an owner-approved `@`-import → ref transform (phase 02 § 2). Condensing (`md-optimizer`) is a later, separate change, FORBIDDEN on a runner or pipeline prompt.
 3. New text is glue only (`refs/router-template.md`); a glue line never repeats an original line.
-4. Files — router, parts, refs, the part table, the state script — are written by `<CS> build` from `coverage.json`, never by hand.
+4. Files — router, parts, refs, the part table, the state script — are written by `<CS> build` from `coverage.json`, never by hand; after the merge, a text edit follows the target repo's rule (dp-forge: `DPF-COMMAND-AUTHORING.md` R7).
 5. The original stays intact until phase 06 passes: build in a worktree of the target's own repo when any project links it live — never in that checkout, never through a link; merge only after the proof. `00-original.md` in the work dir is the reference copy.
 6. Pinned lines stay where their reader looks: frontmatter and substitution lines (phase 01 § 4) in the router; heading lines a parser or citation binds to as router index lines. An `@` line never sits in a part.
 7. Parts never live under a `commands/` dir: each `.md` there registers a slash command.

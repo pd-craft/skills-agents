@@ -353,8 +353,10 @@ class TestStress(Base):
         self.assertEqual(self.st("--restart", "--args", "sec x"), (0, self.part(1)))
         self.assertEqual(len(self.lines()), 1)
         self.st("--done", "1")
-        self.assertEqual(self.st("--start", "--args", "other"), (0, self.part(1)))
-        self.assertEqual(len(self.lines()), 1)
+        code, out = self.st("--start", "--args", "other")
+        self.assertEqual(code, 2, out)
+        self.assertIn("--resume", out)
+        self.assertEqual(self.lines()[1:], ["part 1 done"])
         self.record(*[f"part {i} done" for i in range(1, 6)], "complete")
         self.assertEqual(self.st("--start"), (0, self.part(1)))
         self.assertEqual(len(self.lines()), 1)
@@ -362,7 +364,7 @@ class TestStress(Base):
     def test_args_starting_with_dash(self):
         self.table()
         self.assertEqual(self.st("--start", "--args=--fix the plan"), (0, self.part(1)))
-        self.assertEqual(self.st("--start", "--args="), (0, self.part(1)))
+        self.assertEqual(self.st("--restart", "--args="), (0, self.part(1)))
 
     def test_d6_loop_with_no_phase_stops(self):
         rows = list(ROWS)
@@ -541,10 +543,13 @@ class TestFixLoop05(Base):
         self.assertEqual(self.st("--start"), (0, self.part(2, "r.md")))
         self.assertIn("part 1 done", self.lines())
         write(os.path.join(self.repo, "in.txt"), "v2\n")
-        self.assertEqual(self.st("--start"), (0, self.part(1)))
+        code, out = self.st("--start")
+        self.assertEqual(code, 2, out)
+        self.assertIn("other inputs", out)
+        self.assertEqual(self.st("--restart"), (0, self.part(1)))
         self.assertEqual(len(self.lines()), 1)
         self.table(inputs='echo "$D"')
-        self.assertEqual(self.st("--start"), (0, self.part(1)))
+        self.assertEqual(self.st("--restart"), (0, self.part(1)))
         self.assertIn(" inputs=" + hashlib.sha256(b"out\n").hexdigest()[:12], self.lines()[0])
         self.table(inputs="exit 3")
         code, out = self.st("--start")
@@ -590,6 +595,82 @@ class TestSection(Base):
         code, out = self.st("--section", "Step 11")
         self.assertEqual(code, 2, out)
         self.assertIn("in 2 files", out)
+
+
+class TestReviewW209(Base):
+    """W2-09 review of the /dpf.plan merge: a retype with other args or inputs STOPs (F1); I/O errors STOP (F7)."""
+
+    def open_run(self):
+        write(os.path.join(self.repo, "in.txt"), "v1\n")
+        self.table(inputs="cat in.txt")
+        self.touch("a")
+        self.assertEqual(self.st("--start"), (0, self.part(1)))
+        self.assertEqual(self.st("--done", "1"), (0, self.part(2, "r.md")))
+        return self.lines()
+
+    def test_f1_retype_with_other_args_or_inputs_stops(self):
+        before = self.open_run()
+        code, out = self.st("--start", "--args", "continue")
+        self.assertEqual(code, 2, out)
+        for needle in ("an unfinished run of /demo", "last: part 1 done", "other args —", "--restart", "--resume",
+                       "in place of --start"):
+            self.assertIn(needle, out)
+        self.assertEqual(self.lines(), before)  # nothing written
+        write(os.path.join(self.repo, "in.txt"), "v2\n")  # a part rewrote one of its inputs
+        code, out = self.st("--start")
+        self.assertEqual(code, 2, out)
+        self.assertIn("other inputs —", out)
+        code, out = self.st("--start", "--args", "continue")
+        self.assertIn("other args and inputs —", out)
+        self.assertEqual(self.lines(), before)
+        self.assertLessEqual(len(out), 300)  # LINE_MAX, the "STOP: " prefix included
+
+    def test_f1_resume_adopts_new_header_keeps_start_and_parts(self):
+        before = self.open_run()
+        write(os.path.join(self.repo, "in.txt"), "v2\n")
+        self.assertEqual(self.st("--resume", "--args", "go on"), (0, self.part(2, "r.md")))
+        head = self.lines()[0]
+        self.assertEqual(head.split()[1], before[0].split()[1])  # the run's start stamp stays
+        self.assertIn(" args=" + hashlib.sha256(b"go on").hexdigest()[:12], head)
+        self.assertIn(" inputs=" + hashlib.sha256(b"v2\n").hexdigest()[:12], head)
+        self.assertEqual(self.lines()[1:], ["part 1 done"])
+        self.assertEqual(os.path.getmtime(self.rec),
+                         calendar.timegm(time.strptime(head.split()[1], "%Y-%m-%dT%H:%M:%SZ")))
+        self.assertEqual(self.st("--start", "--args", "go on"), (0, self.part(2, "r.md")))  # now the same run
+        self.assertEqual(self.st("--resume", "--args", "go on"), (0, self.part(2, "r.md")))  # idempotent
+        self.assertEqual(self.st("--restart"), (0, self.part(1)))
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_f1_resume_without_an_open_run_stops(self):
+        self.table()
+        code, out = self.st("--resume")
+        self.assertEqual(code, 2, out)
+        self.assertIn("no unfinished run of /demo", out)
+        self.assertFalse(os.path.exists(self.rec))
+        for head, tail in ((self.head(), ("complete",)), (self.head(name="other"), ()),
+                           (self.head().replace(f"branch={self.branch}", "branch=feat-x"), ())):
+            self.record(*tail, head=head)
+            before = self.lines()
+            code, out = self.st("--resume")
+            self.assertEqual(code, 2, (head, out))
+            self.assertIn("no unfinished run of /demo", out)
+            self.assertEqual(self.lines(), before)
+        code, out = self.st("--resume", "--start")
+        self.assertEqual(code, 2, out)
+        self.assertIn("usage:", out)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root ignores file modes")
+    def test_f7_io_error_is_a_stop(self):
+        self.table()
+        git_dir = os.path.join(self.repo, ".git")
+        os.chmod(git_dir, 0o555)
+        self.addCleanup(os.chmod, git_dir, 0o755)
+        r = subprocess.run([sys.executable, SCRIPT, "p/parts.tsv", "--start"], cwd=self.repo, capture_output=True,
+                           text=True)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("STOP: "), r.stdout)
+        self.assertIn("Permission denied", r.stdout)
+        self.assertEqual(r.stderr, "")
 
 
 if __name__ == "__main__":

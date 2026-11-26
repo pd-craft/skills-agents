@@ -7,7 +7,7 @@ Canonical source: skills-agents `skills/dp-split-skill/scripts/split-state.py`; 
   section: <file>[ + <ref file>]...                     (--section) the file that holds the heading
   complete                                               every part holds
   STOP: <reason>                                         exit 2 — never guess a part
-Exit codes: 0 a line above · 2 STOP (bad table or usage, a check or command error, a record mismatch).
+Exit codes: 0 a line above · 2 STOP (bad table or usage, a check or command error, a record mismatch, an I/O error).
 Run it from the project root: the record is the cwd checkout's.
 """
 import argparse
@@ -35,8 +35,10 @@ Paths are relative to the table's dir. A check runs in bash from the cwd with RE
 locate variable in its environment: exit 0 = done, 1 = not done, anything else = STOP.
 Record: line 1 `run <UTC> /<name> branch=<b> args=<sha256[:12] of the args> [inputs=<sha256[:12] of the inputs output>]
 [phase=<p>]`, then `part N done[ phase P]` lines, `complete` last. --start on a record of the same command, branch, args,
-inputs and pin that is not complete resumes it. The record's mtime is kept at its <UTC> (the run's start): a check
-`test F -nt "$RECORD"` holds only for a file written in this run."""
+inputs and pin that is not complete resumes it; other args or inputs → STOP: the user picks --restart (a fresh
+record) or --resume (the header takes the new args and inputs; its start stamp and part lines stay). The record's
+mtime is kept at its <UTC> (the run's start): a check `test F -nt "$RECORD"` holds only for a file written in this
+run."""
 BUDGET_S = 60
 LINE_MAX = 300
 DIRECTIVES = ("name", "record", "locate", "inputs", "loop")
@@ -372,14 +374,45 @@ def query(t, pin):
     return "complete" if finished(run) else report(run, current(run))
 
 
-def start(t, pin, args, restart):
-    """A typed run: resume the same unfinished run (same command, branch, args, pin), else write a new record."""
+def start(t, pin, args, mode):
+    """A typed run; mode start | restart | resume (typed_record)."""
     if t["record"]:
         path, head = record_path(t["record"]), header(t, pin, args)
         old = read_record(path) or [""]
-        if restart or old[0].split()[2:] != head.split()[2:] or old[-1] == "complete":
-            write_record(path, [head])
+        new = typed_record(t["name"], old, head, mode)
+        if new != old:
+            write_record(path, new)
     return query(t, pin)
+
+
+def typed_record(name, old, head, mode):
+    """The record a typed run leaves. An open run: not complete, same command, branch and pin. --restart, or no
+    open run → a fresh record; the same args and inputs → kept; other ones → --resume puts them in the header after
+    the run's start stamp, --start STOPs (the user picks)."""
+    is_open = old[-1] != "complete" and same_run(old[0], head)
+    if mode == "resume" and not is_open:
+        fail(f"--resume: no unfinished run of /{name} on this branch to keep — /{name} typed starts one (--start)")
+    if mode == "restart" or not is_open:
+        return [head]
+    if old[0].split()[2:] == head.split()[2:]:
+        return old
+    if mode == "resume":
+        return [" ".join(old[0].split()[:2] + head.split()[2:])] + old[1:]
+    fail(differs(name, old, head))
+
+
+def same_run(old_head, head):
+    """Same command, branch and pin: a retype of the same work, whatever its args and inputs."""
+    a, b = header_fields(old_head), header_fields(head)
+    return a is not None and all(a.get(k) == b.get(k) for k in ("name", "branch", "phase"))
+
+
+def differs(name, old, head):
+    a, b = header_fields(old[0]), header_fields(head)
+    which = " and ".join(k for k in ("args", "inputs") if a.get(k) != b.get(k))
+    last = next((l for l in reversed(old) if DONE_RE.match(l)), None)
+    return (f"an unfinished run of /{name} ({'last: ' + last if last else 'no part done'}) has other {which} — "
+            "ask the user: start over → --restart, keep that run → --resume, in place of --start")
 
 
 def done(t, n, pin, phase):
@@ -476,11 +509,14 @@ def parser():
                formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("table")
     g = p.add_mutually_exclusive_group()
-    g.add_argument("--start", action="store_true", help="typed: resume the same unfinished run, else start one")
+    g.add_argument("--start", action="store_true",
+                   help="typed: resume the same unfinished run (other args/inputs → STOP), else start one")
     g.add_argument("--restart", action="store_true", help="typed, the user asks to start over: a fresh record")
+    g.add_argument("--resume", action="store_true",
+                   help="typed, the user keeps an unfinished run: its header takes the new args/inputs")
     g.add_argument("--done", type=int, metavar="N", help="part N ended: record it, then decide")
     g.add_argument("--section", metavar="HEADING", help="print the part or ref that holds this heading")
-    p.add_argument("--args", metavar="TEXT", help="with --start/--restart: the arguments typed after /<name>")
+    p.add_argument("--args", metavar="TEXT", help="with --start/--restart/--resume: the arguments typed after /<name>")
     p.add_argument("--in", dest="in_phase", metavar="P", help="with --done: the loop phase its state line named")
     p.add_argument("--phase", metavar="P", help="the loop phase: pins the loop to P (a caller scoped to one phase)")
     return p
@@ -492,15 +528,15 @@ def decide(a):
         fail("--phase given, but the table has no loop")
     if a.section:
         return section(t, a.section)
-    if a.start or a.restart:
-        return start(t, a.phase, a.args, a.restart)
+    if a.start or a.restart or a.resume:
+        return start(t, a.phase, a.args, "restart" if a.restart else "resume" if a.resume else "start")
     return done(t, a.done, a.phase, a.in_phase) if a.done is not None else query(t, a.phase)
 
 
 def main(argv=None):
     try:
         line = decide(parser().parse_args(argv))
-    except StateError as e:
+    except (StateError, OSError) as e:
         print(f"STOP: {e}"[:LINE_MAX])
         return 2
     print(line)

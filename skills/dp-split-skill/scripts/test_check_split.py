@@ -828,6 +828,9 @@ class TestTrace(Base):
         r = self.trace(wd, self.entries(first_touch="/x/skills/tiny/parts/02-beta.md"))
         self.assertEqual(r.returncode, 3, r.stdout)
         self.assertIn("before the state call", r.stdout)
+        r = self.trace(wd, self.entries(state=" --resume --args='x'"))
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertIn("first state call after the boundary is --resume", r.stdout)
 
     def test_t47_trace_restored_expected_without_read(self):
         wd, _ = self.built()
@@ -1215,6 +1218,7 @@ class TestPilotFriction(Base):
             text = f.read()
         self.assertNotIn("!`", text)
         self.assertIn("target changed since init", text)
+        self.assertIn("after the merge, a text edit follows the target repo's rule", text)  # F3 W2-09
 
 
 class TestFixLoop05(Base):
@@ -1257,8 +1261,11 @@ class TestFixLoop05(Base):
                        "the first turn after a compaction (a `continue` too)",  # F-561
                        "a restored file even shown as a Read) is no evidence",  # F-561
                        "A section run stays one after a compaction: run `<S> --section '<the same heading>'` again.",  # F2
-                       "Every other full-run entry"):  # F2
+                       "Every other full-run entry",  # F2
+                       "the user asks to start over → `--restart`, to keep it → `--resume`, in place of `--start`.",  # F1 W2-09
+                       "A step a part or another file only cites"):  # F8 W2-09
             self.assertIn(needle, rules)
+        self.assertNotIn("A step a part only cites", rules)
         self.assertNotIn("Text of a finished part", rules)  # F-561
         head = t.split("## glue/part-NN-head.md")[1].split("## glue/part-NN-gap")[0]
         self.assertIn("After a compaction this file is no evidence — not even shown whole as a Read — until the state "
