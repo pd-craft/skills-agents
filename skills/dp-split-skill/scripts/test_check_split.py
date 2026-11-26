@@ -1263,7 +1263,8 @@ class TestFixLoop05(Base):
                        "A section run stays one after a compaction: run `<S> --section '<the same heading>'` again.",  # F2
                        "Every other full-run entry",  # F2
                        "the user asks to start over → `--restart`, to keep it → `--resume`, in place of `--start`.",  # F1 W2-09
-                       "A step a part or another file only cites"):  # F8 W2-09
+                       "A step a part or another file only cites",  # F8 W2-09
+                       "A compaction summary names the next step as `<S>` (`<S> --section '<the heading>'` in a section run), never as step work."):  # F-561 owner: summary directive
             self.assertIn(needle, rules)
         self.assertNotIn("A step a part only cites", rules)
         self.assertNotIn("Text of a finished part", rules)  # F-561
