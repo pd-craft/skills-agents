@@ -59,7 +59,7 @@ A part names no ref pointer: `${CLAUDE_SKILL_DIR}` does not expand in a file the
 ## glue/part-NN-foot.md — last line of each part
 
 ```markdown
-End of part <n>[after: , once <the step that ends the part's work in run order, when it is not the last in the file> is done]: run the state command of `<router file>` with `--done <n>`, then follow the line it prints (`<router file>` rule 3).
+End of part <n>[after: , once <the step that ends the part's work in run order, when it is not the last in the file> is done]: run the state command of `<router file>` with `--done <n>`, then follow the line it prints (`<router file>` rule 3). Sent here for one section (rule 1): no `--done`, return.
 ```
 
 ## glue/ref-<slug>-head.md — first lines of each ref
