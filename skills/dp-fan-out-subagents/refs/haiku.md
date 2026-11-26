@@ -1,18 +1,20 @@
 # Haiku
 
 Claude Haiku 5.5 as an Agent-tool subagent (`model: haiku`, `effort: high|xhigh|max`). Use it where completeness or
-judgement matters and as Ornith's fallback; not for mechanical work Ornith ties for free. Measured, mostly `n=1`.
-Evidence: `/home/dev/work/dp-craft/amd/docs/findings/workers/2026-11-06-0930-haiku-manual.md`.
+judgement matters and as Ornith's fallback after the 27B; not for mechanical work Ornith ties for free. Measured,
+mostly `n=1`.
+Evidence: `/home/dev/work/dp-craft/amd/docs/findings/workers/2026-11-06-0930-haiku-manual.md`;
+`xhigh` vs `max`: `/home/dev/work/dippe/dp-forge/docs/analysis/2026-11-26-dependency-researcher-model-comparison.md`.
 
 ## Effort
 
 | Effort | Use for | Measured |
 |---|---|---|
-| `high` (minimum) | Lookups, routine web search, mechanical work when Ornith is unavailable, retyping text | Best incident recall and verdicts at 4 reports; every per-file extraction finished |
-| `xhigh` | Full lists, paths, full configs, incident lists, notes over several documents | Not measured |
-| `max` | Coding, non-trivial analysis (connections, consistency, logical gaps), reviewing local workers' non-code results (SKILL.md §5) | As a grader closer to Opus than `high` on several fields; one blind grading took 227.5k tokens and 462 s |
+| `high` (minimum) | Lookups outside the web, mechanical work when no local model can run | Best incident recall and verdicts at 4 reports; every per-file extraction finished |
+| `xhigh` (default) | Very simple web search (one routine source; depth or detail asked → Opus `high`), full lists, paths, full configs, incident lists, notes over several documents, small code changes (one file or module), non-trivial analysis (connections, consistency, logical gaps), reviewing local workers' non-code results (SKILL.md §5) | Dependency research, 2 tasks: mean score `xhigh` 7.5, Opus `medium` 7.5, `max` 6.5, $0.34 vs `max` $1.13, 4–5× faster than `max` |
+| `max` | Serious thinking on a relatively small task (one file or module) | As a grader closer to Opus than `high` on several fields; one blind grading took 227.5k tokens and 462 s. Deeper thinking grows the context: 30 of 47 requests past 100k, billed 5× |
 
-- **`max` gets one file or module per call.** A 4-file, 844-line extraction at `max` spent 128k thinking tokens without writing, 4 times in a row, and failed with no output.
+- **`max` gets one file or module per call.** A 4-file, 844-line extraction at `max` spent 128k thinking tokens without writing, 4 times in a row, and failed with no output. Brief it to write in rounds (SKILL.md §3); a bigger job is split per file or goes to Opus `high` (SKILL.md §1).
 - Cost seen per call: 92k–114k tokens for a 219–303-line extraction at `high`.
 
 ## Where it beats Ornith

@@ -6,7 +6,8 @@ description: >-
   modules, classes, functions, imports, dependencies, and Odoo-specific
   artifacts. Uses LSP (Pyright) when available, Grep fallback otherwise.
 tools: Bash, Read, Write, Glob, Grep, LSP
-model: sonnet
+model: haiku
+effort: xhigh
 ---
 
 <role>

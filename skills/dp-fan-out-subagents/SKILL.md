@@ -31,20 +31,24 @@ processing), the 27B the Haiku and Sonnet rows (and Ornith's row). Don't switch 
 
 | Task | Worker | Effort |
 |---|---|---|
-| A script, test or `grep` can check it: JSON/log questions, code inventory, writing tests, renames, clear bug fix, fixed-form summary, document notes, grouping, splitting or sorting documents | **Ornith** (free; Haiku `high` only when Ornith can't run, §2) | — |
-| Lookups, routine single-source web search, mechanical work when local is unavailable | Haiku | `high` |
+| A script, test or `grep` can check it: JSON/log questions, code inventory, writing tests, renames, clear bug fix, fixed-form summary, document notes, grouping, splitting or sorting documents | **Ornith** (free); Ornith can't run → **Qwen 27B** (free) when it is up, else Haiku `high` (§2) | — |
+| Lookups outside the web, mechanical work when no local model can run | Haiku | `high` |
+| Very simple web search: one routine source, a fact or a page; not when the user asks for depth or detail | Haiku | `xhigh` |
 | Completeness: full lists, paths, full configs, incidents, retyping text, notes on many documents | Haiku | `xhigh` |
-| A small, clearly specified code change (one file or module); non-trivial analysis (connections, consistency, logical gaps) | Haiku | `max` |
+| A small, clearly specified code change (one file or module); non-trivial analysis (connections, consistency, logical gaps) | Haiku | `xhigh`; `max` when a relatively small task (one file or module) needs serious thinking |
 | Agentic coding, usual implementation of a few tasks | **Qwen 27B** (free) when it is up, else Sonnet | Sonnet: `high` |
-| Usual web research | Sonnet | `high` |
+| Web research: several sources, comparing, judging; any research the user asks for in depth, in detail or thoroughly (precise, complete results) | Opus | `high` |
 | Investigation, architecture, complex cases, TDD with negative and edge cases, holistic view, mission-critical or high-impact work (token-heavy runners, blockers); code reviews and grading (§5) | Opus | `high` |
 
 - **While the 27B is up** (`sly-27b` or `rad-27b` in `local-status.sh`), it also takes the Ornith, Haiku and Sonnet rows by default:
   `local.sh --model 27b` with the row's profile (`read` for lookups and notes, `data` for counts and JSON, `code` or
-  `--agent` for code). Not for web search (the local route has no web tools), the Opus row, or reviews (§5).
-- Haiku never below `high`. At `max`, one file or module per call: a 4-file job at `max` thought past the 128k output limit and wrote nothing.
+  `--agent` for code). Not for web search (the local route has no web tools), the Opus rows, or reviews (§5).
+- Haiku never below `high`; `xhigh` by default, `max` only where its row says: on dependency research it cost 3×
+  `xhigh` and scored lower (prompts past 100k are billed 5×), and a 4-file, 844-line job at `max` thought past the 128k
+  output limit and wrote nothing. Bigger (several files, a view across them): one Haiku session per file plus a merge
+  pass (§4), or Opus `high` when splitting loses the view the task needs.
 - Between two rows, take the stronger one: a weak result costs more to review and fix than the price gap.
-- Sonnet and the 27B are not for the Opus row.
+- Sonnet and the 27B are not for the Opus rows.
 - **Live run tests** (a repo's pipeline, runner or product CLI run against the model) are never driven by Opus, Sonnet
   or Haiku. A scripted test (self-asserting, the repo's testing guide) needs no LLM: the session runs it. Only an
   exploratory run goes to the local model via `local.sh`, with a fixed driver script and only that script allowed
@@ -75,7 +79,7 @@ Ornith: `/home/dev/work/dp-craft/amd/stack/serve/radiance/start_ornith_35b_vllm_
 Every worker writes a result file, so a crash or reset loses no finished work.
 
 1. Reserve a path: `$S/scripts/run-dir.sh <worker> <slug>` prints `<repo>/docs/tmp/<date-time>-<session>/<NN>-<worker>-<slug>.md` (`<repo>`: where the session started; `notes/tmp` instead when the repo has it; the dir ignores itself in git).
-2. Brief: goal, absolute input paths, constraints, output format, and: "Write the full result to `<file>`. Start it with `STATUS: done|partial|failed` and `SUMMARY:` (at most 3 lines). Do the work yourself; start no subagents. Reply with only the path and the summary." Workers read their inputs; never paste file contents into a brief. A small change names its exact sites and checks; ask for no verification beyond them (an unasked "prove it live" cost one 28-line Haiku edit 185k tokens).
+2. Brief: goal, absolute input paths, constraints, output format, and: "Write the full result to `<file>`. Start it with `STATUS: done|partial|failed` and `SUMMARY:` (at most 3 lines). Do the work yourself; start no subagents. Reply with only the path and the summary." A Claude worker with several inputs or a long result also gets: "Work in rounds, one input or one section each. Start `<file>` with `STATUS: partial`; after each round append its result (`cat >> <file> <<'EOF'` or Edit) before reading the next input, at most about 20k tokens (about 500 lines) per write. Notes later rounds need go to `<file minus .md>-work/`: read them back, don't carry them in mind. Set `STATUS` and `SUMMARY` last." Why: the thinking and the writes of one response share one output cap (128k); a worker that plans the whole result before its first write can hit it and write nothing. Workers read their inputs; never paste file contents into a brief. A small change names its exact sites and checks; ask for no verification beyond them (an unasked "prove it live" cost one 28-line Haiku edit 185k tokens).
 3. Run:
    - Local: `$S/scripts/local.sh --model ornith|27b --profile read|data|code --out <file> "<brief>"` (Bash; `run_in_background` if over about 2 min; `cd` into the repo for `code`). A repo's agent type: `--agent <name>` in place of `--profile` (`refs/local-27b.md`).
    - Claude: Agent tool, `model` and `effort` from the table.
@@ -106,7 +110,7 @@ Split by what the task needs, not only by size. Common cases:
 |---|---|
 | The same job on many files, no view across them: summaries, notes, inventories, JSON or log questions | The §1 worker (Ornith for its rows: free), one file per session; batch small files up to about 100k per session. A file over the limit: cut it at its `## ` sections or time windows, or use a brief that greps it (`log`) |
 | Results must line up across sessions: same labels, terms, format | Fix them in the brief. If they come from the material, a first session writes a shared file (label list, glossary) that every later session reads. Or keep the job in one session if it fits |
-| A view across files: duplicates, conflicts, grouping, consistency | Two passes: the §1 worker per file with fixed fields (a detailed summary already shows most duplicates), then Haiku `max` or Opus over the result files only; over budget, merge them in groups first |
+| A view across files: duplicates, conflicts, grouping, consistency | Two passes: the §1 worker per file with fixed fields (a detailed summary already shows most duplicates), then Haiku `xhigh` or Opus over the result files only; over budget, merge them in groups first |
 | Code and thinking tasks: bug fix, implementation, investigation | Split by subtask, not size: one module per call. If it can't be cut without losing the view it needs, move up a row instead |
 
 Anything else: plan it. Ask what each session must know from the others and what splitting loses; if that is a lot,
@@ -127,9 +131,9 @@ Haiku never reviews code; it reviews only local workers' non-code results.
 
 | Worker | Reviewer | Effort | Dropped for tasks |
 |---|---|---|---|
-| Ornith or 27B, non-code result (`read` or `data` profile) | Haiku | `max` | — |
+| Ornith or 27B, non-code result (`read` or `data` profile) | Haiku | `xhigh` | — |
 | Ornith or 27B, code result (`code` profile or `--agent`) | Opus | `high` | — |
-| Haiku at `max` | Opus | `high` | — |
+| Haiku, code change or non-trivial analysis (§1) | Opus | `high` | — |
 | Opus or Sonnet | none per task: one final review covers them | — | all |
 
 A second Claude pass costs about as much as the work, so Opus and Sonnet results are never reviewed one by one. One
