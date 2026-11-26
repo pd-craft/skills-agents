@@ -1,6 +1,7 @@
 """Tests for split-state.py (unittest). Run from the skill dir:
 python3 -m unittest discover -s scripts -p 'test_*.py'
 """
+import calendar
 import contextlib
 import hashlib
 import importlib.util
@@ -49,8 +50,9 @@ class Base(unittest.TestCase):
     def p(self, name):
         return os.path.join(self.repo, "p", name)
 
-    def table(self, rows=ROWS, loops=(), record=True, locate=LOCATE):
+    def table(self, rows=ROWS, loops=(), record=True, locate=LOCATE, inputs=None):
         head = ["name\tdemo"] + (["record\tgit:demo-run"] if record else []) + ([f"locate\t{locate}"] if locate else [])
+        head += [f"inputs\t{inputs}"] if inputs else []
         body = [f"loop\t{a}\t{b}\t{c}" for a, b, c in loops] + [f"{n}\t{r[0]}\t{r[1]}\t{r[2]}" for n, r in enumerate(rows, 1)]
         write(self.p("parts.tsv"), "".join(l + "\n" for l in head + body))
 
@@ -409,7 +411,8 @@ class TestStress(Base):
             self.assertEqual(self.st("--section", q), (0, "section: " + self.p(f) + refs), q)
         code, out = self.st("--section", "## User Input")
         self.assertEqual(code, 2, out)
-        self.assertIn("router", out)
+        self.assertIn("no part or ref has it as a heading or step label", out)
+        self.assertNotIn("a router section is in context already", out)
 
     def test_d9_every_answer_is_one_line(self):
         self.table()
@@ -500,6 +503,53 @@ PILOT_REFS = [("ref-common.md", "ref-scope.md", "ref-plan-skeleton.md"),
               ("ref-common.md", "ref-consumer-closure.md", "ref-plan-skeleton.md"),
               ("ref-common.md", "ref-consumer-closure.md"), ("ref-common.md", "ref-scope.md", "ref-consumer-closure.md"),
               ("ref-common.md", "ref-scope.md")]
+
+
+class TestFixLoop05(Base):
+    """Phase-05 review of the /dpf.plan pilot (05-review-opus.md): record identity, freshness, section STOP text."""
+
+    def stamp(self):
+        return calendar.timegm(time.strptime(self.lines()[0].split()[1], "%Y-%m-%dT%H:%M:%SZ"))
+
+    def test_f1_record_mtime_is_the_run_start(self):
+        rows = list(ROWS)
+        rows[0] = ("01.md", "-", 'test -s "$D/a" && test "$D/a" -nt "$RECORD"')
+        self.table(rows)
+        self.assertEqual(self.st("--start"), (0, self.part(1)))
+        start = self.stamp()
+        self.assertEqual(os.path.getmtime(self.rec), start)
+        self.touch("a")
+        a = os.path.join(self.repo, "out", "a")
+        os.utime(a, (start - 60, start - 60))  # an earlier run's file
+        code, out = self.st("--done", "1")
+        self.assertEqual(code, 2, out)
+        self.assertIn("check still fails", out)
+        os.utime(a, (start + 1, start + 1))  # written in this run
+        self.assertEqual(self.st("--done", "1"), (0, self.part(2, "r.md")))
+        self.assertEqual(os.path.getmtime(self.rec), start)
+        self.record("part 1 done")  # a hand-seeded record: its mtime is now, its header says 2026-01-01
+        self.assertEqual(self.st(), (0, self.part(2, "r.md")))
+        self.assertEqual(os.path.getmtime(self.rec), self.stamp())
+
+    def test_f6_inputs_identify_the_run(self):
+        write(os.path.join(self.repo, "in.txt"), "v1\n")
+        self.table(inputs="cat in.txt")
+        self.touch("a")
+        self.assertEqual(self.st("--start"), (0, self.part(1)))
+        self.assertIn(" inputs=" + hashlib.sha256(b"v1\n").hexdigest()[:12], self.lines()[0])
+        self.st("--done", "1")
+        self.assertEqual(self.st("--start"), (0, self.part(2, "r.md")))
+        self.assertIn("part 1 done", self.lines())
+        write(os.path.join(self.repo, "in.txt"), "v2\n")
+        self.assertEqual(self.st("--start"), (0, self.part(1)))
+        self.assertEqual(len(self.lines()), 1)
+        self.table(inputs='echo "$D"')
+        self.assertEqual(self.st("--start"), (0, self.part(1)))
+        self.assertIn(" inputs=" + hashlib.sha256(b"out\n").hexdigest()[:12], self.lines()[0])
+        self.table(inputs="exit 3")
+        code, out = self.st("--start")
+        self.assertEqual(code, 2, out)
+        self.assertIn("inputs command exited 3", out)
 
 
 class TestSection(Base):

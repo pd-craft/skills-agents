@@ -36,7 +36,7 @@ SCHEMA = r"""coverage.json schema (version 2):
   "incoming": [{"from": "<file:line>", "kind": "heading|path", "target": "<root-relative>", "heading": "<exact line, kind heading only>"}],
   "allow": {"router_max_bytes": 5000, "router_warn_bytes": 4500, "read_budget_bytes": 15000, "part_warn_bytes": 12000},
   "table": {"path": "<root-relative parts.tsv>", "script": "<root-relative shipped split-state.py>", "name": "<invoked name>",
-            "record": "git:<file>" | null, "locate": "<command>" | null,
+            "record": "git:<file>" | null, "locate": "<command>" | null, "inputs": "<command>" | null,
             "loops": [{"first": 4, "last": 6, "phases": "<command>"}],
             "rows": [{"part": "<root-relative>", "refs": ["<root-relative>"], "check": "<command>"}]},
   "transforms": [{"line": 78, "kind": "import-to-ref", "refs": ["<root-relative>"]}]
@@ -83,6 +83,8 @@ ARGS_ONLY = re.compile(r"\$ARGUMENTS\b(?!\[)")
 TAG = re.compile(r"<(/?)([A-Za-z][\w:-]*)(?:\s[^<>]*)?>")
 RESTORE_TYPES = ("file", "compact_file_reference", "already_read_file")
 RECORD = re.compile(r"^git:[\w.:-]+$")
+FILE_TEST = re.compile(r"\btest +-[sfe] |\[ +-[sfe] |\bjq\b")
+FRESH = re.compile(r'-nt +"?\$\{?RECORD\b')
 TEST_F_JQ = re.compile(r"test -f (\S+)\s*&&\s*jq -e\b.*\s\1(?:\s|$)")
 RECORD_DIRS = {"specs", "docs", "reviews", "doc_archived"}
 Ctx = collections.namedtuple("Ctx", "wd cov orig fm_end blocks glue measure")
@@ -472,8 +474,8 @@ def check_table_shape(t):
     if t is None:
         return
     need(isinstance(t, dict) and all(isinstance(t.get(k), str) for k in ("path", "script", "name"))
-         and all(t.get(k) is None or isinstance(t[k], str) for k in ("record", "locate")),
-         "coverage.json: table needs path, script, name strings; record, locate a string or null")
+         and all(t.get(k) is None or isinstance(t[k], str) for k in ("record", "locate", "inputs")),
+         "coverage.json: table needs path, script, name strings; record, locate, inputs a string or null")
     t.setdefault("loops", [])
     need(isinstance(t["loops"], list) and all(isinstance(lp, dict) and isinstance(lp.get("first"), int)
                                               and isinstance(lp.get("last"), int) and isinstance(lp.get("phases"), str)
@@ -646,7 +648,7 @@ def render_table(ctx):
     tdir = os.path.dirname(full_path(ctx, t["path"]))
     rel = lambda p: os.path.relpath(full_path(ctx, p), tdir).replace(os.sep, "/")  # noqa: E731
     head = [f"# split-state table — /{t['name']}; written by check-split.py build from coverage.json: never edit by hand"]
-    head += [f"{k}\t{t[k]}" for k in ("name", "record", "locate") if t.get(k)]
+    head += [f"{k}\t{t[k]}" for k in ("name", "record", "locate", "inputs") if t.get(k)]
     head += [f"loop\t{lp['first']}\t{lp['last']}\t{lp['phases']}" for lp in t["loops"]]
     rows = [f"{n}\t{rel(r['part'])}\t{','.join(rel(x) for x in r['refs']) or '-'}\t{r['check']}"
             for n, r in enumerate(t["rows"], 1)]
@@ -1244,7 +1246,16 @@ def v19(ctx):
             for m in [TEST_F_JQ.search(r["check"])] if m]
 
 
-CHECKS = (v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19)
+def v20(ctx):
+    t = ctx.cov["table"] or {}
+    if not t.get("record"):
+        return []
+    return [f'WARN V20 {t["path"]}: row {n} check tests a file but no `-nt "$RECORD"` — a file an earlier run left '
+            "satisfies it (a false done)" for n, r in enumerate(t.get("rows") or [], 1)
+            if FILE_TEST.search(r["check"]) and not FRESH.search(r["check"])]
+
+
+CHECKS = (v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20)
 
 
 def run_verify(wd):
@@ -1716,7 +1727,7 @@ def add_rest(sub):
                        "through a symlink, and an existing file (or a differing split-state.py) no build of this work dir wrote.")
     s.add_argument("workdir")
     s.set_defaults(func=cmd_build)
-    s = sub.add_parser("verify", description="Run checks V1-V19 over coverage.json and the built files; one line per "
+    s = sub.add_parser("verify", description="Run checks V1-V20 over coverage.json and the built files; one line per "
                        "finding, then sizes and a verdict line. Exit 3 on any FAIL.",
                        epilog=SCHEMA, formatter_class=argparse.RawDescriptionHelpFormatter)
     s.add_argument("workdir")

@@ -1176,6 +1176,53 @@ class TestPilotFriction(Base):
         self.assertIn("target changed since init", text)
 
 
+class TestFixLoop05(Base):
+    """Phase-05 review of the /dpf.plan pilot on layout S (05-review-opus.md): table inputs, V20, glue wording."""
+
+    def test_f6_table_inputs_rendered(self):
+        wd, cov = self.built()
+        c = copy(cov)
+        c["table"]["inputs"] = 'cat "$D/in.txt"'
+        v = self.rebuild_verify(wd, c)
+        self.assertEqual(v.returncode, 0, v.stdout)
+        tsv = read(os.path.join(self.tmp, "skills/tiny/parts/parts.tsv"))
+        self.assertIn('\ninputs\tcat "$D/in.txt"\n', tsv)
+        c["table"]["inputs"] = 3
+        save_cov(wd, c)
+        r = run("build", wd)
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("inputs", r.stderr)
+
+    def test_f5_v20_check_without_freshness(self):
+        wd, cov = self.built()
+        c = copy(cov)
+        c["table"]["rows"][0]["check"] = "test -s out/a.json && jq -e .x out/a.json"
+        v = self.rebuild_verify(wd, c)
+        self.assertRegex(v.stdout, r'WARN V20 skills/tiny/parts/parts\.tsv: row 1 .*-nt "\$RECORD"')
+        self.assertNotIn("row 2", "".join(x for x in v.stdout.splitlines() if "V20" in x))
+        c["table"]["rows"][0]["check"] = 'test -s out/a.json && test out/a.json -nt "$RECORD" && jq -e .x out/a.json'
+        self.assertNotIn("V20", self.rebuild_verify(wd, c).stdout)
+        c["table"]["rows"][0]["check"] = "test -s out/a.json && jq -e .x out/a.json"
+        c["table"]["record"] = None
+        self.assertNotIn("V20", self.rebuild_verify(wd, c).stdout)
+
+    def test_glue_template_rules(self):
+        t = read(os.path.join(os.path.dirname(HERE), "refs", "router-template.md"))
+        rules = t.split("## glue/router-rules.md")[1].split("## glue/router-index-head.md")[0]
+        for needle in ('-nt "$(git rev-parse --git-path <record>)"',  # 1: only this run's output is checked, not redone
+                       "is read where it stands, never run",  # 7: a citation is no --section
+                       "[index: , or `/<name> <an Index heading or label>` typed now]",  # 8
+                       "`/<name>` typed now with no section named"):  # 8
+            self.assertIn(needle, rules)
+        self.assertNotIn("a part's end", rules)  # 16
+        self.assertNotIn("a step whose output exists and passes its own check", rules)  # 1
+        glue = "".join(b.split("\n```")[0] for b in t.split("```markdown\n")[1:])
+        self.assertNotIn("router", re.sub(r"<router (path|file)>", "", glue))  # 18: an original may say "router" for something else
+        for needle in ("[re-derive: Entered by a resume, or for one section without these values given:",  # 17c
+                       "[carry: Carried from", "[after: , once <", "glue/part-NN-gap-<k>.md"):
+            self.assertIn(needle, t)
+
+
 TREE = "claude-artifacts/dpf-skills"
 TREE_SKILL = f"{TREE}/dpf.x"
 TREE_ROUTER = f"{TREE_SKILL}/SKILL.md"

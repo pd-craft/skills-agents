@@ -26,16 +26,20 @@ TABLE_FORMAT = """parts.tsv, one record per line, fields split by TAB; '#' lines
   name    <invoked name, e.g. dpf.plan>                         required
   record  git:<file>                                            optional: the run record, in the cwd's git dir
   locate  <command>                                             optional: prints JSON or KEY=VALUE lines for checks
+  inputs  <command>                                             optional: prints what identifies the run's inputs;
+                                                                --start hashes it into the record header
   loop    <first> <last> <phases command>                       optional: rows first..last repeat per phase;
                                                                 the command prints every phase id, in order
   <n>     <part> <refs: comma list or -> <check>                rows 1..m in order
 Paths are relative to the table's dir. A check runs in bash from the cwd with RECORD, PART, PHASE and every
 locate variable in its environment: exit 0 = done, 1 = not done, anything else = STOP.
-Record: line 1 `run <UTC> /<name> branch=<b> args=<sha256[:12] of the args> [phase=<p>]`, then `part N done[ phase P]`
-lines, `complete` last. --start on a record of the same command, branch, args and pin that is not complete resumes it."""
+Record: line 1 `run <UTC> /<name> branch=<b> args=<sha256[:12] of the args> [inputs=<sha256[:12] of the inputs output>]
+[phase=<p>]`, then `part N done[ phase P]` lines, `complete` last. --start on a record of the same command, branch, args,
+inputs and pin that is not complete resumes it. The record's mtime is kept at its <UTC> (the run's start): a check
+`test F -nt "$RECORD"` holds only for a file written in this run."""
 BUDGET_S = 60
 LINE_MAX = 300
-DIRECTIVES = ("name", "record", "locate", "loop")
+DIRECTIVES = ("name", "record", "locate", "inputs", "loop")
 RECORD_RE = re.compile(r"^git:[\w.:-]+$")
 DONE_RE = re.compile(r"^part (\d+) done(?: phase (\S+))?$")
 STEP_RE = re.compile(r"^(\d+)\. \*\*(.+?)\*\*")
@@ -59,7 +63,7 @@ def parse_table(path):
             lines = f.read().splitlines()
     except (OSError, ValueError) as e:
         fail(f"table {path}: {e}")
-    t = {"dir": os.path.dirname(os.path.abspath(path)), "name": None, "record": None, "locate": None,
+    t = {"dir": os.path.dirname(os.path.abspath(path)), "name": None, "record": None, "locate": None, "inputs": None,
          "loops": [], "rows": []}
     for k, line in enumerate(lines, 1):
         if line.strip() and not line.startswith("#"):
@@ -69,7 +73,7 @@ def parse_table(path):
 
 
 def add_line(t, f, where):
-    if f[0] in ("name", "record", "locate") and len(f) == 2 and f[1]:
+    if f[0] in ("name", "record", "locate", "inputs") and len(f) == 2 and f[1]:
         t[f[0]] = f[1]
     elif f[0] == "loop" and len(f) == 4 and f[1].isdigit() and f[2].isdigit():
         t["loops"].append({"first": int(f[1]), "last": int(f[2]), "phases": f[3]})
@@ -142,6 +146,29 @@ def parse_vars(out):
     return {p[0].strip(): p[1].strip().strip("'\"") for p in pairs if len(p) == 2 and p[0].strip().isidentifier()}
 
 
+def locate(t, deadline):
+    if not t["locate"]:
+        return {}
+    r = sh(t["locate"], dict(os.environ), "locate", deadline)
+    if r.returncode != 0:
+        fail(f"locate exited {r.returncode}: {first_line(r)}")
+    found = parse_vars(r.stdout)
+    if not found:
+        fail(f"locate printed no variables ({first_line(r)}): {t['locate']}")
+    return found
+
+
+def inputs_digest(t):
+    """sha256[:12] of what the inputs command prints, locate's variables in its environment; None without one."""
+    if not t["inputs"]:
+        return None
+    deadline = time.monotonic() + BUDGET_S
+    r = sh(t["inputs"], {**os.environ, **locate(t, deadline)}, "inputs command", deadline)
+    if r.returncode != 0:
+        fail(f"inputs command exited {r.returncode} ({first_line(r)}): {t['inputs']}")
+    return hashlib.sha256(r.stdout.encode()).hexdigest()[:12]
+
+
 class Run:
     """One evaluation: the table, the record lines, and the lazily located variables."""
 
@@ -152,6 +179,7 @@ class Run:
         self.lines = read_record(self.record) if self.record else None
         if self.lines is not None:
             self.pin = check_header(self, pin)
+            pin_mtime(self.record, self.lines)
 
     def env(self, n, p):
         if self.vars is None:
@@ -160,15 +188,7 @@ class Run:
         return {**os.environ, **self.vars, **extra}
 
     def locate(self):
-        if not self.t["locate"]:
-            return {}
-        r = sh(self.t["locate"], dict(os.environ), "locate", self.deadline)
-        if r.returncode != 0:
-            fail(f"locate exited {r.returncode}: {first_line(r)}")
-        found = parse_vars(r.stdout)
-        if not found:
-            fail(f"locate printed no variables ({first_line(r)}): {self.t['locate']}")
-        return found
+        return locate(self.t, self.deadline)
 
     def holds(self, row, p):
         if self.lines is not None and done_line(row["n"], p) not in self.lines:
@@ -215,7 +235,9 @@ def branch():
 def header(t, pin, args):
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     digest = hashlib.sha256(" ".join((args or "").split()).encode()).hexdigest()[:12]
-    return f"run {stamp} /{t['name']} branch={branch()} args={digest}" + (f" phase={pin}" if pin else "")
+    inputs = inputs_digest(t)
+    return (f"run {stamp} /{t['name']} branch={branch()} args={digest}" + (f" inputs={inputs}" if inputs else "")
+            + (f" phase={pin}" if pin else ""))
 
 
 def header_fields(line):
@@ -252,6 +274,18 @@ def write_record(path, lines):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w", encoding="utf8") as f:
         f.write("".join(l + "\n" for l in lines))
+    pin_mtime(path, lines)
+
+
+def pin_mtime(path, lines):
+    """Keep the record's mtime at its header's UTC stamp, the run's start: `test F -nt "$RECORD"` = written in this run."""
+    try:
+        start = datetime.datetime.strptime(lines[0].split()[1], "%Y-%m-%dT%H:%M:%SZ")
+    except (IndexError, ValueError):
+        return
+    t = start.replace(tzinfo=datetime.timezone.utc).timestamp()
+    if os.path.getmtime(path) != t:
+        os.utime(path, (t, t))
 
 
 def done_line(n, p):
@@ -391,7 +425,8 @@ def section(t, heading):
     hits = [f for f in files if best and level[f] == best]
     if len(hits) != 1:
         fail(f"section '{want}' found in {len(hits)} files" + (": " + ", ".join(hits) if hits else
-                                                              " — a router section is in context already"))
+                                                              ": no part or ref has it as a heading or step label "
+                                                              "(a cited rule is read where it stands, not run)"))
     row = next((r for r in t["rows"] if r["part"] == hits[0]), {"refs": []})
     return "section: " + " + ".join(full(t, f) for f in [hits[0]] + row["refs"])
 
