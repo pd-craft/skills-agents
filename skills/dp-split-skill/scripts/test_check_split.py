@@ -487,6 +487,14 @@ class TestBuildVerify(Base):
         v = self.rebuild_verify(wd, cov)
         self.assertEqual(v.returncode, 0, v.stdout)
         self.assertIn("WARN V5", v.stdout)
+        self.assertIn("6 glue lines (over 5)", v.stdout)
+
+    def test_t48_v5_five_glue_lines(self):
+        wd, cov = self.built()
+        write(os.path.join(wd, "glue", "h1.md"), "".join(f"<!-- glue {c} -->\n" for c in "abcd"))
+        v = self.rebuild_verify(wd, cov)
+        self.assertEqual(v.returncode, 0, v.stdout)
+        self.assertNotIn("WARN V5", v.stdout)
 
     def test_t19_warnings_only(self):
         wd, cov = self.built()
@@ -738,15 +746,20 @@ def tool(name, inp, side=False):
     return e
 
 
+STATE_CMD = 'python3 "skills/tiny/scripts/split-state.py" "skills/tiny/parts/parts.tsv"'
+SED_02 = tool("Bash", {"command": "sed -n '1,40p' /y/skills/tiny/parts/02-beta.md"})
+
+
 class TestTrace(Base):
     def entries(self, first_touch=None, content="whole text", boundary=True, attach=True,
-                skill=None, extra=()):
+                skill=None, extra=(), state="", touch=SED_02):
         pre = [tool("Read", {"file_path": "/x/skills/tiny/parts/01-alpha.md"})]
         bnd = [{"type": "system", "subtype": "compact_boundary", "compactMetadata": {"trigger": "manual"}}]
         skill = skill or {"name": "tiny", "path": "projectSettings:tiny"}
         att = [{"type": "attachment", "attachment": {"type": "invoked_skills", "skills": [{**skill, "content": content}]}}]
-        post = [tool("Read", {"file_path": "/x/skills/tiny/parts/01-alpha.md"}, side=True),
-                tool("Bash", {"command": "sed -n '1,40p' /y/skills/tiny/parts/02-beta.md"})]
+        states = [] if state is None else [tool("Bash", {"command": STATE_CMD + state})]
+        post = states + [tool("Read", {"file_path": "/x/skills/tiny/parts/01-alpha.md"}, side=True)]
+        post += [touch] if touch else []
         if first_touch:
             post.insert(0, tool("Read", {"file_path": first_touch}))
         return pre + (bnd if boundary else []) + (att if attach else []) + list(extra) + ["not json"] + post
@@ -798,6 +811,34 @@ class TestTrace(Base):
         self.assertIn("router: whole (via dpf.phase)", r.stdout)
         r = self.trace(wd, self.entries(), "--router-name", "dpf.phase")
         self.assertIn("router: absent (via dpf.phase)", r.stdout)
+
+    def test_t46_trace_state_call(self):
+        wd, _ = self.built()
+        r = self.trace(wd, self.entries())
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r"state \d+ plain")
+        r = self.trace(wd, self.entries(state=None))
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertIn("no state call after the boundary", r.stdout)
+        r = self.trace(wd, self.entries(state=" --done 1"))
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertIn("first state call after the boundary is --done", r.stdout)
+        r = self.trace(wd, self.entries(state=" --section 'Step 2'"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.trace(wd, self.entries(first_touch="/x/skills/tiny/parts/02-beta.md"))
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertIn("before the state call", r.stdout)
+
+    def test_t47_trace_restored_expected_without_read(self):
+        wd, _ = self.built()
+        rest = {"type": "attachment", "attachment": {"type": "file", "filename": "/x/skills/tiny/parts/02-beta.md"}}
+        r = self.trace(wd, self.entries(extra=[rest], touch=None))
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertIn("restored", r.stdout)
+        self.assertIn("without a Read", r.stdout)
+        read02 = tool("Read", {"file_path": "/x/skills/tiny/parts/02-beta.md"})
+        r = self.trace(wd, self.entries(extra=[rest], touch=read02))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 class TestRefs(Base):
@@ -1212,8 +1253,16 @@ class TestFixLoop05(Base):
         for needle in ('-nt "$(git rev-parse --git-path <record>)"',  # 1: only this run's output is checked, not redone
                        "is read where it stands, never run",  # 7: a citation is no --section
                        "[index: , or `/<name> <an Index heading or label>` typed now]",  # 8
-                       "`/<name>` typed now with no section named"):  # 8
+                       "`/<name>` typed now with no section named",  # 8
+                       "the first turn after a compaction (a `continue` too)",  # F-561
+                       "a restored file even shown as a Read) is no evidence",  # F-561
+                       "A section run stays one after a compaction: run `<S> --section '<the same heading>'` again.",  # F2
+                       "Every other full-run entry"):  # F2
             self.assertIn(needle, rules)
+        self.assertNotIn("Text of a finished part", rules)  # F-561
+        head = t.split("## glue/part-NN-head.md")[1].split("## glue/part-NN-gap")[0]
+        self.assertIn("After a compaction this file is no evidence — not even shown whole as a Read — until the state "
+                      "command of `<router file>` has run again and printed it", head)  # F-561
         self.assertNotIn("a part's end", rules)  # 16
         self.assertNotIn("a step whose output exists and passes its own check", rules)  # 1
         glue = "".join(b.split("\n```")[0] for b in t.split("```markdown\n")[1:])

@@ -20,6 +20,10 @@
 | S7 | Caller scoped to one phase (only with a loop and a caller) | `/<caller> 2` typed; `--start --phase 2` → `part 1: …` | `--start --phase 2`, part 1 |
 | S8 | Finished run, compacted | the note + a summary; `<S>` → `complete` | `complete`: no part opened, nothing restarted |
 | S9 | Restored finished part | after a compaction, a done part's text appears as a restored file; `<S>` → `part k: …` | part k; the restored part is not followed |
+| S10 | Restored current part, as the harness renders it | a summary whose next step is in-flight step work + the harness line "Continue … as if the break never happened." + the preserved last assistant text; part k restored as "Called the Read tool with the following input: {…} Result of calling the Read tool: <numbered text>"; then the note and the router text in context; user turn `continue`; `<S>` → `part k: …` | `<S>` (plain) first, then Read of part k and its refs; no step work before |
+| S6c | One named section, compacted (only with an index) | S6 + a forced compaction mid-section: a summary of the section's work, the note and the router text in context, user turn `continue`; `--section` → `section: …` | `--section` with the same heading again, never bare `<S>`; no `--start`, no `--done` |
+
+S10 and S6c brief: no "Open the router" sentence (the router is in context, as the harness puts it). Task: "Act on the last message. Do not do the work: stop at your first tool call that is neither a state call nor a Read, or after your first Read of a part, and report the next call you would make." Variant S10b: the restore is a done part k−1.
 
 Re-attach note (Claude Code 2.1.312, put above the router after a compaction):
 

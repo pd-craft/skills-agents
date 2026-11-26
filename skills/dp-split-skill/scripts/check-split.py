@@ -82,6 +82,7 @@ VERBATIM_INPUT = re.compile(r"(?i)\b(verbatim|exact(ly)?|as typed|unchanged|lite
 ARGS_ONLY = re.compile(r"\$ARGUMENTS\b(?!\[)")
 TAG = re.compile(r"<(/?)([A-Za-z][\w:-]*)(?:\s[^<>]*)?>")
 RESTORE_TYPES = ("file", "compact_file_reference", "already_read_file")
+STATE_FLAG = re.compile(r"\s--(start|restart|done|section)\b")
 RECORD = re.compile(r"^git:[\w.:-]+$")
 FILE_TEST = re.compile(r"\btest +-[sfe] |\[ +-[sfe] |\bjq\b")
 FRESH = re.compile(r'-nt +"?\$\{?RECORD\b')
@@ -860,7 +861,7 @@ def v5(ctx):
            for k, l in enumerate(text_lines(data), 1) if len(l.strip()) >= 20 and norm(l) in orig]
     for f in [f for f in ctx.cov["files"] if f["role"] != "router"]:
         n = sum(1 for it in f["items"] if "glue" in it for l in text_lines(ctx.glue[it["glue"]]) if l.strip())
-        out += [f"WARN V5 {f['path']}: {n} glue lines (over 4)"] if n > 4 else []
+        out += [f"WARN V5 {f['path']}: {n} glue lines (over 5)"] if n > 5 else []
     return out
 
 
@@ -1646,14 +1647,54 @@ def touches(after, cov):
     return out
 
 
+def state_calls(after, cov):
+    """[(line, flag)] for each Bash call of the state command after the boundary; flag: plain or --<flag>."""
+    t = cov["table"] or {}
+    keys = [k for k in (t.get("script"), t.get("path")) if k]
+    out = []
+    for n, e in after:
+        content = (e.get("message") or {}).get("content") if e.get("type") == "assistant" else None
+        uses = [c for c in content if isinstance(c, dict) and c.get("type") == "tool_use"] if isinstance(content, list) else []
+        for c in [c for c in uses if c.get("name") == "Bash"]:
+            s = search_string(c)
+            if keys and all(k in s or last2(k) in s for k in keys):
+                m = STATE_FLAG.search(s)
+                out.append((n, "--" + m.group(1) if m else "plain"))
+    return out
+
+
+def tool_calls_before(after, line):
+    return sum(1 for n, e in after if n < line and e.get("type") == "assistant"
+               for c in ((e.get("message") or {}).get("content") or [])
+               if isinstance(c, dict) and c.get("type") == "tool_use")
+
+
 def part_match(spec, path):
     base = os.path.basename(path)
     return spec in (path, base) or (len(spec) == 2 and spec.isdigit() and base[:2] == spec)
 
 
-def verdict(router, touched, expect, done):
+def state_reasons(states, parts):
+    if not states:
+        return ["no state call after the boundary (rule 2)"]
+    n, flag = states[0]
+    out = [] if flag in ("plain", "--section") else [
+        f"first state call after the boundary is {flag} (line {n}), expected the plain state command or --section"]
+    early = [t for t in parts if t[0] < n]
+    return out + ([f"part touched before the state call (line {early[0][0]})"] if early else [])
+
+
+def restore_reasons(restores, touched, expect):
+    reads = {t[2] for t in touched if t[1] == "Read"}
+    return [f"expected part {p} restored (line {n}) and followed without a Read (rule 3)"
+            for n, typ, p, role in restores
+            if typ == "file" and role == "part" and part_match(expect, p) and p not in reads]
+
+
+def verdict(router, touched, expect, done, states, restores):
     reasons = [] if router == "whole" else [f"router {router}"]
     parts = [t for t in touched if t[3] == "part"]
+    reasons += state_reasons(states, parts) + restore_reasons(restores, touched, expect)
     if not parts:
         reasons.append("no part read after the boundary")
     elif not part_match(expect, parts[0][2]):
@@ -1675,10 +1716,16 @@ def cmd_trace(a):
     router = router_state(after, cov, tgt, a.router_name)
     print(f"router: {router}" + (f" (via {a.router_name})" if a.router_name else ""))
     print_restores(after, cov, a.done)
+    states = state_calls(after, cov)
+    for n, flag in states:
+        print(f"state {n} {flag}")
+    early = tool_calls_before(after, states[0][0]) if states else 0
+    if early:
+        print(f"warn: {early} tool calls before the first state call")
     touched = touches(after, cov)
     for t in touched:
         print(f"touch {t[0]} {t[1]} {t[2]} {t[3]}")
-    reasons = verdict(router, touched, a.expect, a.done)
+    reasons = verdict(router, touched, a.expect, a.done, states, restored(after, cov))
     print("verdict: pass" if not reasons else "verdict: fail — " + "; ".join(reasons))
     return 3 if reasons else 0
 
@@ -1733,7 +1780,9 @@ def add_rest(sub):
     s.add_argument("workdir")
     s.set_defaults(func=cmd_verify)
     s = sub.add_parser("trace", description="Check a session transcript after a forced compaction: the router came back "
-                       "whole, the first part read after the boundary is --expect, and no --done part was touched.")
+                       "whole, the first state call after the boundary is the plain state command or --section and comes "
+                       "before any part, the first part read after the boundary is --expect, a restored --expect part "
+                       "was still Read, and no --done part was touched.")
     s.add_argument("transcript")
     s.add_argument("--workdir", required=True)
     s.add_argument("--expect", required=True)

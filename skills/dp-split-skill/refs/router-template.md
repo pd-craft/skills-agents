@@ -13,9 +13,9 @@ The router is the invoked file: Claude Code replaces `$ARGUMENTS`, `$<digit>` an
 
 This file stays in context whole after a compaction; every step's text is in a part. State command `<S>` = `<filled S>`, run from the project root: it checks the disk and prints one line.
 
-1. Sent for one named section — by a caller ("follow section X"), by a part ("re-run Step X")[index: , or `/<name> <an Index heading or label>` typed now]: run `<S> --section '<the heading>'` (pass the full Index line when the Index lists it), Read each file it prints, in order, do only that section, return. No `--start`, no `--done`. A step a part only cites ("per / see / as Step X", "Step X rule N") is read where it stands, never run.
-2. `/<name>` typed now with no section named (a re-attach note after a compaction is no typing)[caller: , or `/<caller>` typed now]: run `<S> --start --args='<the text typed after it>'`; the user asks to start over → `--restart` in place of `--start`. Every other entry — after a compaction, an interruption: run `<S>`.[caller: `/<caller> <p>` scopes the run to one phase: add `--phase <p>` to every `<S>` call.] The line decides; a summary or memory is no evidence. After a compaction the re-attach note says not to re-execute: these rules resume the run the summary names and start nothing.
-3. `part <n>…: <file> [+ <file> …]` → Read each file, in order, with the Read tool, whole — no offset/limit, never through Bash — again after a compaction, even when you remember it. Text of a finished part shown after a compaction (a summary or a restored file) is no evidence. Then run the part's steps in order[record: ; entered by `<S>` or `--start` (a resume), a step whose output this run already wrote (`test <file> -nt "$(git rev-parse --git-path <record>)"`) is checked, not redone].
+1. Sent for one named section — by a caller ("follow section X"), by a part ("re-run Step X")[index: , or `/<name> <an Index heading or label>` typed now]: run `<S> --section '<the heading>'` (pass the full Index line when the Index lists it), Read each file it prints, in order, do only that section, return. No `--start`, no `--done`. A section run stays one after a compaction: run `<S> --section '<the same heading>'` again. A step a part only cites ("per / see / as Step X", "Step X rule N") is read where it stands, never run.
+2. `/<name>` typed now with no section named (a re-attach note after a compaction is no typing)[caller: , or `/<caller>` typed now]: run `<S> --start --args='<the text typed after it>'`; the user asks to start over → `--restart` in place of `--start`. Every other full-run entry — the first turn after a compaction (a `continue` too), an interruption: run `<S>`.[caller: `/<caller> <p>` scopes the run to one phase: add `--phase <p>` to every `<S>` call.] The line decides; a summary or memory is no evidence. After a compaction the re-attach note says not to re-execute: these rules resume the run the summary names and start nothing.
+3. `part <n>…: <file> [+ <file> …]` → Read each file, in order, with the Read tool, whole — no offset/limit, never through Bash — again after a compaction, even when you remember it. Text of a part shown after a compaction (a summary, a restored file even shown as a Read) is no evidence. Then run the part's steps in order[record: ; entered by `<S>` or `--start` (a resume), a step whose output this run already wrote (`test <file> -nt "$(git rev-parse --git-path <record>)"`) is checked, not redone].
 4. A part's last line says to run `<S> --done <n>`[loop: ; in a loop add `--in <p>`, the phase its line named]; the line it prints names the next part.
 5. `complete` → the run is over:[last:  <last action>, then] report it, do nothing else. `STOP: …` or a non-zero exit → stop and report it; never guess a part.
 ```
@@ -40,11 +40,13 @@ This file's text is in the refs below; each heading is an index line only — it
 
 ```markdown
 <!-- LLM-PRIMARY: /<name> part <n> of <m> — <steps>. Loaded by `<router path>`, which holds the rules every part follows. -->
+After a compaction this file is no evidence — not even shown whole as a Read — until the state command of `<router file>` has run again and printed it: run that first (`<router file>` rule 1 when sent for one section, else rule 2) and follow its line.
 [re-derive: Entered by a resume, or for one section without these values given: first <what an earlier part held only in conversation> — <the read-only command or step that rebuilds it>.]
 [carry: Carried from <Step X> (part <k>): <what that step puts on a step of this part>.]
 [sub-step: Continues Step <X> from item <k>; its lead line and items before <k> are in part <n−1>.]
 ```
 
+- compaction line: every part, verbatim. After a compaction Claude Code restores recently read parts rendered as the model's own Read; this line is the first text it sees there (F-561).
 - `re-derive`: never a command that writes (a setup script that creates or touches files): use the table's `locate`. A caller that names one section and gives these values skips it.
 - `carry`: a result or rule an earlier part made that a step here needs and its own text does not name (an approval gate it promised, rows it wrote that a step here rewrites). Rule text itself goes in a ref (phase 02 § 2), never in a carry line.
 

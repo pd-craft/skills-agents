@@ -24,7 +24,7 @@ tmux send-keys -t "$S" "/<name> <real input>" Enter
 3. `continue` + Enter; wait for a Read of part k and one later tool call. Force the compaction: `Escape`; `/compact` + Enter; wait for a `"subtype":"compact_boundary"` line; `continue` + Enter.
 4. Let it run until it has read a part after the boundary; then `Escape` and `/exit`.
 5. Expected part = k (what the state command printed at the boundary).
-6. `<CS> trace <transcript> --workdir <workdir> --expect <part> [--done <part>]… [--router-name <caller>] > <workdir>/06-trace-<model>.txt` — exit 0 = pass: the router came back whole, the first part touched after the boundary is the expected one, no done part is touched. Exit 3 = fail: fix (glue or boundary → phases 03–05), run again. `--router-name`: the caller-scoped proof (e.g. `dpf.phase`). `restore` lines list files the harness put back after the boundary; a `warn: done part restored` is recorded in `06-proof.md`, not a fail.
+6. `<CS> trace <transcript> --workdir <workdir> --expect <part> [--done <part>]… [--router-name <caller>] > <workdir>/06-trace-<model>.txt` — exit 0 = pass: the router came back whole, the first part touched after the boundary is the expected one, after a plain state call (or `--section`) that came before it; a restored expected part with no Read fails (rule 3), no done part is touched. Exit 3 = fail: fix (glue or boundary → phases 03–05), run again. `--router-name`: the caller-scoped proof (e.g. `dpf.phase`). `restore` lines list files the harness put back after the boundary; a `warn: done part restored` is recorded in `06-proof.md`, not a fail.
 
 Matrix: one run per model in `02-design.md` § Proof plan, serial.
 
