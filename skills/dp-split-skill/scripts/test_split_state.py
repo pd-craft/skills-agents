@@ -673,5 +673,20 @@ class TestReviewW209(Base):
         self.assertEqual(r.stderr, "")
 
 
+class TestMdCheckW208(Base):
+    """W2-08 md check (dp-forge F-991): an empty --section STOPs; it never falls through to the full-run query."""
+
+    def test_f991_empty_section_stops(self):
+        self.table()
+        self.touch("a")
+        self.assertEqual(self.st("--start"), (0, self.part(1)))
+        before = self.lines()
+        for q in ("", "   ", "###", "## "):
+            code, out = self.st("--section", q)
+            self.assertEqual(code, 2, (q, out))
+            self.assertEqual(out, "STOP: --section given an empty heading: name the heading to run", q)
+        self.assertEqual(self.lines(), before)  # nothing written
+
+
 if __name__ == "__main__":
     unittest.main()

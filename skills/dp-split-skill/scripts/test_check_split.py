@@ -1260,7 +1260,9 @@ class TestFixLoop05(Base):
                        "`/<name>` typed now with no section named",  # 8
                        "the first turn after a compaction (a `continue` too)",  # F-561
                        "a restored file even shown as a Read) is no evidence",  # F-561
-                       "A section run stays one after a compaction: run `<S> --section '<the same heading>'` again.",  # F2
+                       "A section run stays one after a compaction: run `<S> --section '<the same heading>'` again, "
+                       "the heading the summary's `<S> --section` line names (the record holds no section run).",  # F2, F-990
+                       "entered by `<S>`, `--start` or `--resume` (a resume)",  # F-989
                        "Every other full-run entry",  # F2
                        "the user asks to start over → `--restart`, to keep it → `--resume`, in place of `--start`.",  # F1 W2-09
                        "A step a part or another file only cites",  # F8 W2-09
@@ -1268,6 +1270,7 @@ class TestFixLoop05(Base):
             self.assertIn(needle, rules)
         self.assertNotIn("A step a part only cites", rules)
         self.assertNotIn("Text of a finished part", rules)  # F-561
+        self.assertNotIn("entered by `<S>` or `--start` (a resume)", rules)  # F-989
         head = t.split("## glue/part-NN-head.md")[1].split("## glue/part-NN-gap")[0]
         self.assertIn("After a compaction this file is no evidence — not even shown whole as a Read — until the state "
                       "command of `<router file>` has run again and printed it", head)  # F-561

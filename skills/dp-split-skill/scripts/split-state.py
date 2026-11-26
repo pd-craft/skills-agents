@@ -452,6 +452,8 @@ def already_done(run, cur, n, phase):
 def section(t, heading):
     """The one part or ref holding the heading, printed with its table row's refs as a part line prints them."""
     want = re.sub(r"^#+\s*", "", heading.strip())
+    if not want:
+        fail("--section given an empty heading: name the heading to run")
     files = list(dict.fromkeys(f for r in t["rows"] for f in [r["part"]] + r["refs"]))
     level = {f: match_level(full(t, f), want) for f in files}
     best = max(level.values())
@@ -526,7 +528,7 @@ def decide(a):
     t = parse_table(a.table)
     if a.phase and not t["loops"]:
         fail("--phase given, but the table has no loop")
-    if a.section:
+    if a.section is not None:
         return section(t, a.section)
     if a.start or a.restart or a.resume:
         return start(t, a.phase, a.args, "restart" if a.restart else "resume" if a.resume else "start")
