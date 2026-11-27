@@ -137,7 +137,7 @@ Haiku never reviews code; it reviews only local workers' non-code results.
 |---|---|---|---|
 | Ornith or the local coder, non-code result (`read` or `data` profile) | Haiku | `xhigh` | — |
 | Ornith or the local coder, code result (`code` profile or `--agent`) | Opus | `high` | — |
-| Haiku, code change or Focused analysis (§1) | Opus | `high` | — |
+| Haiku, code change or Focused analysis (§1) | Opus | `high` | a pre-implementation brief (refine): its writer's failing-first tests, the orchestrator's diff check and the final review cover it (owner 2026-11-27) |
 | Opus or Sonnet | none per task: one final review covers them | — | all |
 
 A second Claude pass costs about as much as the work, so Opus and Sonnet results are never reviewed one by one. One
