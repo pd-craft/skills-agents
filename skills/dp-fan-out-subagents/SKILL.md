@@ -1,6 +1,6 @@
 ---
 name: dp-fan-out-subagents
-description: Route work to the cheapest subagent that does it well, and run it — free local Ornith, Qwen 27B or Inkling 2 Mini, Claude Haiku, Sonnet or Opus. Load it BEFORE any Agent/subagent call, and whenever the user says fan out, use subagents, delegate, use ornith, use inkling, use haiku, use local, local agent, or do it for free. Covers which model and effort fit, the local server state, session size and splitting, result files, parallel limits and the temporary review counts. Not for the subagent calls inside a running repo pipeline command such as `/dpf.*`: those run as the command says.
+description: Route work to the cheapest subagent that does it well, and run it — free local Ornith, Qwen 27B or Inkling 2 Mini, Claude Haiku, Opus. Load it BEFORE any Agent/subagent call, and whenever the user says fan out, use subagents, delegate, use ornith, use inkling, use haiku, use local, local agent, or do it for free. Covers which model and effort fit, the local server state, session size and splitting, result files, parallel limits and the temporary review counts. Not for the subagent calls inside a running repo pipeline command such as `/dpf.*`: those run as the command says.
 allowed-tools: Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/local.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/local-status.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/run-dir.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/reviews.py:*)
 compatibility:
   tools:
@@ -40,7 +40,7 @@ Classify the task by the Task column, then take the row's worker:
 | Checkable | A script, test or `grep` checks the result: lookups outside the web, JSON/log questions, code inventory, writing tests from a given list, renames, a clear bug fix, fixed-form summaries or notes, grouping, splitting or sorting documents | Ornith or the coder, whichever is up | Haiku | `high` |
 | Focused | One task, module or document set, its goal known, judgement or completeness no script checks: a pre-implementation brief (refine: sites, patterns, tests, risks), a plan row re-checked against the tree, connections, consistency, logical gaps; every path, config value or incident; retyping; notes across many documents; a small, clearly specified code change (one file or module) | the coder | Haiku | `xhigh`; `max` for one file or module that needs serious thinking |
 | Simple web | One routine source, a fact or a page | — | Haiku | `xhigh` |
-| Implementation | Agentic coding from a brief or a clear spec: one or a few tasks, TDD against a given test list | the coder | Sonnet | `high` |
+| Implementation | Agentic coding from a brief or a clear spec: one or a few tasks, TDD against a given test list | the coder | Opus | `high` |
 | Opus | Any one of: a code review or grading (§5) · web research over several sources, or asked in depth · a failure whose cause is unknown · a design decision (architecture, module boundary, new mechanism) · code whose edge cases must be found, not given (parser, concurrency, security, state machine) · one view across modules that a per-module split (§4) loses · a blocker on the critical path, or analysis a token-heavy run (pipeline, benchmark, runner) acts on unreviewed | — | Opus | `high` |
 
 - **The criteria decide, not the brief's words**: a brief that asks one task's edge cases, failure modes or risks is
@@ -103,7 +103,7 @@ session compacts and loses detail.
 | Worker | Ceiling (peak context) | Source per session |
 |---|---|---|
 | Ornith, the local coder, Haiku | 180k | About 100k, or the task's lower limit (`refs/ornith.md`). Haiku `max`: one file or module |
-| Sonnet, Opus | 250k | About 170k: a new session re-reads its files, and that costs more here than a bigger context |
+| Opus | 250k | About 170k: a new session re-reads its files, and that costs more here than a bigger context |
 
 The rest, about 80k, is for the system prompt, reasoning, tool output and the result. `local.sh` logs each run's peak
 context and marks a run that compacted `STATUS: partial`: re-run it in smaller pieces.
@@ -130,19 +130,19 @@ Running a split job:
 
 ## 5. Review (temporary, until the user drops it)
 
-Every code review is Opus `high`: the rows below and any review a repo asks for (e.g. dp-plan's batch review).
+Every code review is Opus `high`.
 Haiku never reviews code; it reviews only local workers' non-code results.
 
 | Worker | Reviewer | Effort | Dropped for tasks |
 |---|---|---|---|
 | Ornith or the local coder, non-code result (`read` or `data` profile) | Haiku | `xhigh` | — |
-| Ornith or the local coder, code result (`code` profile or `--agent`) | Opus | `high` | — |
-| Haiku, code change or Focused analysis (§1) | Opus | `high` | a pre-implementation brief (refine): its writer's failing-first tests, the orchestrator's diff check and the final review cover it (owner 2026-11-27) |
-| Opus or Sonnet | none per task: one final review covers them | — | all |
+| Ornith or the local coder, complex code result (`code` profile or `--agent`) | none per task: one final review covers them | — | — |
+| local coder complex code result (`code` profile or `--agent`) | Opus | `xhigh`| — |
+| Haiku, code change or Focused analysis (§1) | none per task: one final review covers them | — | a pre-implementation brief (refine): its writer's failing-first tests, the orchestrator's diff check and the final review cover it (owner 2026-11-27) |
+| Opus | none per task: one final review covers them | — | all |
 
-A second Claude pass costs about as much as the work, so Opus and Sonnet results are never reviewed one by one. One
-final Opus `high` review over the combined changes (the session's or the plan range's, e.g. `dp-session-code-review` or
-`dp-range-review`) covers them. A repo's per-row or per-batch review applies to local-model output only; Opus and Sonnet
+One final Opus `high` review over the combined changes (the session's or the plan range's, e.g. `dp-session-code-review` or
+`dp-range-review`) covers them. A repo's per-row or per-batch review applies to local-model output only; Opus 
 rows go to that final review. Ideas for later: `IDEAS.md`.
 
 **Split jobs (§4) whose pieces share one brief:** review a sample, 1 piece in 5 and at least one: the largest, plus any
@@ -163,4 +163,4 @@ different briefs (code subtasks) are separate tasks: each one is reviewed.
 
 ## Report
 
-Tell the user which worker did what, the result file, how it was checked, and the review verdict.
+Save into docs/subagent-report as a table which worker did what, the result file, how it was checked, and the final or immediate review verdict, successful/partial/failed. 
