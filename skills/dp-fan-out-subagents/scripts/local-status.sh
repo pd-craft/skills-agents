@@ -2,6 +2,7 @@
 # local-status.sh: one line on the local model server, GPU, other GPU engines and Claude sessions, for routing.
 # usage: local-status.sh [--short]    --short prints the server, GPU busy %, VRAM and vLLM's queue (for the status line).
 # Server labels: rad-ornith (Ornith on radiance), sly-27b (the 27b on Sly), rad-27b (the 27b IQ4 .rad on radiance),
+# rad-inkling (Inkling 2 Mini on radiance; elsewhere it is other),
 # other (<served name>), none. All three report the 27b's name on :8000; Ornith is told apart by /v1/models .root,
 # the engine by .owned_by.
 PORT=${PORT:-8000}
@@ -14,6 +15,7 @@ case "$root|$id" in
   *ornith*) srv=rad-ornith;;
   *27b*|*27B*) if [ "$owner" = radiance ]; then srv=rad-27b; else srv=sly-27b; fi;;
   "|") srv=none;;
+  *inkling*) if [ "$owner" = radiance ]; then srv=rad-inkling; else srv="other ($id)"; fi;;
   *) srv="other ($id)";;
 esac
 

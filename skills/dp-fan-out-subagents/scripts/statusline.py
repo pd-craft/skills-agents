@@ -28,7 +28,7 @@ def pl(n, word):
 
 
 def short(model):
-    for name in ("opus", "sonnet", "haiku", "fable", "ornith", "27b"):
+    for name in ("opus", "sonnet", "haiku", "fable", "ornith", "27b", "inkling"):
         if name in model:
             return name
     return model or "?"

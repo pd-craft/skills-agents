@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """reviews.py: count the temporary reviews (Ornith -> Haiku or Opus, Haiku -> Opus) until the user decides to drop them.
 
-usage: reviews.py add --worker ornith --reviewer haiku --task json --tokens 8000 [--review-tokens N]
+usage: reviews.py add --worker ornith|27b|inkling|haiku --reviewer haiku|opus --task json --tokens 8000 [--review-tokens N]
                       [--worker-tokens N] --result FILE --review FILE
        reviews.py status
 --tokens is the source size; --review-tokens / --worker-tokens are the subagent_tokens of the reviewer / a Claude
