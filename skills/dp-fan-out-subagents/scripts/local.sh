@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # local.sh: run one self-contained brief headless on the local model server and print only the final result.
-# usage: local.sh --model ornith|27b [--profile read|data|code] [--agent NAME] [--out FILE] "brief" [extra claude args]
+# usage: local.sh --model ornith|27b|inkling [--profile read|data|code] [--agent NAME] [--out FILE] "brief" [extra claude args]
 #   read  Read, Grep, Glob, Write (default): documents, logs, classification, summaries.
 #   data  read + jq and python3: anything that counts or computes over JSON. python3 can run any code.
 #   code  read + Edit, pytest, vitest, tsc, npm test/run, git diff/status: coding tasks. Run it inside the target repo.
 # --agent NAME runs the session as the repo's .claude/agents/NAME.md (a code-writer role): the code profile plus LSP
 #   and npx tsx, with the project's settings, hooks and CLAUDE.md loaded, as local-agent.sh did. Run it inside the repo.
 # --model is a guard: the run refuses when the port serves another model (Ornith and the 27b both report the 27b's
-#   name; Ornith is told apart by /v1/models .root).
+#   name; Ornith is told apart by /v1/models .root; Inkling 2 Mini reports inkling).
 # --out FILE writes the final reply (or `STATUS: failed` and the error) to FILE unless the worker wrote FILE itself,
 #   then prints only the path and the file's first 5 lines.
 # Without --agent the session is clean: no CLAUDE.md, no MCP, no skills, no user or project settings.
@@ -15,7 +15,7 @@
 #   Code's alone (measured best per profile). The 27b gets none: its server template already has the dp terse block.
 #   Add more with --append-system-prompt-file; the text flag --append-system-prompt would replace it.
 # Parallel cap, across all sessions: Ornith takes the number on SKILL.md's `**Parallel cap: N**` line (the only place
-#   that sets it), the 27b 1 (its server runs one sequence); a further run waits for a free slot.
+#   that sets it), the 27b and Inkling 1 (one sequence each); a further run waits for a free slot.
 # Every run appends one usage line to ~/.local/state/dp-fan-out-subagents/local-runs.jsonl (read by statusline.py),
 #   with peak (the largest single call, the real context size) and compacts, both read from the worker's transcript
 #   (none found: null and 0). A run that compacted gets `STATUS: partial` on its --out file's first line.
@@ -28,6 +28,7 @@ SETTINGS="${LOCAL_SETTINGS:-$HERE/../settings.json}"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/dp-fan-out-subagents"
 ORNITH_STARTER=/home/dev/work/dp-craft/amd/stack/serve/radiance/start_ornith_35b_vllm_rad.sh
 QWEN_STARTER=/home/dev/.config/claude/local_vllm_direct/vllm.sh
+INKLING_STARTER=/home/dev/work/dp-craft/amd/stack/serve/radiance/start_inkling2_mini_iq4r_rad.sh
 
 MODEL=""; PROFILE=read; OUT=""; AGENT=""
 while [ $# -gt 0 ]; do
@@ -40,7 +41,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ $# -lt 1 ] || [ -z "$1" ] || [ -z "$MODEL" ]; then
-  echo "usage: local.sh --model ornith|27b [--profile read|data|code] [--agent NAME] [--out FILE] \"brief\" [extra claude args]" >&2
+  echo "usage: local.sh --model ornith|27b|inkling [--profile read|data|code] [--agent NAME] [--out FILE] \"brief\" [extra claude args]" >&2
   exit 2
 fi
 brief="$1"; shift
@@ -59,7 +60,8 @@ CAP=$(sed -n 's/^\*\*Parallel cap: \([0-9][0-9]*\)\*\*.*/\1/p' "$HERE/../SKILL.m
 case "$MODEL" in
   ornith) STARTER=$ORNITH_STARTER; SLOTS=$CAP;;
   27b) STARTER=$QWEN_STARTER; SLOTS=1;;
-  *) echo "unknown model: $MODEL (ornith|27b)" >&2; exit 2;;
+  inkling) STARTER=$INKLING_STARTER; SLOTS=1;;
+  *) echo "unknown model: $MODEL (ornith|27b|inkling)" >&2; exit 2;;
 esac
 
 [ -z "$AGENT" ] || PROFILE=code
@@ -95,6 +97,7 @@ case "$MODEL|$GOT_ROOT|$GOT_MODEL" in
   ornith\|*ornith*) ;;
   27b\|*ornith*) fail "port serves Ornith, not the 27b";;
   27b\|*27b*|27b\|*27B*) ;;
+  inkling\|*inkling*) ;;
   *) fail "port serves '$GOT_MODEL' ($GOT_ROOT), not $MODEL";;
 esac
 
