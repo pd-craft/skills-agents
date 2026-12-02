@@ -14,6 +14,8 @@ Investigation MUST NOT auto-convert into remediation. Finding a cause does not a
 
 **Scope carve-out — phase execution only (R-032).** Inside `/dpf.implement` / `/dpf.phase`, the "ASK" verdict is satisfied by the phase-start batch (`[phase-contract]`), NOT by a mid-phase question: an unspecified value is authored at plan time in `specs/<branch>/decisions.json`, resolved once before the first dispatch, or parks its task. What MAY be decided alone is bounded by the R-032 autonomy test (reversible + in the declared file set + behavior-neutral). The phase-start batch ITSELF asks only what the **divergence test** (`claude-artifacts/dpf/workflow.md` Integrity Rule 9) escalates — contract/scope change, effective quality-param change, irreversible act, or no-defensible-default-with-downstream-reuse; every other pending key and open obligation is auto-resolved from its derived recommended and recorded. Every other row above applies unchanged, inside and outside a phase.
 
+**Scope carve-out — dpf design commands.** Inside `/dpf.specify`, `/dpf.plan` and `/dpf.tasks`, a row the command documents as applied or decided without asking — an audit fix it auto-applies, a project convention it applies, the outcome a step names for when no person is present — is the instruction: it satisfies the "ASK" verdict and the verbatim-instruction rule below. Anything those commands do not document that way follows every rule of this file.
+
 FORBIDDEN without explicit per-change approval:
 
 - Quality/accuracy-affecting params — model precision, quantization, sampling, context size, timeouts, limits

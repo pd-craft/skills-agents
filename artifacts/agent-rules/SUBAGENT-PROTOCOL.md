@@ -32,4 +32,5 @@ All `tools/scripts/*.sh` and `tools/scripts/*.ts` follow ONE convention:
 - Per-script exit codes (e.g. exit 2 = bad input, exit 3 = partial / drift detected) MUST be documented in the script's `--help`, NOT inline in workflow.md / CLAUDE.md.
 - Orchestrator MUST NOT silently retry on non-zero exit. STOP, surface, ask user.
 - Orchestrator MUST NOT pipe script stdout through `| tail` / `| head` / `| grep` in main session before reading — those mask exit codes AND truncate failure context. Capture the full output via redirection if size is a concern, then `tail` the file.
+- **Carve-out — dpf design commands.** Inside `/dpf.specify`, `/dpf.plan` and `/dpf.tasks`, a script exit the command documents (an `Exit | Meaning | Action` table or an `Exit N →` line) is handled as that entry says — repair and re-run, route, or STOP. An exit the command does not document follows the rules above.
 
