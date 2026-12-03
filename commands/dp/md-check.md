@@ -48,7 +48,7 @@ Standard: the project's md standard, when present (e.g. `claude-artifacts/standa
 
 | # | Check | How | Finding when |
 |---|---|---|---|
-| 1 | LLM-condensed | the patterns of `md-optimizer.md` (this dir) § 2a. Verbosity Detection and § 2d. Keyword Consistency; command K | prose where a table or list fits · a sentence restates another · filler · a rule keyword other than `MUST` / `MUST NOT` / `FORBIDDEN` (quotes, code, external systems excepted) |
+| 1 | LLM-condensed | the patterns of `md-optimizer.md` (this dir) § 2a. Verbosity Detection and § 2d. Keyword Consistency; command K | prose where a table or list fits · a sentence restates another · filler · a rule keyword other than `MUST` / `MUST NOT` / `FORBIDDEN` (quotes, code, external systems excepted; skipped when the project's instructions set another keyword style) |
 | 2 | Consistent | per new term or rule noun: command T, then read each hit | one thing under two names · a rule a hit contradicts · heading, list or table style unlike the rest of the file |
 | 3 | No logical gap | each trigger (`if`, `when`, `→`) → its action; each path, `@file`, `§` and command or skill name → commands P and S | a trigger with no action · a reference that does not resolve |
 | 4 | Edge cases | per changed rule: the empty case, the missing-file case, the case where two rules apply | a case the rule can meet with no stated outcome; a case that cannot arise → n/a |
