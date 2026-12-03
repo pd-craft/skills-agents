@@ -1,6 +1,6 @@
 ---
 name: dp-fan-out-subagents
-description: Route work to the cheapest subagent that does it well, and run it — free local Ornith, Qwen 27B or Inkling 2 Mini, Claude Haiku, Opus. Load it BEFORE any Agent/subagent call, and whenever the user says fan out, use subagents, delegate, use ornith, use inkling, use haiku, use local, local agent, or do it for free. Covers which model and effort fit, the local server state, session size and splitting, result files, parallel limits and the temporary review counts. Not for the subagent calls inside a running repo pipeline command such as `/dpf.*`: those run as the command says.
+description: Route work to the subagent that does it well, and run it — Claude Haiku or Opus by default; free local Ornith, Qwen 27B or Inkling 2 Mini (vLLM) only when the user explicitly asks for a local route. Load it BEFORE any Agent/subagent call, and whenever the user says fan out, use subagents, delegate, use ornith, use inkling, use haiku, use local, local agent, or do it for free. Covers which model and effort fit, the local server state, session size and splitting, result files, parallel limits and the temporary review counts. Not for the subagent calls inside a running repo pipeline command such as `/dpf.*`: those run as the command says.
 allowed-tools: Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/local.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/local-status.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/run-dir.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/reviews.py:*)
 compatibility:
   tools:
@@ -20,7 +20,13 @@ guide only names agent types). A worker the user names wins; if the table disagr
 
 ## 1. Pick the worker
 
-Local models are free (the GPU, no token bill); Claude bills every token. **One local model runs at a time** (each
+**Default: the row's Claude worker (Haiku or Opus).** A local model (vLLM: Ornith, Qwen 27B, Inkling) only when the
+user explicitly asks for a local route for this task or session ("use local", "use ornith", "use inkling", "vllm",
+"do it for free"); a server that is up is no reason to use it. Without that request: no `local-status.sh`, no
+`local.sh`, and the Local column, §2 and the local parts of §3–§5 don't apply. The user says no local for the session →
+the same for the rest of it.
+
+With a local request: local models are free (the GPU, no token bill); Claude bills every token. **One local model runs at a time** (each
 fills the card): route by what is up, never switch servers to fit a task.
 
 | Local model | `local-status.sh` label | `local.sh --model` | Takes |
@@ -28,14 +34,14 @@ fills the card): route by what is up, never switch servers to fit a task.
 | Ornith | `rad-ornith` | `ornith` | the Checkable row |
 | **The local coder**: Qwen 27B, or Inkling 2 Mini (owner 2026-11-27: in the 27B's place, quality under test) | `sly-27b`, `rad-27b` · `rad-inkling` | `27b` · `inkling` | every row with a local worker below |
 
-**A row's local worker takes it while that model is up**: the task waits in the local queue (§3 cap) and never moves to
+**With a local request, a row's local worker takes it while that model is up**: the task waits in the local queue (§3 cap) and never moves to
 Claude because `local.sh`'s slots are busy. The row's Claude worker takes it only when no local worker of that row is
 up, or work outside `local.sh` uses the server (§2).
 Free still costs review tokens (§5) and the GPU: no benchmark beside a local run.
 
 Classify the task by the Task column, then take the row's worker:
 
-| Row | Task | Local | Claude | Effort |
+| Row | Task | Local (user request only) | Claude (default) | Effort |
 |---|---|---|---|---|
 | Checkable | A script, test or `grep` checks the result: lookups outside the web, JSON/log questions, code inventory, writing tests from a given list, renames, a clear bug fix, fixed-form summaries or notes, grouping, splitting or sorting documents | Ornith or the coder, whichever is up | Haiku | `high` |
 | Focused | One task, module or document set, its goal known, judgement or completeness no script checks: a pre-implementation brief (refine: sites, patterns, tests, risks), a plan row re-checked against the tree, connections, consistency, logical gaps; every path, config value or incident; retyping; notes across many documents; a small, clearly specified code change (one file or module) | the coder | Haiku | `xhigh`; `max` for one file or module that needs serious thinking |
@@ -54,7 +60,7 @@ Classify the task by the Task column, then take the row's worker:
   for code (§3). The local route has no web tools.
 - **Live run tests** (a repo's pipeline, runner or product CLI run against the model) are never driven by Opus, Sonnet
   or Haiku. A scripted test (self-asserting, the repo's testing guide) needs no LLM: the session runs it. Only an
-  exploratory run goes to the local model via `local.sh`, with a fixed driver script and only that script allowed
+  exploratory run, and only on the user's local request (else ask), goes to the local model via `local.sh`, with a fixed driver script and only that script allowed
   (`--allowedTools "Bash(<driver>:*)"`); the repo's testing guide sets how the driver signals processes.
 - Claude workers use `subagent_type: general-purpose` (Explore and Plan can't write the result file). A repo's selection guide picks the agent type for its roles: use that type with the model and effort from this table; on a local model, `local.sh --agent <type>`. Repo pipelines (e.g. `/dpf.*`) are out of scope (above).
 - If this session itself runs on a local model, `opus`, `sonnet` and `haiku` map to it or fail with `model_not_found`: use `local.sh` or work inline, don't retry, and skip the reviews.
@@ -112,7 +118,7 @@ Split by what the task needs, not only by size. Common cases:
 
 | Case | Plan |
 |---|---|
-| The same job on many files, no view across them: summaries, notes, inventories, JSON or log questions | The §1 worker (Ornith for its rows: free), one file per session; batch small files up to about 100k per session. A file over the limit: cut it at its `## ` sections or time windows, or use a brief that greps it (`log`) |
+| The same job on many files, no view across them: summaries, notes, inventories, JSON or log questions | The §1 worker (Ornith for its rows only with a local request), one file per session; batch small files up to about 100k per session. A file over the limit: cut it at its `## ` sections or time windows, or use a brief that greps it (`log`) |
 | Results must line up across sessions: same labels, terms, format | Fix them in the brief. If they come from the material, a first session writes a shared file (label list, glossary) that every later session reads. Or keep the job in one session if it fits |
 | A view across files: duplicates, conflicts, grouping, consistency | Two passes: the §1 worker per file with fixed fields (a detailed summary already shows most duplicates), then Haiku `xhigh` or Opus over the result files only; over budget, merge them in groups first |
 | Code and thinking tasks: bug fix, implementation, investigation | Split by subtask, not size: one module per call. If it can't be cut without losing the view it needs, move up a row instead |
