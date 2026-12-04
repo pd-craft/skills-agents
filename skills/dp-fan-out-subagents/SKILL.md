@@ -44,7 +44,7 @@ Classify the task by the Task column, then take the row's worker:
 | Row | Task | Local (user request only) | Claude (default) | Effort |
 |---|---|---|---|---|
 | Checkable | A script, test or `grep` checks the result: lookups outside the web, JSON/log questions, code inventory, writing tests from a given list, renames, a clear bug fix, fixed-form summaries or notes, grouping, splitting or sorting documents | Ornith or the coder, whichever is up | Haiku | `high` |
-| Focused | One task, module or document set, its goal known, judgement or completeness no script checks: a pre-implementation brief (refine: sites, patterns, tests, risks), a plan row re-checked against the tree, connections, consistency, logical gaps; every path, config value or incident; retyping; notes across many documents; a small, clearly specified code change (one file or module) | the coder | Haiku | `xhigh`; `max` for one file or module that needs serious thinking |
+| Focused | One task, module or document set, its goal known, judgement or completeness no script checks: a pre-implementation brief (refine: sites, patterns, tests, risks), a plan row re-checked against the tree, connections, consistency, logical gaps; every path, config value or incident; a fact-check of a document against its sources (values, their conditions, the same quantity in several places, whether a claim is in the source; owner 2026-12-04: Haiku compares values better than Opus); retyping; notes across many documents; a small, clearly specified code change (one file or module) | the coder | Haiku | `xhigh`; `max` for one file or module that needs serious thinking |
 | Simple web | One routine source, a fact or a page | — | Haiku | `xhigh` |
 | Implementation | Agentic coding from a brief or a clear spec: one or a few tasks, TDD against a given test list | the coder | Opus | `high` |
 | Opus | Any one of: a code review or grading (§5) · web research over several sources, or asked in depth · a failure whose cause is unknown · a design decision (architecture, module boundary, new mechanism) · code whose edge cases must be found, not given (parser, concurrency, security, state machine) · one view across modules that a per-module split (§4) loses · a blocker on the critical path, or analysis a token-heavy run (pipeline, benchmark, runner) acts on unreviewed | — | Opus | `high` |
@@ -54,6 +54,7 @@ Classify the task by the Task column, then take the row's worker:
   hold) → the stronger row: a weak result costs more to review and fix than the price gap.
 - A task bigger than one file or module, or mixing rows: split per file or per row (§4); a split that loses the view
   the task needs → Opus.
+- Fable: only for writing (an article, a text in the owner's voice) where the result will be clearly better than Opus's; never for lookups, checks or reviews (owner 2026-12-04).
 - Haiku: never below `high`; `max` only where its row says. On dependency research `max` cost 3× `xhigh` and scored
   lower (prompts past 100k bill 5×); a 4-file, 844-line job at `max` thought past the 128k output cap and wrote nothing.
 - Local run: the row's profile, `read` for lookups and notes, `data` for counts and JSON, `code` or `--agent <type>`
