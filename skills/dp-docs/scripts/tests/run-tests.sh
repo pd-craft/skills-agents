@@ -311,5 +311,86 @@ has "index research no INDEX" "docs/research: no INDEX.md"
 ( cd / && "$REFS" --index ) > "$W/out.txt" 2>&1; rc=$?
 if [[ $rc -eq 2 ]]; then ok; else bad "index outside git: exit $rc"; fi
 
+# ---------- closed documents (own fixture) ----------
+CX="$W/cx"; mkdir -p "$CX/docs/reviews" "$CX/docs/plans/2026-01-01-b"; cd "$CX" || exit 1
+git init -q .
+cat > docs/reviews/INDEX.md <<'EOF'
+# Reviews
+See `2026-01-03-solo.md` below for the first one.
+- `2026-01-01-review.md`: first review
+- `2026-01-01-review.md`: listed twice
+- `2026-01-02-other.md`: names `2026-01-03-solo.md` too
+- `2026-01-03-solo.md`: solo
+- `2026-01-04-half.md`: half closed · closed 2026-01-04 10:00
+- `notes.txt`: not Markdown
+
+## Superseded
+| Doc | By |
+|---|---|
+| `2026-01-03-solo.md` | nothing |
+EOF
+printf '# Review\n\nSee `missing/thing.md`.\n\n| Date | Note |\n|---|---|\n| 2026-01-01 | x |\n' > docs/reviews/2026-01-03-solo.md
+printf '# Other\n' > docs/reviews/2026-01-02-other.md
+printf '# First\n' > docs/reviews/2026-01-01-review.md
+printf '# Half\n\n## Log\n- 2026-01-04 10:00: x\n' > docs/reviews/2026-01-04-half.md
+printf 'plain\n' > docs/reviews/notes.txt
+printf '# Docs\n' > docs/INDEX.md; printf '# Decisions\n' > docs/DECISIONS.md
+printf -- '- `DECISIONS.md`: values\n- `reviews/`: reviews\n' >> docs/INDEX.md
+cat > docs/plans/2026-01-01-b/INDEX.md <<'EOF'
+| # | Wave | File | Status |
+|---|---|---|---|
+| 1 | One | `wave-1.md` | done |
+| 2 | Two | `wave-2.md` | done
+EOF
+printf '# Wave 1\n\n| Id | Status | Step |\n|---|---|---|\n| A1 | todo | s |\n\n## Log\n- 2026-01-01 10:00: x\n' > docs/plans/2026-01-01-b/wave-1.md
+printf '# Wave 2\n' > docs/plans/2026-01-01-b/wave-2.md
+chmod 644 docs/plans/2026-01-01-b/wave-1.md docs/plans/2026-01-01-b/INDEX.md
+CW=docs/plans/2026-01-01-b/wave-1.md
+expect 1 "is-closed open file" "$TRACK" is-closed "$CW"
+expect 0 "close wave file" "$TRACK" close "$CW"
+if head -n1 "$CW" | grep -qE '^Status: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} closed$'; then ok; else bad "close line 1: $(head -n1 "$CW")"; fi
+fhas "close keeps body" "$CW" '^# Wave 1$'
+fhas "close marks index row" docs/plans/2026-01-01-b/INDEX.md '^\| 1 \| One \| `wave-1.md` \| done · closed [0-9-]+ [0-9:]+ \|$'
+notmp "close no temp" "$CW"
+notmp "close no index temp" docs/plans/2026-01-01-b/INDEX.md
+if [[ $(stat -c %a "$CW") == 644 && $(stat -c %a docs/plans/2026-01-01-b/INDEX.md) == 644 ]]; then ok; else bad "close changed file mode"; fi
+expect 0 "is-closed closed file" "$TRACK" is-closed "$CW"
+cp "$CW" "$W/cw.bak"
+expect 2 "step on closed" "$TRACK" step "$CW" A1 wip
+has "closed message" "closed document"
+expect 2 "log on closed" "$TRACK" log "$CW" "x"
+expect 2 "close twice" "$TRACK" close "$CW"
+same "closed file unchanged" "$CW" "$W/cw.bak"
+expect 0 "close row without trailing pipe" "$TRACK" close docs/plans/2026-01-01-b/wave-2.md
+fhas "mark on pipe-less row" docs/plans/2026-01-01-b/INDEX.md '^\| 2 \| Two \| `wave-2.md` \| done · closed [0-9-]+ [0-9:]+$'
+S1=docs/reviews/2026-01-03-solo.md
+expect 0 "close list entry" "$TRACK" close "$S1"
+fhas "close marks list entry" docs/reviews/INDEX.md '^- `2026-01-03-solo.md`: solo · closed [0-9-]+ [0-9:]+$'
+fhas "prose line not marked" docs/reviews/INDEX.md '^See `2026-01-03-solo.md` below for the first one.$'
+fhas "other entry not marked" docs/reviews/INDEX.md '^- `2026-01-02-other.md`: names `2026-01-03-solo.md` too$'
+fhas "superseded row not marked" docs/reviews/INDEX.md '^\| `2026-01-03-solo.md` \| nothing \|$'
+expect 2 "row on closed" "$TRACK" row "$S1" "y"
+expect 0 "check-refs skips closed" "$REFS" "$S1"
+cp docs/reviews/INDEX.md "$W/ri.bak"; cp docs/reviews/2026-01-01-review.md "$W/rv.bak"
+expect 2 "close two entries" "$TRACK" close docs/reviews/2026-01-01-review.md
+has "two entries message" "2 entries in"
+same "two entries leave index" docs/reviews/INDEX.md "$W/ri.bak"
+same "two entries leave file" docs/reviews/2026-01-01-review.md "$W/rv.bak"
+expect 2 "index mark alone counts as closed" "$TRACK" log docs/reviews/2026-01-04-half.md "x"
+expect 2 "close half-closed" "$TRACK" close docs/reviews/2026-01-04-half.md
+expect 2 "close an INDEX.md" "$TRACK" close docs/reviews/INDEX.md
+expect 2 "close a docs root living doc" "$TRACK" close docs/DECISIONS.md
+has "living message" "living docs"
+expect 2 "close non-Markdown" "$TRACK" close docs/reviews/notes.txt
+same "non-Markdown unchanged" docs/reviews/notes.txt <(printf 'plain\n')
+ln -s 2026-01-02-other.md docs/reviews/2026-01-05-link.md
+expect 2 "close a symlink" "$TRACK" close docs/reviews/2026-01-05-link.md
+if [[ -L docs/reviews/2026-01-05-link.md ]]; then ok; else bad "symlink replaced"; fi
+printf '# Loose\n' > loose.md
+expect 2 "close without INDEX above" "$TRACK" close loose.md
+has "no index message" "no INDEX.md above"
+printf '# R\n\n| Date | Note |\n|---|---|\n| 2026-01-01 10:00 | see `gone/x.md` |\n' > docs/reviews/2026-01-06-rows.md
+expect 0 "check-refs skips dated rows" "$REFS" docs/reviews/2026-01-06-rows.md
+
 echo "dp-docs tests: $pass passed, $fail failed (fixture: $W)"
 [[ $fail -eq 0 ]]

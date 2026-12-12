@@ -9,7 +9,8 @@
 # (leading `-`) and bare extensions (`.md`) are skipped, `#anchor` and `:line[-line]` stripped. It resolves against
 # the file's dir, the git top level and each root (--roots, env CHECK_REFS_ROOTS); a bare name in a code span (no `/`)
 # also passes when a file of that name exists anywhere in the top level or a root. History is skipped: `## Superseded`
-# and `## Log` sections, lines starting `- YYYY-MM-DD`, fenced code blocks.
+# and `## Log` sections, lines starting `- YYYY-MM-DD` and table rows starting `| YYYY-MM-DD` (append-only rows),
+# fenced code blocks; a closed document (`doc-track.sh is-closed`) is skipped whole.
 # Output: `file:line: missing <path>`, `dir: not indexed <name>`, `dir: missing <name>`, `dir: dangling symlink <name>`,
 # `dir: no INDEX.md`. Exit 0 = clean, 1 = findings, 2 = usage error.
 set -uo pipefail
@@ -18,6 +19,7 @@ set -uo pipefail
 EXTS='md|markdown|txt|sh|bash|py|kt|kts|java|c|cc|cpp|cxx|h|hh|hpp|cs|rs|go|swift|m|mm|js|mjs|cjs|ts|tsx|jsx|json|jsonl|yaml|yml|toml|xml|html|htm|css|gradle|properties|cmake|pro|csv|tsv|log|ini|cfg|conf|lock|patch|diff|sql|png|jpg|jpeg|gif|svg|pdf|wav|ogg|mp3|flac|apk|aab|so|plist'
 
 die() { echo "check-refs: $*" >&2; exit 2; }
+TRACK="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/doc-track.sh"
 
 # Prints `<line>\t<candidate>\t<s|l>` (span or link) for each path-like code span or link target outside history and fenced blocks.
 extract() {
@@ -48,6 +50,7 @@ extract() {
     /^##?[ \t]/ { hist = ($0 ~ /^##[ \t]+(Superseded|Log)([ \t(:].*)?$/) }
     hist { next }
     /^[ \t]*- [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ { next }
+    /^\|[ \t]*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ { next }
     { s = $0
       while (match(s, /`[^`]+`/)) { emit(substr(s, RSTART + 1, RLENGTH - 2), 0); s = substr(s, 1, RSTART - 1) " " substr(s, RSTART + RLENGTH) }
       while (match(s, /\]\([^)]+\)/)) { emit(substr(s, RSTART + 2, RLENGTH - 3), 1); s = substr(s, RSTART + RLENGTH) }
@@ -98,6 +101,8 @@ build_names() {
 check_file() {
   local shown=$1 path=$2 dir ln cand kind
   dir=$(dirname -- "$path")
+  # A closed document is never edited: its stale paths belong in docs/INDEX.md § Superseded, not in a fix.
+  "$TRACK" is-closed "$path" 2>/dev/null && return 0
   while IFS=$'\t' read -r ln cand kind; do
     resolves "$cand" "$dir" && continue
     if [[ "$kind" == s && "$cand" != */* ]]; then
