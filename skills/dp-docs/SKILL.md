@@ -1,0 +1,105 @@
+---
+name: dp-docs
+description: Docs layout and upkeep for a project's `docs/` dir. Load before creating, editing, moving, renaming, indexing or reviewing anything under `docs/`, and before appending to a Log, rationale or register file or changing a plan, wave or step status. Covers the kind dirs, INDEX.md files, naming, where results and temporary files go, append-only files and status cells (scripts/doc-track.sh), moves, and the reference and index check before a commit (scripts/check-refs.sh).
+allowed-tools: Bash(/home/dev/work/dippe/skills-agents/skills/dp-docs/scripts/doc-track.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-docs/scripts/check-refs.sh:*)
+---
+
+# Docs layout and upkeep
+
+`S=/home/dev/work/dippe/skills-agents/skills/dp-docs/scripts`
+
+The project's CLAUDE.md wins: it names the living docs, may add or drop kind dirs, and sets who may edit what. This skill fills in what it leaves open.
+
+## 1. Layout
+
+| Path | Holds | Notes |
+|---|---|---|
+| `docs/` root | Living docs only (CLAUDE.md names them) + `INDEX.md` | Undated, kept current in place, edited in the same change as what they describe |
+| `plans/` | Plans only | `INDEX.md` = plan dirs with status; one dir per plan: own `INDEX.md` (wave or step-group table with status), plan files, design files, screenshots |
+| `analysis/` | Investigations of own code or data | |
+| `reviews/` | Reviews (plan, code, rule checks) | |
+| `research/` | External sources | Research made inside a brainstorm: a relative symlink here (`ln -s ../brainstorm/<dir>/<file> docs/research/<file>`), indexed |
+| `brainstorm/` | One dir per topic | |
+| `benchmarks/` | Measurements | `baselines/<YYYY-MM-DD>-<label>/baseline.md` = one dir per baseline, history, never edited after; `baselines/current` = relative symlink to the newest (`ln -sfn <YYYY-MM-DD>-<label> docs/benchmarks/baselines/current`); `runs/`; reports `YYYY-MM-DD-measurement-<what>.md` |
+| `subagent-report/` | Reports on subagent use | |
+| `tmp/` | Git-ignored: subagent results, scratch, temporary files | Never listed, searched or read unless the task names a file there or the user asks. `rg` skips it (.gitignore); `grep -r --exclude-dir=tmp`, `find docs -path docs/tmp -prune -o …` |
+
+A project may add or drop kind dirs in its CLAUDE.md; every kind dir follows §2.
+
+## 2. INDEX.md
+
+- Every dir under `docs/` except `tmp/` has an `INDEX.md`: one line or table row per file or subdir, name in backticks (dirs with a trailing `/`). Dirs inside a dated dir need one only when they are navigated on their own.
+- Find docs through the INDEX.md files, not by listing or grepping the tree.
+- A new, moved or removed file or dir updates its dir's INDEX.md in the same commit.
+- `docs/INDEX.md` § Superseded: one row per doc, part of a doc, or path overridden by a later decision, by code, or moved (old → new); the old doc stays unedited.
+- Status lives only in INDEX.md tables (`plans/INDEX.md`, each plan dir's INDEX.md) and in step rows of plan files; never repeated in headers or other tables.
+
+## 3. Naming
+
+| What | Name |
+|---|---|
+| New file or dir | `YYYY-MM-DD-<slug>` |
+| File inside a dated dir | `NN-<slug>` allowed |
+| Living docs, `INDEX.md`, fixed names a layout row gives (`baseline.md`, `runs/`, `current`) | undated |
+| Subagent result | `docs/tmp/<YYYY-MM-DD-HHMM>-<session8>/NN-<model>-<slug>.md` (session8 = first 8 chars of the session id; NN = next free number); scratch beside it `NN-scratch-<what>` or in `<result name>-work/` |
+
+## 4. Where a write goes
+
+| Content | Place |
+|---|---|
+| Research or a longer investigation | One dated file in `research/` (external sources) or `analysis/` (own code or data): question, method, findings with source, open points. Written before the answer; the answer names its path |
+| Subagent result (working output) | `docs/tmp/…` (§3); never edited after its worker ends |
+| Subagent deliverable of a kind (review, research, analysis, measurement report) | Its kind dir, dated, indexed |
+| Temporary file, scratch, download | `docs/tmp/`, never `/tmp` |
+| Measurement run, report, baseline | `benchmarks/` (§1) |
+| Plan, design, screenshot for a plan | Its plan dir under `plans/` |
+
+## 5. Append-only files and status cells
+
+- Log sections (`## Log`, the last section of its file), rationale tables, registers and status cells change only through `$S/doc-track.sh`, never by reading or editing the file. The script prints the changed line: that is the check.
+- Never rewrite or reorder an earlier Log line or row; a correction is a new line.
+
+Status values (the script refuses others; the old value must also be valid):
+
+| Cell | Values |
+|---|---|
+| Step | `todo`, `wip`, `done (<proof>)`, `done fail`, `parked: owner`, `dropped: <why>` |
+| Wave, step group, plan dir | `to plan`, `todo`, `wip`, `done`, `dropped: <why>` |
+
+Table shapes the script expects:
+
+| File | Row |
+|---|---|
+| Plan file | `\| <id> \| <status> \| … \|` |
+| Plan dir `INDEX.md` | `\| <#> \| … \| <status> \|` (status = last cell) |
+| `docs/plans/INDEX.md` | `` \| `<dir>/` \| … \| <status> \| … \| `` (status = 3rd cell) |
+| Rationale, register | any table that ends the file; first column = date and time |
+
+## 6. Moves and renames
+
+- `git mv` only. After a move or rename: update every live reference (`rg -F '<old path>'`, outside history sections), update both INDEX.md files, add the old → new map to `docs/INDEX.md` § Superseded.
+- Never move, rename, delete or edit an existing doc outside the edit rights CLAUDE.md gives; otherwise ask first.
+
+## 7. Before committing a docs change
+
+1. `$S/check-refs.sh` (changed + untracked Markdown; add `--roots <dir>` for a sibling repo the docs cite) and `$S/check-refs.sh --index`.
+2. Fix every finding, or report it in one line with its reason (planned file not yet created, path relative to another tree, deliberate example).
+3. A larger docs change (2+ rule or INDEX.md files): one fresh-context, read-only review before the commit. Brief: the changed paths, CLAUDE.md, this skill; ask for broken references, index gaps, a fact stated twice, contradictions with CLAUDE.md or a decision doc. It writes a result file (§4) and changes nothing.
+4. Stage explicit paths; the INDEX.md update goes in the same commit.
+
+## 8. Scripts
+
+| Command | Does |
+|---|---|
+| `$S/doc-track.sh step <plan file> <id> '<status>'` | Sets the status cell of the one row `\| <id> \| …` |
+| `$S/doc-track.sh wave <plan dir> <#> '<status>'` | Sets the last cell of row `<#>` in `<plan dir>/INDEX.md` |
+| `$S/doc-track.sh plan <plan dir name> '<status>'` | Sets the Status cell of `` `<dir>/` `` in `docs/plans/INDEX.md` (found from the git top level) |
+| `$S/doc-track.sh log <file> '<text>'` | Appends `- YYYY-MM-DD HH:MM: <text>`; refuses when `## Log` is not the last section |
+| `$S/doc-track.sh row <file> '<cell>'…` | Appends `\| YYYY-MM-DD HH:MM \| <cell> \| … \|`; refuses `\|` in a cell, a file whose last non-empty line is not a table row, or a cell count that does not fit the table |
+| `$S/doc-track.sh open <plan file>` | Prints the open step rows (`todo`, `wip`, `parked`, `done fail`) |
+| `$S/check-refs.sh [--roots <d1>:<d2>] [files…]` | Dead path references: `file:line: missing <path>`. Default files: Markdown changed against HEAD + untracked, never `docs/tmp/`. Roots also from env `CHECK_REFS_ROOTS` |
+| `$S/check-refs.sh --index [--roots …]` | Every docs dir with an INDEX.md: `dir: not indexed <name>` (child not named), `dir: missing <name>` (backticked name found neither in the dir, its subtree, the top level nor a root); `dir: dangling symlink <name>`; `dir: no INDEX.md` for a kind or plan dir |
+
+- doc-track: file args relative to the cwd; a cell changes only when exactly one row with a valid old status matches; atomic write; exit 2 on refusal, file unchanged.
+- check-refs: candidates are code spans and link targets holding `/` or a known file extension; it skips templates (`<>{}*$…`, `YYYY`, `NN-`), spans with spaces, URLs, slash commands, `#anchor` and `:line` suffixes, fenced blocks, and history (`## Superseded`, `## Log`, lines starting `- YYYY-MM-DD`). It resolves from the file's dir, the git top level and each root; a bare name in a code span passes when a file of that name exists anywhere there. Git-ignored paths are not indexed. Exit 0 clean, 1 findings, 2 usage.
+- Tests: `$S/tests/run-tests.sh [base dir]` builds a fixture repo under the base dir (default system temp).
