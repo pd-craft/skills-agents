@@ -1,0 +1,958 @@
+#!/usr/bin/env python3
+"""
+Topology-agnostic architecture boundary, coverage, rule-card, and staleness checker.
+
+Config format (JSON, versioned):
+  {
+    "config_version": 1,
+    "repos": { "<alias>": "<path relative to config file>" },
+    "languages": {
+      "<lang>": {
+        "extensions": [".ext", ...],
+        "exclude_globs": ["**/build/**", ...],
+        "resolver": "package" | "include",
+        "package_regex": "^package\\s+([\\w.]+)",       // for package resolver
+        "root_package": "com.example.app",              // optional prefix filter
+        "import_regexes": ["^import\\s+([\\w.*]+)"],    // group 1 = raw import/include
+        "include_roots": ["native"],                    // for include resolver
+        "virtual_packages": {                           // optional generated packages
+          "com.example.gen": {"block": "gen", "kind": "foundation", "is_api": true}
+        }
+      }
+    },
+    "kinds": [
+      {
+        "name": "<kind_id>",
+        "repo": "<repo_alias>",
+        "language": "<lang>",
+        "globs": ["src/core/**"],
+        "block_regex": "src/(?P<block>core/[^/]+)/",    // named group 'block' or group 1; optional (defaults to kind name)
+        "has_api_dir": false,                           // if true, cross-block callers without can_wire_impl may only import is_api targets
+        "is_api": false,                                // marks files of this kind as the public api/ face of their block
+        "may_import_kinds": ["domain", "*"],            // allowed target kinds for cross-block imports (same block always allowed)
+        "may_import_same_kind_other_block": true,       // false forbids peer-block imports of the same kind
+        "can_wire_impl": false,                         // true allows importing non-api targets of has_api_dir blocks
+        "forbidden_imports": ["^<jni\\.h>$"],           // regexes matched against raw import/include strings
+        "forbidden_blocks": ["^services/audio$"],       // regexes matched against target block names
+        "file_rules": [                                 // optional per-file restrictions within a kind
+          {
+            "when_not_matching": ["*Root.kt", "*Preview.kt", "*Tests.kt"],
+            "forbidden_blocks": ["^services/state$"]
+          }
+        ]
+      }
+    ],
+    "exemptions": [
+      {
+        "glob": "**/IntegrationRig.kt",
+        "can_wire_impl": true,
+        "may_import_kinds": ["service_impl"]
+      }
+    ],
+    "cards": {
+      "repo": "<docs_repo_alias>",
+      "code_repo": "<code_repo_alias>",
+      "card_globs": ["docs/architecture/cards/*.md"],
+      "disjoint_ignore_cards": ["language.md"],
+      "rules_dir": ".claude/rules",
+      "size_caps": { "docs/architecture/digest.md": 1024 },
+      "watched_globs": ["docs/architecture/system.md", "docs/architecture/flows/*.md"]
+    },
+    "baseline_file": null                               // optional path to JSON list of accepted violation keys (Stage 2 brownfield)
+  }
+
+Exit codes:
+  0  clean (or `stale`, which is a report)
+  1  violations found (`deps`, `cover`, `cards`)
+  2  usage, config, or unsupported config_version error
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+SUPPORTED_CONFIG_VERSION = 1
+
+
+# ---------------------------------------------------------------------------
+# Glob matching with proper ** and {a,b} support
+# ---------------------------------------------------------------------------
+
+def _expand_braces(pattern: str) -> list[str]:
+    """Expand a single level (or nested) {a,b} brace expressions."""
+    start = pattern.find("{")
+    if start == -1:
+        return [pattern]
+    depth = 0
+    end = -1
+    parts: list[str] = []
+    buf: list[str] = []
+    for i in range(start + 1, len(pattern)):
+        ch = pattern[i]
+        if ch == "{":
+            depth += 1
+            buf.append(ch)
+        elif ch == "}":
+            if depth == 0:
+                parts.append("".join(buf))
+                end = i
+                break
+            depth -= 1
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            parts.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    if end == -1:
+        return [pattern]
+    prefix = pattern[:start]
+    suffix = pattern[end + 1:]
+    out: list[str] = []
+    for part in parts:
+        out.extend(_expand_braces(prefix + part + suffix))
+    return out
+
+
+def _single_glob_to_regex(pat: str) -> str:
+    i = 0
+    n = len(pat)
+    out = ["^"]
+    while i < n:
+        if pat[i:i + 3] == "**/":
+            out.append("(?:.*/)?")
+            i += 3
+        elif pat[i:i + 2] == "**":
+            out.append(".*")
+            i += 2
+        elif pat[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pat[i] == "?":
+            out.append("[^/]")
+            i += 1
+        elif pat[i] == "[":
+            j = pat.find("]", i + 1)
+            if j == -1:
+                out.append(re.escape(pat[i]))
+                i += 1
+            else:
+                out.append(pat[i:j + 1])
+                i = j + 1
+        else:
+            out.append(re.escape(pat[i]))
+            i += 1
+    out.append("$")
+    return "".join(out)
+
+
+def compile_glob(pattern: str) -> re.Pattern[str]:
+    alts = [_single_glob_to_regex(p) for p in _expand_braces(pattern)]
+    return re.compile("|".join(f"(?:{a})" for a in alts))
+
+
+def match_any_glob(rel_path: str, patterns: list[re.Pattern[str]]) -> bool:
+    return any(p.match(rel_path) for p in patterns)
+
+
+# ---------------------------------------------------------------------------
+# Frontmatter parser (stdlib-only, handles scalars and lists)
+# ---------------------------------------------------------------------------
+
+def parse_frontmatter(text: str) -> dict[str, Any]:
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+    end_idx = -1
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            end_idx = i
+            break
+    if end_idx == -1:
+        return {}
+
+    data: dict[str, Any] = {}
+    current_key: str | None = None
+    for raw in lines[1:end_idx]:
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("- ") and current_key is not None:
+            val = stripped[2:].strip()
+            if (len(val) >= 2) and (val[0] == val[-1]) and val[0] in ("'", '"'):
+                val = val[1:-1]
+            if not isinstance(data.get(current_key), list):
+                data[current_key] = []
+            data[current_key].append(val)
+            continue
+        m = re.match(r"^([A-Za-z0-9_-]+)\s*:\s*(.*)$", stripped)
+        if m:
+            key, val = m.group(1), m.group(2).strip()
+            current_key = key
+            if val == "":
+                data[key] = []
+            elif val.startswith("[") and val.endswith("]"):
+                inner = val[1:-1].strip()
+                items = []
+                if inner:
+                    for item in inner.split(","):
+                        s = item.strip()
+                        if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
+                            s = s[1:-1]
+                        items.append(s)
+                data[key] = items
+            else:
+                if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                    val = val[1:-1]
+                data[key] = val
+    return data
+
+
+# ---------------------------------------------------------------------------
+# Data structures
+# ---------------------------------------------------------------------------
+
+@dataclass
+class KindSpec:
+    name: str
+    repo: str
+    language: str
+    globs: list[re.Pattern[str]]
+    block_regex: re.Pattern[str] | None
+    has_api_dir: bool
+    is_api: bool
+    may_import_kinds: set[str]
+    may_import_same_kind_other_block: bool
+    can_wire_impl: bool
+    forbidden_imports: list[re.Pattern[str]]
+    forbidden_blocks: list[re.Pattern[str]]
+    file_rules: list[dict[str, Any]]
+
+
+@dataclass
+class SourceFile:
+    repo: str
+    rel_path: str
+    abs_path: Path
+    language: str
+    kind: KindSpec | None
+    block: str | None
+    package: str | None
+    raw_imports: list[str]
+    can_wire_impl: bool = False
+    extra_may_import_kinds: set[str] = field(default_factory=set)
+
+
+@dataclass
+class Violation:
+    mode: str
+    rule: str
+    file: str
+    detail: str
+
+    def key(self) -> str:
+        return f"{self.mode}|{self.rule}|{self.file}|{self.detail}"
+
+    def format(self) -> str:
+        return f"[{self.mode}:{self.rule}] {self.file}: {self.detail}"
+
+
+# ---------------------------------------------------------------------------
+# Config loading & discovery
+# ---------------------------------------------------------------------------
+
+def load_config(config_path: Path) -> tuple[dict[str, Any], dict[str, Path]]:
+    try:
+        raw = json.loads(config_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        print(f"error: failed to read config {config_path}: {exc}", file=sys.stderr)
+        sys.exit(2)
+
+    ver = raw.get("config_version")
+    if ver != SUPPORTED_CONFIG_VERSION:
+        print(
+            f"error: unsupported config_version {ver!r} (expected {SUPPORTED_CONFIG_VERSION})",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
+    base = config_path.parent
+    repos: dict[str, Path] = {}
+    for alias, rel in raw.get("repos", {}).items():
+        repos[alias] = (base / rel).resolve()
+    return raw, repos
+
+
+def parse_kinds(raw_kinds: list[dict[str, Any]]) -> list[KindSpec]:
+    specs: list[KindSpec] = []
+    for k in raw_kinds:
+        file_rules = []
+        for fr in k.get("file_rules", []):
+            file_rules.append({
+                "when_not_matching": [compile_glob(g) for g in fr.get("when_not_matching", [])],
+                "forbidden_blocks": [re.compile(r) for r in fr.get("forbidden_blocks", [])],
+                "forbidden_kinds": set(fr.get("forbidden_kinds", [])),
+            })
+        specs.append(
+            KindSpec(
+                name=k["name"],
+                repo=k["repo"],
+                language=k["language"],
+                globs=[compile_glob(g) for g in k.get("globs", [])],
+                block_regex=re.compile(k["block_regex"]) if k.get("block_regex") else None,
+                has_api_dir=bool(k.get("has_api_dir", False)),
+                is_api=bool(k.get("is_api", False)),
+                may_import_kinds=set(k.get("may_import_kinds", [])),
+                may_import_same_kind_other_block=bool(k.get("may_import_same_kind_other_block", True)),
+                can_wire_impl=bool(k.get("can_wire_impl", False)),
+                forbidden_imports=[re.compile(r) for r in k.get("forbidden_imports", [])],
+                forbidden_blocks=[re.compile(r) for r in k.get("forbidden_blocks", [])],
+                file_rules=file_rules,
+            )
+        )
+    return specs
+
+
+def load_baseline(config: dict[str, Any], config_path: Path) -> set[str]:
+    bf = config.get("baseline_file")
+    if not bf:
+        return set()
+    p = (config_path.parent / bf).resolve()
+    if not p.exists():
+        print(f"error: baseline_file not found: {p}", file=sys.stderr)
+        sys.exit(2)
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(data, list):
+            raise ValueError("baseline_file must contain a JSON list of violation keys")
+        return {str(x) for x in data}
+    except Exception as exc:
+        print(f"error: invalid baseline_file {p}: {exc}", file=sys.stderr)
+        sys.exit(2)
+
+
+def discover_files(
+    config: dict[str, Any],
+    repos: dict[str, Path],
+    kinds: list[KindSpec],
+) -> list[SourceFile]:
+    languages = config.get("languages", {})
+    exemptions = [
+        (
+            compile_glob(e["glob"]),
+            bool(e.get("can_wire_impl", False)),
+            set(e.get("may_import_kinds", [])),
+        )
+        for e in config.get("exemptions", [])
+    ]
+
+    # Precompile language settings
+    lang_meta: dict[str, dict[str, Any]] = {}
+    for lname, lcfg in languages.items():
+        lang_meta[lname] = {
+            "extensions": set(lcfg.get("extensions", [])),
+            "excludes": [compile_glob(g) for g in lcfg.get("exclude_globs", [])],
+            "pkg_re": re.compile(lcfg["package_regex"], re.M) if lcfg.get("package_regex") else None,
+            "imp_res": [re.compile(r, re.M) for r in lcfg.get("import_regexes", [])],
+        }
+
+    # Which (repo, language) pairs are active?
+    repo_langs: dict[str, set[str]] = {}
+    for k in kinds:
+        repo_langs.setdefault(k.repo, set()).add(k.language)
+
+    discovered: list[SourceFile] = []
+    for repo_alias, active_langs in repo_langs.items():
+        repo_root = repos.get(repo_alias)
+        if repo_root is None or not repo_root.exists():
+            print(f"error: repo {repo_alias!r} does not exist: {repo_root}", file=sys.stderr)
+            sys.exit(2)
+
+        for dirpath, dirnames, filenames in os.walk(repo_root):
+            # Prune hidden git dir and common build dirs early when excluded
+            dirnames[:] = sorted(d for d in dirnames if d != ".git")
+            for fname in sorted(filenames):
+                abs_p = Path(dirpath) / fname
+                rel = abs_p.relative_to(repo_root).as_posix()
+                ext = abs_p.suffix
+                matched_lang: str | None = None
+                for lname in sorted(active_langs):
+                    lm = lang_meta[lname]
+                    if ext in lm["extensions"]:
+                        if match_any_glob(rel, lm["excludes"]):
+                            matched_lang = None
+                            break
+                        matched_lang = lname
+                        break
+                if matched_lang is None:
+                    continue
+
+                # Match first kind for this (repo, language)
+                matched_kind: KindSpec | None = None
+                block: str | None = None
+                for k in kinds:
+                    if k.repo == repo_alias and k.language == matched_lang and match_any_glob(rel, k.globs):
+                        matched_kind = k
+                        if k.block_regex is not None:
+                            m = k.block_regex.search(rel)
+                            if m:
+                                block = m.groupdict().get("block") or (m.group(1) if m.lastindex else k.name)
+                            else:
+                                block = k.name
+                        else:
+                            block = k.name
+                        break
+
+                text = abs_p.read_text(encoding="utf-8", errors="replace")
+                lm = lang_meta[matched_lang]
+                pkg_m = lm["pkg_re"].search(text) if lm["pkg_re"] else None
+                package = pkg_m.group(1) if pkg_m else None
+                raw_imports: list[str] = []
+                for imp_re in lm["imp_res"]:
+                    for im in imp_re.finditer(text):
+                        raw_imports.append(im.group(1))
+
+                can_wire = matched_kind.can_wire_impl if matched_kind else False
+                extra_kinds: set[str] = set()
+                for ex_glob, ex_wire, ex_kinds in exemptions:
+                    if ex_glob.match(rel):
+                        if ex_wire:
+                            can_wire = True
+                        extra_kinds |= ex_kinds
+
+                discovered.append(
+                    SourceFile(
+                        repo=repo_alias,
+                        rel_path=rel,
+                        abs_path=abs_p,
+                        language=matched_lang,
+                        kind=matched_kind,
+                        block=block,
+                        package=package,
+                        raw_imports=raw_imports,
+                        can_wire_impl=can_wire,
+                        extra_may_import_kinds=extra_kinds,
+                    )
+                )
+    return discovered
+
+
+# ---------------------------------------------------------------------------
+# Mode: cover
+# ---------------------------------------------------------------------------
+
+def run_cover(files: list[SourceFile]) -> list[Violation]:
+    violations: list[Violation] = []
+    for sf in files:
+        if sf.kind is None:
+            violations.append(
+                Violation(
+                    mode="cover",
+                    rule="uncovered-file",
+                    file=sf.rel_path,
+                    detail=f"source file ({sf.language}) matches no configured block kind",
+                )
+            )
+    return violations
+
+
+# ---------------------------------------------------------------------------
+# Mode: deps
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class TargetInfo:
+    block: str
+    kind_name: str
+    has_api_dir: bool
+    is_api: bool
+
+
+def _find_cycles(graph: dict[str, set[str]]) -> list[list[str]]:
+    """Tarjan SCC to deterministically report all cycles of length >= 2."""
+    index = 0
+    indices: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    cycles: list[list[str]] = []
+
+    def strongconnect(node: str) -> None:
+        nonlocal index
+        indices[node] = index
+        lowlink[node] = index
+        index += 1
+        stack.append(node)
+        on_stack.add(node)
+
+        for nxt in sorted(graph.get(node, ())):
+            if nxt not in indices:
+                strongconnect(nxt)
+                lowlink[node] = min(lowlink[node], lowlink[nxt])
+            elif nxt in on_stack:
+                lowlink[node] = min(lowlink[node], indices[nxt])
+
+        if lowlink[node] == indices[node]:
+            scc: list[str] = []
+            while True:
+                w = stack.pop()
+                on_stack.remove(w)
+                scc.append(w)
+                if w == node:
+                    break
+            if len(scc) > 1:
+                cycles.append(sorted(scc))
+
+    for n in sorted(graph.keys()):
+        if n not in indices:
+            strongconnect(n)
+    return cycles
+
+
+def run_deps(
+    config: dict[str, Any],
+    files: list[SourceFile],
+    kinds: list[KindSpec],
+) -> list[Violation]:
+    violations: list[Violation] = []
+    languages = config.get("languages", {})
+    kind_by_name = {k.name: k for k in kinds}
+
+    # Build lookup indexes
+    # 1. package -> set[TargetInfo] (per repo, language)
+    pkg_index: dict[tuple[str, str], dict[str, set[TargetInfo]]] = {}
+    # 2. rel_path -> TargetInfo (per repo)
+    path_index: dict[str, dict[str, TargetInfo]] = {}
+    # 3. block -> has_api_dir (True if ANY kind mapping to that block has has_api_dir=True)
+    block_has_api: dict[str, bool] = {}
+
+    for sf in files:
+        if sf.kind is None or sf.block is None:
+            continue
+        if sf.kind.has_api_dir:
+            block_has_api[sf.block] = True
+
+    for sf in files:
+        if sf.kind is None or sf.block is None:
+            continue
+        ti = TargetInfo(
+            block=sf.block,
+            kind_name=sf.kind.name,
+            has_api_dir=block_has_api.get(sf.block, False),
+            is_api=sf.kind.is_api,
+        )
+        path_index.setdefault(sf.repo, {})[sf.rel_path] = ti
+        if sf.package:
+            pkg_index.setdefault((sf.repo, sf.language), {}).setdefault(sf.package, set()).add(ti)
+
+    # Register virtual packages (e.g. build-generated resource packages)
+    for lname, lcfg in languages.items():
+        for vpkg, vinfo in lcfg.get("virtual_packages", {}).items():
+            vkind = kind_by_name.get(vinfo["kind"])
+            ti = TargetInfo(
+                block=vinfo["block"],
+                kind_name=vinfo["kind"],
+                has_api_dir=bool(vkind.has_api_dir) if vkind else False,
+                is_api=bool(vinfo.get("is_api", vkind.is_api if vkind else False)),
+            )
+            for repo_alias in config.get("repos", {}):
+                pkg_index.setdefault((repo_alias, lname), {}).setdefault(vpkg, set()).add(ti)
+
+    block_graph: dict[str, set[str]] = {}
+
+    for sf in files:
+        if sf.kind is None or sf.block is None:
+            continue
+        k = sf.kind
+        lcfg = languages[sf.language]
+        resolver = lcfg.get("resolver", "package")
+        allowed_kinds = k.may_import_kinds | sf.extra_may_import_kinds
+
+        for raw_imp in sf.raw_imports:
+            # 1. Forbidden raw import/include patterns
+            for forb in k.forbidden_imports:
+                if forb.search(raw_imp):
+                    violations.append(
+                        Violation(
+                            mode="deps",
+                            rule="forbidden-import",
+                            file=sf.rel_path,
+                            detail=f"kind '{k.name}' forbids import '{raw_imp}' (matched /{forb.pattern}/)",
+                        )
+                    )
+
+            # 2. Resolve internal target(s)
+            targets: set[TargetInfo] = set()
+            if resolver == "package":
+                root_pkg = lcfg.get("root_package", "")
+                if root_pkg and not (raw_imp == root_pkg or raw_imp.startswith(root_pkg + ".")):
+                    continue
+                pidx = pkg_index.get((sf.repo, sf.language), {})
+                # Strip trailing .* if wildcard import
+                cleaned = raw_imp[:-2] if raw_imp.endswith(".*") else raw_imp
+                parts = cleaned.split(".")
+                # Walk longest prefix matching a known package (handles nested static imports and root-package files)
+                for cut in range(len(parts), 0, -1):
+                    cand = ".".join(parts[:cut])
+                    if cand in pidx:
+                        targets = pidx[cand]
+                        break
+            elif resolver == "include":
+                if not (raw_imp.startswith('"') and raw_imp.endswith('"')):
+                    continue
+                inc_rel = raw_imp[1:-1]
+                ridx = path_index.get(sf.repo, {})
+                candidates: list[str] = []
+                # Relative to current file dir
+                parent_rel = Path(sf.rel_path).parent
+                candidates.append((parent_rel / inc_rel).as_posix())
+                # Relative to configured include_roots
+                for inc_root in lcfg.get("include_roots", []):
+                    candidates.append((Path(inc_root) / inc_rel).as_posix())
+                for cand in candidates:
+                    norm = os.path.normpath(cand).replace("\\", "/")
+                    if norm in ridx:
+                        targets = {ridx[norm]}
+                        break
+
+            if not targets:
+                continue
+
+            for tgt in sorted(targets, key=lambda t: (t.block, t.kind_name, t.is_api)):
+                if tgt.block == sf.block:
+                    # Same block: always allowed unless forbidden_imports already caught it
+                    continue
+
+                # Record cross-block edge for cycle detection (unless this file is an exemption rig)
+                if not sf.extra_may_import_kinds and not (sf.can_wire_impl and not k.can_wire_impl):
+                    block_graph.setdefault(sf.block, set()).add(tgt.block)
+
+                # Rule: forbidden target blocks for this kind
+                for fb in k.forbidden_blocks:
+                    if fb.search(tgt.block):
+                        violations.append(
+                            Violation(
+                                mode="deps",
+                                rule="forbidden-block",
+                                file=sf.rel_path,
+                                detail=f"kind '{k.name}' ({sf.block}) may not import block '{tgt.block}' via '{raw_imp}'",
+                            )
+                        )
+
+                # Rule: per-file sub-rules within the kind
+                fname = Path(sf.rel_path).name
+                for fr in k.file_rules:
+                    if not match_any_glob(fname, fr["when_not_matching"]) and not match_any_glob(sf.rel_path, fr["when_not_matching"]):
+                        for fb in fr["forbidden_blocks"]:
+                            if fb.search(tgt.block):
+                                violations.append(
+                                    Violation(
+                                        mode="deps",
+                                        rule="file-rule",
+                                        file=sf.rel_path,
+                                        detail=f"file in kind '{k.name}' may not import block '{tgt.block}' via '{raw_imp}'",
+                                    )
+                                )
+                        if tgt.kind_name in fr["forbidden_kinds"]:
+                            violations.append(
+                                Violation(
+                                    mode="deps",
+                                    rule="file-rule",
+                                    file=sf.rel_path,
+                                    detail=f"file in kind '{k.name}' may not import kind '{tgt.kind_name}' via '{raw_imp}'",
+                                )
+                            )
+
+                # Rule: api/ boundary on has_api_dir blocks
+                if tgt.has_api_dir and not tgt.is_api and not sf.can_wire_impl:
+                    violations.append(
+                        Violation(
+                            mode="deps",
+                            rule="api-boundary",
+                            file=sf.rel_path,
+                            detail=f"cross-block import '{raw_imp}' reaches non-API internals of '{tgt.block}' (kind '{tgt.kind_name}')",
+                        )
+                    )
+                    continue
+
+                # Rule: peer-block same-kind restriction
+                if tgt.kind_name == k.name and not k.may_import_same_kind_other_block and "*" not in allowed_kinds:
+                    violations.append(
+                        Violation(
+                            mode="deps",
+                            rule="direction",
+                            file=sf.rel_path,
+                            detail=f"kind '{k.name}' ({sf.block}) may not import peer block '{tgt.block}' via '{raw_imp}'",
+                        )
+                    )
+                    continue
+
+                # Rule: kind direction (may_import_kinds)
+                if "*" not in allowed_kinds and tgt.kind_name not in allowed_kinds:
+                    violations.append(
+                        Violation(
+                            mode="deps",
+                            rule="direction",
+                            file=sf.rel_path,
+                            detail=f"kind '{k.name}' ({sf.block}) may not import kind '{tgt.kind_name}' ({tgt.block}) via '{raw_imp}'",
+                        )
+                    )
+
+    # Cycle check across blocks
+    for cyc in _find_cycles(block_graph):
+        violations.append(
+            Violation(
+                mode="deps",
+                rule="cycle",
+                file=" -> ".join(cyc + [cyc[0]]),
+                detail=f"block dependency cycle across {len(cyc)} blocks",
+            )
+        )
+
+    return violations
+
+
+# ---------------------------------------------------------------------------
+# Mode: cards
+# ---------------------------------------------------------------------------
+
+def _list_repo_files(repo_root: Path, exclude_globs: list[re.Pattern[str]]) -> list[str]:
+    out: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(repo_root):
+        dirnames[:] = sorted(d for d in dirnames if d != ".git")
+        for fname in sorted(filenames):
+            rel = (Path(dirpath) / fname).relative_to(repo_root).as_posix()
+            if not match_any_glob(rel, exclude_globs):
+                out.append(rel)
+    return out
+
+
+def run_cards(config: dict[str, Any], repos: dict[str, Path]) -> list[Violation]:
+    violations: list[Violation] = []
+    ccfg = config.get("cards", {})
+    if not ccfg:
+        return violations
+
+    docs_repo = repos[ccfg["repo"]]
+    code_repo = repos[ccfg["code_repo"]]
+
+    # Collect language exclude globs so cards don't match build output
+    all_excludes: list[re.Pattern[str]] = []
+    for lcfg in config.get("languages", {}).values():
+        all_excludes.extend(compile_glob(g) for g in lcfg.get("exclude_globs", []))
+
+    code_files = _list_repo_files(code_repo, all_excludes)
+    docs_files = _list_repo_files(docs_repo, [])
+
+    # 1. Size caps
+    for glob_pat, cap_bytes in ccfg.get("size_caps", {}).items():
+        pat = compile_glob(glob_pat)
+        for rel in docs_files:
+            if pat.match(rel):
+                size = (docs_repo / rel).stat().st_size
+                if size > int(cap_bytes):
+                    violations.append(
+                        Violation(
+                            mode="cards",
+                            rule="size-cap",
+                            file=rel,
+                            detail=f"size {size} B exceeds cap {cap_bytes} B",
+                        )
+                    )
+
+    # 2. Dangling symlinks in rules_dir
+    rules_dir_rel = ccfg.get("rules_dir")
+    if rules_dir_rel:
+        rules_dir = docs_repo / rules_dir_rel
+        if rules_dir.exists():
+            for entry in sorted(rules_dir.rglob("*")):
+                if entry.is_symlink() and not entry.exists():
+                    violations.append(
+                        Violation(
+                            mode="cards",
+                            rule="dangling-symlink",
+                            file=entry.relative_to(docs_repo).as_posix(),
+                            detail=f"symlink target does not exist: {os.readlink(entry)}",
+                        )
+                    )
+
+    # 3. Card paths: matching & disjointness
+    card_globs = [compile_glob(g) for g in ccfg.get("card_globs", [])]
+    ignore_overlap = set(ccfg.get("disjoint_ignore_cards", []))
+    file_to_cards: dict[str, list[str]] = {}
+
+    for rel in docs_files:
+        if not match_any_glob(rel, card_globs):
+            continue
+        fm = parse_frontmatter((docs_repo / rel).read_text(encoding="utf-8", errors="replace"))
+        paths = fm.get("paths")
+        if not paths:
+            continue
+        if isinstance(paths, str):
+            paths = [paths]
+        pats = [compile_glob(p) for p in paths]
+        matched = [cf for cf in code_files if match_any_glob(cf, pats)]
+        if not matched:
+            violations.append(
+                Violation(
+                    mode="cards",
+                    rule="empty-card",
+                    file=rel,
+                    detail=f"paths {paths} match no files in repo '{ccfg['code_repo']}'",
+                )
+            )
+            continue
+        bname = Path(rel).name
+        if bname not in ignore_overlap and rel not in ignore_overlap:
+            for cf in matched:
+                file_to_cards.setdefault(cf, []).append(rel)
+
+    # Report unintended overlaps (grouped by card pair for concise output)
+    overlap_pairs: dict[tuple[str, str], list[str]] = {}
+    for cf, clist in sorted(file_to_cards.items()):
+        if len(clist) > 1:
+            sc = sorted(clist)
+            for i in range(len(sc)):
+                for j in range(i + 1, len(sc)):
+                    overlap_pairs.setdefault((sc[i], sc[j]), []).append(cf)
+
+    for (c1, c2), sample_files in sorted(overlap_pairs.items()):
+        violations.append(
+            Violation(
+                mode="cards",
+                rule="overlapping-cards",
+                file=f"{c1} <-> {c2}",
+                detail=f"overlap on {len(sample_files)} file(s), e.g. {sample_files[0]}",
+            )
+        )
+
+    return violations
+
+
+# ---------------------------------------------------------------------------
+# Mode: stale (report only, always exit 0)
+# ---------------------------------------------------------------------------
+
+def run_stale(config: dict[str, Any], repos: dict[str, Path]) -> list[dict[str, Any]]:
+    ccfg = config.get("cards", {})
+    if not ccfg:
+        return []
+    docs_repo = repos[ccfg["repo"]]
+    default_code_repo_alias = ccfg["code_repo"]
+    watched_globs = [compile_glob(g) for g in ccfg.get("watched_globs", [])]
+    docs_files = _list_repo_files(docs_repo, [])
+
+    reports: list[dict[str, Any]] = []
+    for rel in docs_files:
+        if not match_any_glob(rel, watched_globs):
+            continue
+        fm = parse_frontmatter((docs_repo / rel).read_text(encoding="utf-8", errors="replace"))
+        checked = fm.get("checked")
+        watch = fm.get("watch")
+        if not checked or not watch:
+            continue
+        if isinstance(watch, str):
+            watch = [watch]
+        target_alias = fm.get("repo", default_code_repo_alias)
+        target_repo = repos[target_alias]
+        proc = subprocess.run(
+            ["git", "-C", str(target_repo), "diff", "--name-only", f"{checked}..HEAD"],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            reports.append({
+                "card": rel,
+                "checked": checked,
+                "status": "error",
+                "detail": proc.stderr.strip() or f"git diff failed for {checked}",
+                "changed": [],
+            })
+            continue
+        changed_all = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        wpats = [compile_glob(w) for w in watch]
+        matched = [c for c in changed_all if match_any_glob(c, wpats)]
+        if matched:
+            reports.append({
+                "card": rel,
+                "checked": checked,
+                "status": "stale",
+                "changed": matched,
+            })
+    return reports
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Topology-agnostic architecture boundary and card checker.")
+    parser.add_argument("--config", required=True, help="Path to architecture check JSON config.")
+    parser.add_argument("mode", choices=["deps", "cover", "cards", "stale", "all"], help="Check mode to run.")
+    parser.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON.")
+    args = parser.parse_args(argv)
+
+    config_path = Path(args.config).resolve()
+    config, repos = load_config(config_path)
+    kinds = parse_kinds(config.get("kinds", []))
+    baseline = load_baseline(config, config_path)
+
+    modes = ["deps", "cover", "cards", "stale"] if args.mode == "all" else [args.mode]
+    need_files = any(m in ("deps", "cover") for m in modes)
+    files = discover_files(config, repos, kinds) if need_files else []
+
+    violations: list[Violation] = []
+    stale_reports: list[dict[str, Any]] = []
+
+    if "cover" in modes:
+        violations.extend(run_cover(files))
+    if "deps" in modes:
+        violations.extend(run_deps(config, files, kinds))
+    if "cards" in modes:
+        violations.extend(run_cards(config, repos))
+    if "stale" in modes:
+        stale_reports = run_stale(config, repos)
+
+    # Filter baseline (Stage 2 brownfield support; empty set when baseline_file is null)
+    active_violations = [v for v in violations if v.key() not in baseline]
+    suppressed = len(violations) - len(active_violations)
+
+    if args.as_json:
+        payload = {
+            "violations": [
+                {"mode": v.mode, "rule": v.rule, "file": v.file, "detail": v.detail, "key": v.key()}
+                for v in active_violations
+            ],
+            "suppressed": suppressed,
+            "stale": stale_reports,
+        }
+        print(json.dumps(payload, indent=2))
+    else:
+        for v in active_violations:
+            print(v.format())
+        if suppressed:
+            print(f"({suppressed} baseline-suppressed violation(s))")
+        for r in stale_reports:
+            if r["status"] == "stale":
+                print(f"[stale] {r['card']} (since {r['checked']}): {len(r['changed'])} watched file(s) changed, e.g. {r['changed'][0]}")
+            else:
+                print(f"[stale:error] {r['card']}: {r['detail']}")
+        if not active_violations and not stale_reports:
+            print(f"OK ({', '.join(modes)})")
+
+    if active_violations:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
