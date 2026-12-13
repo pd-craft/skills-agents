@@ -325,10 +325,17 @@ class ArchCheckFixtureTests(unittest.TestCase):
 
     def test_uncovered_file_fails_cover(self) -> None:
         write(self.code / "core/src/commonMain/kotlin/com/example/orphan/Orphan.kt", "package com.example.orphan\nclass Orphan\n")
+        # Importing an uncovered package must not falsely resolve to root_package shell.
+        write(
+            self.code / "ui/src/commonMain/kotlin/com/example/ui/home/HomeScreen.kt",
+            "package com.example.ui.home\nimport com.example.orphan.Orphan\nclass HomeScreen\n",
+        )
         rc, data, _ = run_cli(self.config_path, "cover")
         self.assertEqual(rc, 1)
         self.assertEqual(data["violations"][0]["rule"], "uncovered-file")
         self.assertIn("Orphan.kt", data["violations"][0]["file"])
+        rc_deps, data_deps, _ = run_cli(self.config_path, "deps")
+        self.assertEqual(rc_deps, 0, msg=f"unexpected deps failure on uncovered package: {data_deps}")
 
     def test_cards_overlap_empty_size_cap_and_dangling_symlink(self) -> None:
         # Overlapping card with ui.md

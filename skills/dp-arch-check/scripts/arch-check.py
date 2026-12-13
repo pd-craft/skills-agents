@@ -542,6 +542,10 @@ def run_deps(
 
     for sf in files:
         if sf.kind is None or sf.block is None:
+            # Record uncovered packages as empty sets so imports into them do not
+            # fall back to a shorter ancestor package (e.g. root_package shell).
+            if sf.package:
+                pkg_index.setdefault((sf.repo, sf.language), {}).setdefault(sf.package, set())
             continue
         ti = TargetInfo(
             block=sf.block,
