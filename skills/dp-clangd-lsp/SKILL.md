@@ -8,18 +8,18 @@ description: "C and C++ language server (clangd) through Claude Code's LSP tool:
 C, C++ sources and headers only; build files, generated code without a compile command, strings and JNI names → `rg`. A project skill wins where it says more. In tables `\|` stands for `|`.
 Measured with clangd 23.1.7 (2026-12); other versions: re-check before relying on a fact.
 
-## Setup (once per project)
+## Setup (once per project, only when the user asks; the plugin goes in the repo the user names)
 - Server: `clangd` on PATH (`clangd --version`).
-- Compile database: clangd looks for it per file, upwards from the file (`compile_commands.json`, also in a `build/` subdir), or where a `.clangd` file says (`CompileFlags: CompilationDatabase: <dir>`, relative to that `.clangd`). So the session's root does not matter, unlike kotlin-lsp. CMake writes it with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`; configure the preset first in the checkout or worktree you navigate.
+- Compile database: clangd looks for it per file, upwards from the file (`compile_commands.json`, also in a `build/` subdir), or where a `.clangd` file says (`CompileFlags: CompilationDatabase: <dir>`, relative to that `.clangd`). So the session's root does not matter, unlike kotlin-lsp. CMake writes it with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`; a Gradle `externalNativeBuild` writes it under `.cxx/<variant>/<hash>/<abi>/` (the hash changes). Configure first in the checkout or worktree you navigate.
 - Plugin: a repo plugin's `.lsp.json` (layout and install: skill `dp-kotlin-lsp` § Setup; one plugin may hold both servers):
   `{"clangd": {"command": "clangd", "args": ["--background-index"], "extensionToLanguage": {".c": "c", ".h": "cpp", ".cpp": "cpp", ".cc": "cpp", ".hpp": "cpp"}}}`. Map `.h` to `c` only in a C project; list only the extensions the repo uses (`git ls-files | sed 's/.*\.//' | sort | uniq -c`).
-- Drop any other plugin that claims the same extensions (the first registered server wins). Plugins load at session start.
+- `claude plugin disable` any other plugin that claims the same extensions (Claude Code docs: the first registered server handles an extension). Plugins load at session start.
 - The background index goes next to the compile database (`<db dir>/.cache/clangd/index/`): keep it git-ignored (a `build/` dir usually is).
 
 ## Readiness
 - The tool is deferred: `ToolSearch select:LSP`. The server starts on the first LSP call; the background index fills in after, so cross-file answers can be partial for a while.
 - "No LSP server available for file type": no enabled plugin claims the extension (`claude plugin list`), or `command -v clangd` is empty. `rg` and the compiler until fixed; say so once.
-- Start check (first C++ LSP use in a session): `goToDefinition` on a call to a function defined in another `.cpp` → its definition line. Empty: no compile command for the file (check the database exists and lists the file: `grep -c '<file name>' <db dir>/compile_commands.json`), or the index is not ready: retry after 20 s once, then `rg` for the session and tell the user.
+- Start check (first C++ LSP use per compile database, i.e. per checkout or worktree): `goToDefinition` on a call to a function defined in another `.cpp` → its definition line. Empty: no compile command for the file (check the database exists and lists the file: `grep -c '<file name>' <db dir>/compile_commands.json`), or the index is not ready: retry after 20 s once, then `rg` for the session and tell the user.
 - Never start a second server by hand, never kill a server process.
 - Positions are 1-based, on the symbol name: `rg -n --column 'name\('`.
 
