@@ -1,0 +1,72 @@
+---
+name: dp-kotlin-lsp
+description: "Kotlin language server (JetBrains kotlin-lsp) through Claude Code's LSP tool: load before the first LSP call on Kotlin code, when choosing between the LSP and rg for a Kotlin question (definition, callers, type, outline, library source), when an LSP answer is empty or odd, when setting up or repairing the Kotlin LSP plugin of a project, and before briefing a subagent that searches Kotlin code. A project skill may add its start-check symbols and paths."
+---
+
+# Kotlin LSP: setup, readiness, tool choice, blind spots
+
+`S=/home/dev/work/dippe/skills-agents/skills/dp-kotlin-lsp/scripts`
+
+Kotlin files only (`.kt`); `.kts` build files, other languages, resources and XML → `rg`. A project skill (e.g. `<project>-kotlin-lsp`) wins where it says more. In tables `\|` stands for `|`.
+Measured on a Gradle KMP + Android project with kotlin-lsp 271.3588.0 (2026-12); other versions: re-check before relying on a number.
+
+## Setup (once per project)
+- Server: JetBrains `kotlin-lsp` on PATH (`kotlin-lsp --version`). It runs the IntelliJ engine headless: its log and files say `intellij-server` / `idea-system`.
+- Claude Code roots every LSP server at the session's directory and gives no other workspace folder; kotlin-lsp imports Gradle only from its workspace folders, so a session outside the Gradle root gets silent `@ERROR` answers. kotlin-lsp also keeps one index database per workspace path: a second server on it fails ("Another process holds the database").
+- Fix for both: a repo plugin whose Kotlin server runs `$S/kotlin-lsp-proxy.py`. The proxy rewrites only the `initialize` request: workspace = its first argument, `initializationOptions.indexDir` = a free slot `~/.cache/JetBrains/IntelliJServer/slots/<dir name>-<n>/` held by an flock for the server's life.
+- Plugin layout: `<repo>/.claude/marketplace/.claude-plugin/marketplace.json` (`name`, `owner`, `plugins: [{name, source: "./<plugin>"}]`), `<plugin>/.claude-plugin/plugin.json` (`"lspServers": "./.lsp.json"`), `<plugin>/.lsp.json`:
+  `{"kotlin-lsp": {"command": "python3", "args": ["-I", "<S>/kotlin-lsp-proxy.py", "${CLAUDE_PROJECT_DIR}/<path to the Gradle root>", "kotlin-lsp", "--stdio"], "extensionToLanguage": {".kt": "kotlin", ".kts": "kotlin"}, "startupTimeout": 120000}}` (`<S>` written out as the absolute path).
+- Install: `claude plugin validate <repo>/.claude/marketplace`, `claude plugin marketplace add <repo>/.claude/marketplace --scope project` (writes an absolute path), `claude plugin install <plugin>@<marketplace> --scope project`; drop any other plugin that claims `.kt` (the first registered server wins). `claude plugin list` shows `Read from:` the repo dir: edits apply in the next session.
+- Plugins load at session start: a running session keeps its old server.
+
+## Readiness
+- The tool is deferred: `ToolSearch select:LSP`. The server starts on the first LSP call.
+- "No LSP server available for file type: .kt": no enabled plugin claims `.kt` (`claude plugin list`). The server fails to start: `command -v kotlin-lsp` empty. Either way `rg` and the compiler until fixed; say so once.
+- Start: ready about 47 s after a first start in an index slot (Gradle import + indexing), 7–25 s later. Until the import ends, answers look like a wrong workspace.
+- Never start a second server by hand, never kill a server process; a stuck one → the user.
+- Positions are 1-based, on the symbol name, not its keyword: `rg -n --column -P 'fun \KName\('` (`\K` moves the column to the name; same for `val`, `class`, `object`). Columns are bytes, equal to characters on ASCII lines.
+
+## Start check (first Kotlin LSP use in a session, before acting on any answer)
+The project skill names a function in a shared source set that another module calls (fallback: pick one with `rg`).
+1. `hover` on its declaration → the full signature with its annotations, no `@ERROR`.
+2. `goToDefinition` on a call in the other module → the declaration line.
+- Both pass → report "Kotlin LSP ready" in one line.
+- `@ERROR` or an empty definition: no Gradle project yet, or the wrong one. Retry both every 20 s until about 90 s after the first call. Still failing: every cross-file answer would be silently incomplete → `rg` for the session; tell the user once, naming the newest `/tmp/idea-system*/system/log/intellij-server.log` (its `rootUri` and `Importing Gradle project from:` lines).
+
+## Choose the tool
+| Question | Use | Not |
+|---|---|---|
+| Literal text, log line, string key, Gradle or version-catalogue entry; `external fun` ↔ its native name | `rg -n`, scoped | LSP |
+| Where is X defined, name unique (`rg -c` of its declaration = 1) | `rg -n -e 'fun X\b' -e 'class X\b' -e 'object X\b' -e 'val X\b'` | `workspaceSymbol` |
+| Where is X defined: overload, extension, operator, `invoke`, same name in several source sets | `goToDefinition` from a usage (resolves the overload used there) | `rg` + reading by hand |
+| Which module and source set owns X | `workspaceSymbol` with the exact name (answers `<project>.<module>.<sourceSet>`) | |
+| Type of an inferred `val`, a lambda's `it`, an expression | `hover` (own code, Android SDK) | Read |
+| Signature or source of a library function at the pinned version | `goToDefinition` → a `-sources.jar` path; read it per Recipes | `hover` (see Blind spots) |
+| Who calls X: `rg -w X` hits only X itself (no same-name member, overload or local) | `rg -w -n` | |
+| Who calls X: otherwise, e.g. `copy`, `onCreate`, `invoke`, common names | `findReferences`, or `prepareCallHierarchy` → `incomingCalls` | `rg` + filtering by hand |
+| What does a function call | `outgoingCalls` (lists generated code too) | |
+| Outline of a file over ~150 lines | `documentSymbol` | Read whole |
+| Implementers of an own interface or sealed type | `goToImplementation`; cross-check with `rg` for `: X` | |
+
+## Blind spots
+- Wrong workspace: see Start check. An answer from that state looks normal.
+- The server reads the checkout its proxy argument names: in another worktree, `rg` and the compiler.
+- `hover` on a library `@Composable` → `null`; `goToImplementation` on a library type → `null`. Neither proves anything.
+- Results under `*/build/generated/` are not edit targets: edit their source.
+- Android: only the `debug` variant is imported; release-only source sets get no answers.
+- A library without a sources jar resolves to a `.class`: no source.
+- Diagnostics: none arrived after a broken in-memory change. No diagnostic is never "compiles"; build.
+- Freshness is untested after Bash, git or new files: re-check a name with `rg -w` over the tree. A Gradle change (module, dependency, source set) needs a new session.
+- An empty or short answer is never proof of absence: check the position, retry once, then `rg`.
+
+## Recipes
+- **Library source at the pinned version:** `goToDefinition` → `jar:///<jar>!/<path>`; read the range with `unzip -p '<jar>' '<path>' | sed -n '<from>,<to>p'` (jar under `~/.gradle/caches`, read only). Empty answer or several overloads → `unzip -l '<jar>' | grep '<File>.kt'`, read every overload.
+- **Trace a flow:** start at the symptom with `rg` (log text, string key, action name) → from the first Kotlin hit: `incomingCalls`, `outgoingCalls`, `goToDefinition`; at a string or native hop, `rg` the string and continue. Record the chain as `file:line` hops.
+- **Impact before a rename, delete or signature change:** `findReferences` from the declaration (per overload), then `rg -w` and a build; the LSP never proves "unused".
+- **Rename:** the tool has no rename operation: Edit every site from the impact list, then build.
+
+## Token rules
+- `rg -c` before `findReferences` on a public name; over ~150 hits → scope `rg` per module instead.
+- Read only the ranges an outline, a definition or an `rg` hit names. Do not re-query what is in context unless the file changed since.
+- Batch independent LSP and `rg` calls in one message, except during the Start check.
+- Subagent briefs for Kotlin search name this skill and the project skill.
