@@ -1,7 +1,7 @@
 ---
 name: dp-fan-out-subagents
 description: Route work to the subagent that does it well, and run it — Claude Haiku or Opus by default; free local Ornith, Qwen 27B or Inkling 2 Mini (vLLM) only when the user explicitly asks for a local route. Load it BEFORE any Agent/subagent call, and whenever the user says fan out, use subagents, delegate, use ornith, use inkling, use haiku, use local, local agent, or do it for free. Covers which model and effort fit, the local server state, session size and splitting, result files, parallel limits and the temporary review counts. Not for the subagent calls inside a running repo pipeline command such as `/dpf.*`: those run as the command says.
-allowed-tools: Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/local.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/local-status.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/run-dir.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/reviews.py:*)
+allowed-tools: Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/local.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/local-status.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/run-dir.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/reviews.py:*), Bash(local-status.sh:*), Bash(run-dir.sh:*), Bash(reviews.py:*)
 compatibility:
   tools:
     - claude (Claude Code CLI), jq, python3, flock
@@ -11,6 +11,8 @@ compatibility:
 # Fan out to subagents
 
 `S=/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents`
+
+`run-dir.sh`, `local-status.sh` and `reviews.py` are on PATH (symlinks in `~/.local/bin` to `<S>/scripts/`); call them by bare name. `local.sh` is not (it finds this file from its own dir): call it as `$S/scripts/local.sh`.
 
 For delegated work the main session is the orchestrator: it routes, writes briefs and reads result-file summaries.
 It doesn't pre-investigate or read the source material; the worker reads its inputs and writes a file.
@@ -69,7 +71,7 @@ Classify the task by the Task column, then take the row's worker:
 
 ## 2. Local server
 
-Before a local route, run `$S/scripts/local-status.sh` and show its line to the user. Never start, stop or switch a server without the user's yes.
+Before a local route, run `local-status.sh` and show its line to the user. Never start, stop or switch a server without the user's yes.
 Server labels: `sly-27b` (the 27B on Sly), `rad-27b` (the 27B IQ4 on radiance), `rad-inkling` (Inkling 2 Mini on radiance), `rad-ornith` (Ornith on radiance), `other (<served name>)`, `none`.
 
 | State | Action |
@@ -89,7 +91,7 @@ Inkling: `/home/dev/work/dp-craft/amd/stack/serve/radiance/start_inkling2_mini_i
 
 Every worker writes a result file, so a crash or reset loses no finished work.
 
-1. Reserve a path: `$S/scripts/run-dir.sh <worker> <slug>` prints `<repo>/docs/tmp/<date-time>-<session>/<NN>-<worker>-<slug>.md` (`<repo>`: where the session started; `notes/tmp` instead when the repo has it; the dir ignores itself in git).
+1. Reserve a path: `run-dir.sh <worker> <slug>` prints `<repo>/docs/tmp/<date-time>-<session>/<NN>-<worker>-<slug>.md` (`<repo>`: where the session started; `notes/tmp` instead when the repo has it; the dir ignores itself in git).
 2. Brief: goal, absolute input paths, constraints, output format, and: "Write the full result to `<file>`. Start it with `STATUS: done|partial|failed` and `SUMMARY:` (at most 3 lines). Do the work yourself; start no subagents. Reply with only the path and the summary." A Claude worker with several inputs or a long result also gets: "Work in rounds, one input or one section each. Start `<file>` with `STATUS: partial`; after each round append its result (`cat >> <file> <<'EOF'` or Edit) before reading the next input, at most about 20k tokens (about 500 lines) per write. Notes later rounds need go to `<file minus .md>-work/`: read them back, don't carry them in mind. Set `STATUS` and `SUMMARY` last." Why: the thinking and the writes of one response share one output cap (128k); a worker that plans the whole result before its first write can hit it and write nothing. Workers read their inputs; never paste file contents into a brief. A local brief names the tools its profile offers (`local.sh` header) and says no other exists: unnamed, Inkling called an unoffered `Bash` and returned the raw call as its result (2026-11-27). A small change names its exact sites and checks; ask for no verification beyond them (an unasked "prove it live" cost one 28-line Haiku edit 185k tokens).
 3. Run:
    - Local: `$S/scripts/local.sh --model ornith|27b|inkling --profile read|data|code --out <file> "<brief>"` (Bash; `run_in_background` if over about 2 min; `cd` into the repo for `code`). A repo's agent type: `--agent <name>` in place of `--profile` (`refs/local-27b.md`).
@@ -163,10 +165,10 @@ different briefs (code subtasks) are separate tasks: each one is reviewed.
 2. The reviewer gets the brief, the source paths and the result file, and writes `<result minus .md>-review.md`
    starting with `VERDICT: ok|minor|major` (ok: nothing to change; minor: fixes that change no conclusion;
    major: a wrong or missing item that changes a decision), then `ISSUES:` with line references. Reviews are not reviewed.
-3. Log it: `$S/scripts/reviews.py add --worker ornith|27b|inkling|haiku --reviewer haiku|opus --task <brief tag or short class> --tokens <source bytes / 4> --review-tokens <the reviewer's subagent_tokens> --result <file> --review <file>` (for a Haiku worker add `--worker-tokens`).
+3. Log it: `reviews.py add --worker ornith|27b|inkling|haiku --reviewer haiku|opus --task <brief tag or short class> --tokens <source bytes / 4> --review-tokens <the reviewer's subagent_tokens> --result <file> --review <file>` (for a Haiku worker add `--worker-tokens`).
 4. Pass any `NOTICE:` line to the user. On `major`, the reviewer's model fixes the result from the review file.
 
-`$S/scripts/reviews.py status` shows the counts. To drop a review for some tasks, list them in its row; to drop it fully, delete the row.
+`reviews.py status` shows the counts. To drop a review for some tasks, list them in its row; to drop it fully, delete the row.
 
 ## Report
 
