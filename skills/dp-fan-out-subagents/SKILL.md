@@ -83,9 +83,9 @@ Server labels: `sly-27b` (the 27B on Sly), `rad-27b` (the 27B IQ4 on radiance), 
 | `other (<served name>)` on :8000, another GPU engine, or a benchmark run | Ask before starting anything: the starters unload llama-swap and refuse when VRAM is short |
 
 The session's focus picks the local model to start: agentic coding → the local coder (the user picks the 27B or Inkling), bulk text and data → Ornith. Ask once if unclear, then keep the answer for the session.
-Ornith: `/home/dev/work/dp-craft/amd/stack/serve/radiance/start_ornith_35b_vllm_rad.sh start|stop` (about 45 s, fills the card).
+Ornith: `/home/dev/work/pd-craft/amd/stack/serve/radiance/start_ornith_35b_vllm_rad.sh start|stop` (about 45 s, fills the card).
 27B: `/home/dev/.config/claude/local_vllm_direct/vllm.sh serve|stop` (`serve` boots the server only, about 3–5 min; `start` also opens a Claude session).
-Inkling: `/home/dev/work/dp-craft/amd/stack/serve/radiance/start_inkling2_mini_iq4r_rad.sh serve|stop` (`serve`: server only; `start` also opens a Claude session).
+Inkling: `/home/dev/work/pd-craft/amd/stack/serve/radiance/start_inkling2_mini_iq4r_rad.sh serve|stop` (`serve`: server only; `start` also opens a Claude session).
 
 ## 3. Brief and result file
 

@@ -3,7 +3,7 @@
 Claude Haiku 5.5 as an Agent-tool subagent (`model: haiku`, `effort: xhigh`; `max` only where its row says). Use it where completeness or
 judgement matters and as Ornith's fallback after the local coder; not for mechanical work Ornith ties for free. Measured,
 mostly `n=1`.
-Evidence: `/home/dev/work/dp-craft/amd/docs/findings/workers/2026-11-06-0930-haiku-manual.md`;
+Evidence: `/home/dev/work/pd-craft/amd/docs/findings/workers/2026-11-06-0930-haiku-manual.md`;
 `xhigh` vs `max`: `/home/dev/work/dippe/dp-forge/docs/analysis/2026-11-26-dependency-researcher-model-comparison.md`.
 
 ## Effort
