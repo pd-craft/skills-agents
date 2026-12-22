@@ -29,7 +29,8 @@ A project may add or drop kind dirs in its CLAUDE.md; every kind dir follows §2
 
 ## 2. INDEX.md
 
-- Every kind dir and plan dir has an `INDEX.md`: one line or table row per file or subdir, name in backticks (dirs with a trailing `/`). Other subdirs (dated dirs, `baselines/`) are named in their parent's INDEX.md and get their own only when they are navigated on their own.
+- Every kind dir and plan dir has an `INDEX.md`: one table row per file or subdir, name in backticks (dirs with a trailing `/`).
+- One table shape: `| Status | File | What |` (`Dir` in place of `File` in `plans/INDEX.md`), rows in build or date order. What: one clause, about 100 characters; details live in the file. Status: only in the two plan tables (a file with no status of its own, such as a plan's log: `—`); a kind dir's table is `| File | What |`. A table in another shape stays as it is until its owner converts it. Other subdirs (dated dirs, `baselines/`) are named in their parent's INDEX.md and get their own only when they are navigated on their own.
 - Find docs through the INDEX.md files, not by listing or grepping the tree.
 - A new, moved or removed file or dir updates its dir's INDEX.md in the same commit.
 - `docs/INDEX.md` § Superseded: one row per doc, part of a doc, or path overridden by a later decision, by code, or moved (old → new); the old doc stays unedited.
@@ -72,8 +73,7 @@ Table shapes the script expects:
 | File | Row |
 |---|---|
 | Plan file | `\| <id> \| <status> \| … \|` |
-| Plan dir `INDEX.md` | `\| <#> \| … \| <status> \|` (status = last cell) |
-| `docs/plans/INDEX.md` | `` \| `<dir>/` \| … \| <status> \| … \| `` (status = 3rd cell) |
+| Plan dir `INDEX.md`, `docs/plans/INDEX.md` | a header row naming `Status` and `File` or `Dir`; the row is found by its File or Dir cell (a table numbered by wave: by its first cell) |
 | Rationale, register | any table that ends the file; first column = date and time |
 
 ## 6. Moves and renames
@@ -93,7 +93,7 @@ Table shapes the script expects:
 | Command | Does |
 |---|---|
 | `doc-track.sh step <plan file> <id> '<status>'` | Sets the status cell of the one row `\| <id> \| …` |
-| `doc-track.sh wave <plan dir> <#> '<status>'` | Sets the last cell of row `<#>` in `<plan dir>/INDEX.md` |
+| `doc-track.sh wave <plan dir> <wave file> '<status>'` | Sets the Status cell of that file's row in `<plan dir>/INDEX.md` (a table numbered by wave: `<#>` in place of the file) |
 | `doc-track.sh plan <plan dir name> '<status>'` | Sets the Status cell of `` `<dir>/` `` in `docs/plans/INDEX.md` (found from the git top level) |
 | `doc-track.sh log <file> '<text>'` | Appends `- YYYY-MM-DD HH:MM: <text>`; refuses when `## Log` is not the last section |
 | `doc-track.sh row <file> '<cell>'…` | Appends `\| YYYY-MM-DD HH:MM \| <cell> \| … \|`; refuses `\|` in a cell, a file whose last non-empty line is not a table row, or a cell count that does not fit the table |

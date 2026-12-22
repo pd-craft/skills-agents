@@ -2,8 +2,10 @@
 # doc-track.sh: change a plan status or append a dated line or table row without reading the file (skill dp-docs).
 # usage (file args relative to the cwd; docs/plans/INDEX.md from the git top level):
 #   doc-track.sh step <plan file> <id> <status>        step row `| <id> | <status> | …`
-#   doc-track.sh wave <plan dir> <wave #> <status>     last cell of the row `| <#> | …` in <plan dir>/INDEX.md
-#   doc-track.sh plan <plan dir name> <status>         Status cell (3rd) of `| `<dir>/` | …` in docs/plans/INDEX.md
+#   doc-track.sh wave <plan dir> <wave file> <status>  Status cell of the row naming that file in <plan dir>/INDEX.md
+#   doc-track.sh plan <plan dir name> <status>         Status cell of the row naming `<dir>/` in docs/plans/INDEX.md
+#     both: the table's header row names the Status column; the row is the one whose File or Dir cell is the name,
+#     or whose first cell is it (a table numbered by wave: `wave <plan dir> <wave #>`)
 #   doc-track.sh log <file> <text>                     appends `- YYYY-MM-DD HH:MM: <text>` (## Log must be the last section)
 #   doc-track.sh row <file> <cell>...                  appends `| YYYY-MM-DD HH:MM | <cell> | … |` (last non-empty line must be a table row)
 #   doc-track.sh open <plan file>                      prints the open step rows
@@ -61,7 +63,7 @@ is_closed() {
 }
 not_closed() { [[ -f "$1" ]] || die "no file: $1"; ! is_closed "$1" || die "closed document, owner's OK needed: $1"; }
 
-# set_cell <file> <match column> <key> <column to set, 0 = last> <value> <regex the old value must match>
+# set_cell <file> <match column> <key> <column to set> <value> <regex the old value must match>
 set_cell() {
   local file=$1 tmp
   [[ -f "$file" ]] || die "no file: $file"
@@ -69,8 +71,26 @@ set_cell() {
   if ! M=$2 K=$3 S=$4 V=$5 O=$6 awk -F'|' -v OFS='|' '
       function trim(x) { gsub(/^[ \t]+|[ \t]+$/, "", x); return x }
       BEGIN { m = ENVIRON["M"]; k = ENVIRON["K"]; s = ENVIRON["S"]; v = ENVIRON["V"]; o = ENVIRON["O"] }
-      { c = (s == 0) ? NF - 1 : s + 1
+      { c = s + 1
         if (/^\|/ && trim($(m + 1)) == k && trim($c) ~ o) { n++; $c = " " v " "; line = $0 } print }
+      END { if (n != 1) { print "doc-track: " n + 0 " rows match " k > "/dev/stderr"; exit 2 } print substr(line, 1, 120) > "/dev/stderr" }
+    ' "$file" > "$tmp"; then rm -f "$tmp"; exit 2; fi
+  commit_tmp "$tmp" "$file"
+}
+
+# set_status <index file> <name> <value> <regex the old value must match>
+set_status() {
+  local file=$1 tmp
+  [[ -f "$file" ]] || die "no file: $file"
+  tmp=$(mktemp "$file.XXXXXX")
+  if ! K=$2 V=$3 O=$4 awk -F'|' -v OFS='|' '
+      function cell(x) { gsub(/^[ \t`]+|[ \t`]+$/, "", x); return x }
+      BEGIN { k = ENVIRON["K"]; v = ENVIRON["V"]; o = ENVIRON["O"] }
+      !/^\|/ { sc = 0; nc = 0 }
+      /^\|/ && !sc { for (i = 2; i < NF; i++) { h = cell($i); if (h == "Status") sc = i; if (h == "File" || h == "Dir") nc = i }
+                     print; next }
+      sc && (cell($2) == k || (nc && cell($nc) == k)) && cell($sc) ~ o { n++; $sc = " " v " "; line = $0 }
+      { print }
       END { if (n != 1) { print "doc-track: " n + 0 " rows match " k > "/dev/stderr"; exit 2 } print substr(line, 1, 120) > "/dev/stderr" }
     ' "$file" > "$tmp"; then rm -f "$tmp"; exit 2; fi
   commit_tmp "$tmp" "$file"
@@ -101,14 +121,14 @@ case "$cmd" in
     not_closed "$1"
     set_cell "$1" 1 "$2" 2 "$3" "$STEP_STATUS" ;;
   wave)
-    [[ $# -eq 3 ]] || die "wave <plan dir> <wave #> <status>"; no_pipe "$3"
+    [[ $# -eq 3 ]] || die "wave <plan dir> <wave file> <status>"; no_pipe "$3"
     [[ "$3" =~ $WAVE_STATUS ]] || die "bad wave status: $3"
-    set_cell "${1%/}/INDEX.md" 1 "$2" 0 "$3" "$WAVE_STATUS" ;;
+    set_status "${1%/}/INDEX.md" "$2" "$3" "$WAVE_STATUS" ;;
   plan)
     [[ $# -eq 2 ]] || die "plan <plan dir name> <status>"; no_pipe "$2"
     [[ "$2" =~ $WAVE_STATUS ]] || die "bad plan status: $2"
     top=$(git rev-parse --show-toplevel 2>/dev/null) || die "plan: not inside a git work tree"
-    set_cell "$top/$PLANS_INDEX_REL" 1 "\`$(basename "$1")/\`" 3 "$2" "$WAVE_STATUS" ;;
+    set_status "$top/$PLANS_INDEX_REL" "$(basename "$1")/" "$2" "$WAVE_STATUS" ;;
   log)
     [[ $# -eq 2 ]] || die "log <file> <text>"
     not_closed "$1"

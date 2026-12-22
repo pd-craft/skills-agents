@@ -392,5 +392,19 @@ has "no index message" "no INDEX.md above"
 printf '# R\n\n| Date | Note |\n|---|---|\n| 2026-01-01 10:00 | see `gone/x.md` |\n' > docs/reviews/2026-01-06-rows.md
 expect 0 "check-refs skips dated rows" "$REFS" docs/reviews/2026-01-06-rows.md
 
+# Status-first index tables: the header row names the Status column, the row is found by its File or Dir cell.
+mkdir -p docs/plans/2026-01-07-gamma
+printf '# Plans\n\n| Status | Dir | What |\n|---|---|---|\n| todo | `2026-01-07-gamma/` | Third plan |\n' > docs/plans/INDEX.md
+printf '# Gamma\n\n| Status | File | What |\n|---|---|---|\n| todo | `wave-1-a.md` | First, after wave 2 |\n| to plan | `wave-2-b.md` | Second |\n| — | `00-plan.md` | The plan |\n' > docs/plans/2026-01-07-gamma/INDEX.md
+G=docs/plans/2026-01-07-gamma
+expect 0 "status-first wave" "$TRACK" wave "$G" wave-1-a.md wip
+fhas "status-first wave written" "$G/INDEX.md" '^\| wip \| `wave-1-a.md` \| First, after wave 2 \|$'
+fhas "status-first wave leaves the other row" "$G/INDEX.md" '^\| to plan \| `wave-2-b.md` \| Second \|$'
+expect 2 "status-first wave: a file without a status" "$TRACK" wave "$G" 00-plan.md wip
+expect 2 "status-first wave: no such file" "$TRACK" wave "$G" wave-9.md wip
+expect 0 "status-first plan" "$TRACK" plan 2026-01-07-gamma wip
+fhas "status-first plan written" docs/plans/INDEX.md '^\| wip \| `2026-01-07-gamma/` \| Third plan \|$'
+expect 2 "status-first plan unknown dir" "$TRACK" plan 2026-09-09-none wip
+
 echo "dp-docs tests: $pass passed, $fail failed (fixture: $W)"
 [[ $fail -eq 0 ]]
