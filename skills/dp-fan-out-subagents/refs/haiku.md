@@ -2,7 +2,7 @@
 
 Claude Haiku 5.5 as an Agent-tool subagent. When to use it and at which effort: SKILL.md §1. Measured, mostly `n=1`.
 Evidence: `/home/dev/work/pd-craft/amd/docs/findings/workers/2026-11-06-0930-haiku-manual.md`;
-`xhigh` vs `max`: `/home/dev/work/dippe/dp-forge/docs/analysis/2026-11-26-dependency-researcher-model-comparison.md`.
+`xhigh` vs `max`: `/home/dev/work/pd-craft/dp-forge/docs/analysis/2026-11-26-dependency-researcher-model-comparison.md`.
 
 ## Effort and cost
 
@@ -32,4 +32,5 @@ Ties: facts on the exact line (0 invented by either). Ornith is better on bug la
 | Unstable judgement scores (10/12, then 8/12 on the same notes) | Count a gap under 4 of 18 as a tie |
 | Own system prompt and tools, not the caller's | State paths and rules in the brief |
 
+The orchestrator opens no result: a guard goes into the brief of the worker that uses the result.
 Give fixed output fields, and have it write the result file, not prose in the reply.

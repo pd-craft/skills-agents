@@ -48,4 +48,4 @@ Inkling: `/home/dev/work/pd-craft/amd/stack/serve/radiance/start_inkling2_mini_i
 
 - Code: SKILL.md §5, the same block rule as Haiku's.
 - Non-code: the free check first (`ornith.md`: script, test, `grep`, count), then Haiku `xhigh` reviews it; of a split job 1 piece in 5, at least the largest and every re-run piece, and all of them after a `major`. The reviewer gets brief, sources and result, and writes `<result minus .md>-review.md`: `VERDICT: ok|minor|major`, then `ISSUES:` with line references. On `major` it also fixes the result.
-- Log both kinds: `reviews.py add --worker ornith|27b|inkling --reviewer haiku|opus --task <short class> --tokens <source bytes / 4> --review-tokens <the reviewer's subagent_tokens> --result <file> --review <file>`; pass any `NOTICE:` line to the user. `reviews.py status` shows the counts.
+- Log the non-code review (code: SKILL.md §5): `reviews.py add --worker ornith|27b|inkling --reviewer haiku|opus --task <short class> --tokens <source bytes / 4> --review-tokens <the reviewer's subagent_tokens> --result <file> --review <file>`; pass any `NOTICE:` line to the user. `reviews.py status` shows the counts.

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""reviews.py: count the temporary reviews (Ornith -> Haiku or Opus, Haiku -> Opus) until the user decides to drop them.
+"""reviews.py: the ledger of reviews: block reviews of code (SKILL.md §5) and reviews of local models' non-code results.
 
-usage: reviews.py add --worker ornith|27b|inkling|haiku --reviewer haiku|opus --task json --tokens 8000 [--review-tokens N]
-                      [--worker-tokens N] --result FILE --review FILE
+usage: reviews.py add --worker ornith|27b|inkling|haiku|opus --reviewer haiku|opus --task json --tokens 8000
+                      [--review-tokens N] [--worker-tokens N] [--result FILE] --review FILE
        reviews.py status
 --tokens is the source size; --review-tokens / --worker-tokens are the subagent_tokens of the reviewer / a Claude
 worker, from their completion notices, so the summaries show what a review costs.
-The verdict comes from the review file's `VERDICT: ok|minor|major` line (first 20 lines).
+The verdict comes from the review file's `VERDICT:` line (first 20 lines): ok|fixed|blocked for a block review,
+ok|minor|major for a non-code review; a block review's `FOUND: <critical>/<high>/<medium>/<low>` line is kept too.
 Ledger: ~/.local/state/dp-fan-out-subagents/reviews.jsonl (global, all projects).
 NOTICE lines are for the user: Haiku -> Opus every 10 reviews; any other pair when one task reaches 10, 20, ...
 """
@@ -14,6 +15,7 @@ import argparse, json, os, re, statistics, subprocess, sys, time
 from collections import defaultdict
 from pathlib import Path
 
+VERDICTS = ("ok", "minor", "major", "fixed", "blocked")
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "dp-fan-out-subagents"
 LEDGER = STATE / "reviews.jsonl"
 
@@ -47,8 +49,11 @@ def summary(rows, pair):
         med = int(statistics.median(r["tokens"] for r in rs))
         cost = "".join(f", median {name} {m} tokens" for name, m in
                        (("worker", median_of(rs, "worker_tokens")), ("review", median_of(rs, "review_tokens"))) if m)
-        lines.append(f"  {task}: {len(rs)} reviews, ok {v['ok']} / minor {v['minor']} / major {v['major']},"
-                     f" median source {med} tokens{cost}")
+        found = [[int(n) for n in r["found"].split("/")] for r in rs if r.get("found")]
+        if found:
+            cost += ", found " + "/".join(str(sum(c)) for c in zip(*found)) + " (critical/high/medium/low)"
+        lines.append(f"  {task}: {len(rs)} reviews, " + " / ".join(f"{k} {v[k]}" for k in VERDICTS if v[k])
+                     + f", median source {med} tokens{cost}")
     return lines
 
 
@@ -56,8 +61,9 @@ def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("add")
-    for f in ("worker", "reviewer", "task", "result", "review"):
+    for f in ("worker", "reviewer", "task", "review"):
         a.add_argument("--" + f, required=True)
+    a.add_argument("--result", help="the reviewed result file; a block review may have none")
     a.add_argument("--tokens", type=int, required=True, help="source size, about bytes / 4")
     a.add_argument("--review-tokens", type=int, help="the reviewer's subagent_tokens")
     a.add_argument("--worker-tokens", type=int, help="a Claude worker's subagent_tokens")
@@ -76,9 +82,10 @@ def main():
         return
 
     text = Path(args.review).read_text(errors="replace").splitlines()[:20]
-    m = next(filter(None, (re.search(r"VERDICT\W*(ok|minor|major)\b", l, re.I) for l in text)), None)
+    m = next(filter(None, (re.search(rf"VERDICT\W*({'|'.join(VERDICTS)})\b", l, re.I) for l in text)), None)
     if not m:
-        sys.exit(f"no 'VERDICT: ok|minor|major' line in the first 20 lines of {args.review}; not logged")
+        sys.exit(f"no 'VERDICT: {'|'.join(VERDICTS)}' line in the first 20 lines of {args.review}; not logged")
+    found = next(filter(None, (re.search(r"FOUND\W*(\d+\s*/\s*\d+\s*/\s*\d+\s*/\s*\d+)", l) for l in text)), None)
     try:
         project = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
                                       text=True).stdout.strip() or os.getcwd()).name
@@ -88,7 +95,8 @@ def main():
            "session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "worker": args.worker.lower(),
            "reviewer": args.reviewer.lower(), "task": args.task, "tokens": args.tokens,
            "worker_tokens": args.worker_tokens, "review_tokens": args.review_tokens,
-           "verdict": m.group(1).lower(), "result": os.path.abspath(args.result),
+           "verdict": m.group(1).lower(), "found": re.sub(r"\s", "", found.group(1)) if found else None,
+           "result": os.path.abspath(args.result) if args.result else None,
            "review": os.path.abspath(args.review)}
     STATE.mkdir(parents=True, exist_ok=True)
     with LEDGER.open("a") as f:
@@ -99,7 +107,9 @@ def main():
     total = sum(1 for r in rows if (r["worker"], r["reviewer"]) == pair)
     task_n = sum(1 for r in rows if (r["worker"], r["reviewer"]) == pair and r["task"] == row["task"])
     print(f"logged {pair[0]} -> {pair[1]} #{total} ({row['task']} #{task_n}, verdict {row['verdict']})")
-    if pair == ("haiku", "opus"):
+    if row["verdict"] in ("fixed", "blocked") and not row["found"]:
+        print(f"no FOUND: <critical>/<high>/<medium>/<low> line in {args.review}: counts not logged")
+    if pair == ("haiku", "opus") or row["found"]:  # block reviews: one task name per part, so count per pair
         hit, where = total % 10 == 0, ""
     else:
         hit, where = task_n % 10 == 0, f" ({task_n} on {row['task']})"
