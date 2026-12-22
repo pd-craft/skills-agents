@@ -1,20 +1,14 @@
 # Haiku
 
-Claude Haiku 5.5 as an Agent-tool subagent (`model: haiku`, `effort: xhigh`; `max` only where its row says). Use it where completeness or
-judgement matters and as Ornith's fallback after the local coder; not for mechanical work Ornith ties for free. Measured,
-mostly `n=1`.
+Claude Haiku 5.5 as an Agent-tool subagent. When to use it and at which effort: SKILL.md §1. Measured, mostly `n=1`.
 Evidence: `/home/dev/work/pd-craft/amd/docs/findings/workers/2026-11-06-0930-haiku-manual.md`;
 `xhigh` vs `max`: `/home/dev/work/dippe/dp-forge/docs/analysis/2026-11-26-dependency-researcher-model-comparison.md`.
 
-## Effort
+## Effort and cost
 
-| Effort | Use for | Measured |
-|---|---|---|
-| `xhigh` (default and floor) | The Checkable row (SKILL.md §1) when no local model can run (lookups outside the web, mechanical work); very simple web search (one routine source; depth or detail asked → Opus `high`), full lists, paths, full configs, incident lists, notes over several documents, small code changes (one file or module), Focused analysis (SKILL.md §1: briefs, re-checks, connections, consistency, logical gaps), reviewing local workers' non-code results (SKILL.md §5) | Dependency research, 2 tasks: mean score `xhigh` 7.5, Opus `medium` 7.5, `max` 6.5, $0.34 vs `max` $1.13, 4–5× faster than `max` |
-| `max` | Serious thinking on a relatively small task (one file or module) | As a grader closer to Opus than `high` on several fields; one blind grading took 227.5k tokens and 462 s. Deeper thinking grows the context: 30 of 47 requests past 100k, billed 5× |
-
-- **`max` gets one file or module per call.** A 4-file, 844-line extraction at `max` spent 128k thinking tokens without writing, 4 times in a row, and failed with no output. Brief it to write in rounds (SKILL.md §3); a bigger job is split per file or goes to Opus `high` (SKILL.md §1).
-- At `high` (the floor before 2026-11-27): 92k–114k tokens for a 219–303-line extraction; best incident recall and verdicts at 4 reports, every per-file extraction finished.
+- Strong on one well-described task, code included, up to fairly high complexity; weaker on open analysis. Of 28 Haiku results Opus reviewed, 15 were `major`, all analysis or documents; the few code results had none.
+- A request over 100k tokens of context costs 5×; 43 of 44 ZENEZING code runs crossed it, and that surcharge was 78% of their cost (2026-12-22). Small tasks, small tool set, one task per call.
+- `max` is not used: on dependency research it cost 3× `xhigh` and scored lower (6.5 vs 7.5; Opus `medium` 7.5), and a 4-file, 844-line job thought past the 128k output cap 4 times and wrote nothing.
 
 ## Where it beats Ornith
 

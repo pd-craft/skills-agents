@@ -2,4 +2,4 @@
 
 Nothing here is part of the skill until it moves into SKILL.md.
 
-(none; the 27B -> Opus `high` review was adopted in SKILL.md §5)
+(none)
