@@ -11,19 +11,21 @@ Kotlin files only (`.kt`); `.kts` build files (mapped to the server, answers unt
 Measured on a Gradle KMP + Android project with kotlin-lsp 271.3588.0 (2026-12); other versions: re-check before relying on a number.
 
 ## Setup (once per project, only when the user asks; the plugin goes in the repo the user names: a project may keep `.claude/` out of its code repo)
-- Host: Linux (the proxy uses `flock` and `prctl`), `python3` ≥ 3.8, JetBrains `kotlin-lsp` on PATH (`kotlin-lsp --version`). It runs the IntelliJ engine headless: its log and files say `intellij-server` / `idea-system`.
+- Host: Linux (the proxy uses `flock`, `fork` and a Unix socket), `python3` ≥ 3.8, JetBrains `kotlin-lsp` on PATH (`kotlin-lsp --version`). It runs the IntelliJ engine headless: its log and files say `intellij-server` / `idea-system`.
 - Claude Code roots every LSP server at the session's directory and gives no other workspace folder; kotlin-lsp imports Gradle only from its workspace folders, so a session outside the Gradle root gets silent `@ERROR` answers. kotlin-lsp also keeps one index database per workspace path: a second server on it fails ("Another process holds the database").
-- Fix for both: a repo plugin whose Kotlin server runs `$S/kotlin-lsp-proxy.py`. The proxy rewrites only the `initialize` request: workspace = its first argument, `initializationOptions.indexDir` = a free slot `~/.cache/JetBrains/IntelliJServer/slots/<dir name>-<path hash>-<n>/` (8 per root, a full index each: about 350 MB for a mid-size KMP app) held by an flock for the server's life.
+- Fix for both: a repo plugin whose Kotlin server runs `$S/kotlin-lsp-proxy.py`, a stdio bridge to the one shared server of the workspace (its first argument). Every session and subagent on the machine uses that server. The first caller starts it, under a lock so only one starts; it ends by itself after the script's `IDLE_TIMEOUT` without a client.
+- Server dir: `~/.cache/JetBrains/IntelliJServer/servers/<dir name>-<path hash>/` (socket, `server.err`, log `system/system/log/intellij-server.log`). The proxy rewrites only the `initialize` request: workspace = its first argument, `initializationOptions.indexDir` = the server's slot `~/.cache/JetBrains/IntelliJServer/slots/<dir name>-<path hash>-<n>/` (the first one no server holds; a full index, about 350 MB for a mid-size KMP app, kept between servers).
 - Plugin layout: `<repo>/.claude/marketplace/.claude-plugin/marketplace.json` (`name`, `owner`, `plugins: [{name, source: "./<plugin>"}]`), `<plugin>/.claude-plugin/plugin.json` (`{"name": "<plugin>", "version": "1.0.0", "lspServers": "./.lsp.json"}`), `<plugin>/.lsp.json`:
-  `{"kotlin-lsp": {"command": "python3", "args": ["-I", "<S>/kotlin-lsp-proxy.py", "${CLAUDE_PROJECT_DIR}/<path to the Gradle root>", "kotlin-lsp", "--stdio"], "extensionToLanguage": {".kt": "kotlin", ".kts": "kotlin"}, "startupTimeout": 120000}}` (`<S>` written out as the absolute path).
+  `{"kotlin-lsp": {"command": "python3", "args": ["-I", "<S>/kotlin-lsp-proxy.py", "${CLAUDE_PROJECT_DIR}/<path to the Gradle root>", "kotlin-lsp"], "extensionToLanguage": {".kt": "kotlin", ".kts": "kotlin"}, "startupTimeout": 120000}}` (`<S>` written out as the absolute path).
 - Install: `claude plugin validate <repo>/.claude/marketplace`, `claude plugin marketplace add <repo>/.claude/marketplace --scope project` (writes this machine's absolute path into the committed `.claude/settings.json`: another clone path redoes this step), `claude plugin install <plugin>@<marketplace> --scope project`; `claude plugin disable` any other plugin that claims `.kt` (Claude Code docs: the first registered server handles an extension). `claude plugin list` shows `Read from:` the repo dir: edits apply in the next session.
-- The Gradle import runs in Claude Code's environment: an Android project needs `ANDROID_HOME` or `local.properties` before the session starts.
-- Plugins load at session start: a running session keeps its old server.
+- Session-start hook, so the import is over before the first call: `hooks.SessionStart` in the repo's `.claude/settings.json`, command `python3 -I <S>/kotlin-lsp-proxy.py --warm "$CLAUDE_PROJECT_DIR/<path to the Gradle root>" kotlin-lsp`. It returns at once and prints nothing; it starts the server when none runs, then the import.
+- The Gradle import runs in the environment of the session that starts the server: an Android project needs `ANDROID_HOME` or `local.properties` before the session starts.
+- Plugins load at session start: a running session keeps its old plugin entry.
 
 ## Readiness
-- The tool is deferred: `ToolSearch select:LSP`. The server starts on the first LSP call.
+- The tool is deferred in the main session: `ToolSearch select:LSP`. An agent whose `tools` list names `LSP` calls it directly. Without the session-start hook the first LSP call starts the server.
 - "No LSP server available for file type: .kt": no enabled plugin claims `.kt` (`claude plugin list`). The server fails to start: run the plugin's `command` and `args` from `.lsp.json` by hand with `</dev/null`; its stderr names the missing piece (proxy path, `kotlin-lsp`, `python3`). Either way `rg` and the compiler until fixed; say so once.
-- Start: ready about 47 s after a first start in an index slot (Gradle import + indexing), 7–25 s later. Until the import ends, answers look like a wrong workspace.
+- Start: ready about 47 s after a server's first start in an index slot (Gradle import + indexing), 7–25 s on a kept index; a running server answers a new client within 3 s. Until the import ends, answers look like a wrong workspace.
 - Never start a second server by hand, never kill a server process; a stuck one → the user.
 - Positions are 1-based, on the symbol name, not its keyword: `rg -n --column -P 'fun \KName\('` (`\K` moves the column to the name; same for `val`, `class`, `object`). Columns are bytes, equal to characters on ASCII lines.
 
@@ -32,7 +34,7 @@ The project skill names a function in a shared source set that another module ca
 1. `hover` on its declaration → the full signature with its annotations, no `@ERROR`.
 2. `goToDefinition` on a call in the other module → the declaration line.
 - Both pass → report "Kotlin LSP ready" in one line.
-- `@ERROR` or an empty definition: no Gradle project yet, or the wrong one. Retry both every 20 s until about 90 s after the first call. Still failing: find the server log (the newest of `grep -l '"rootUri": "file://<workspace dir>"' /tmp/idea-system*/system/log/intellij-server.log`; no match → wrong workspace, check the plugin's proxy argument) and `grep 'IMPORT PROGRESS\]: Run build' <log>`:
+- `@ERROR` or an empty definition: no Gradle project yet, or the wrong one. Retry both every 20 s until about 90 s after the first call. Still failing: find the server log (§ Setup, Server dir; no dir for the workspace → check the plugin's proxy argument) and `grep 'IMPORT PROGRESS\]: Run build' <log>`:
   - `succeeded` → run the Start check once more;
   - nothing yet → `rg` for now, and run the Start check again before the next Kotlin question;
   - `failed` → `rg` for the session; tell the user once (the log names the cause).
@@ -60,7 +62,7 @@ The project skill names a function in a shared source set that another module ca
 - Android: only the `debug` variant is imported; release-only source sets get no answers.
 - A library without a sources jar resolves to a `.class`: no source.
 - Diagnostics: none arrived after a broken in-memory change. No diagnostic is never "compiles"; build.
-- Freshness is untested after Bash, git or new files: re-check a name with `rg -w` over the tree. A Gradle change (module, dependency, source set) needs a new session.
+- Freshness is untested after Bash, git or new files: re-check a name with `rg -w` over the tree. A Gradle change (module, dependency, source set) needs a new server: tell the user.
 - An empty or short answer is never proof of absence: check the position, retry once, then `rg`.
 
 ## Recipes
