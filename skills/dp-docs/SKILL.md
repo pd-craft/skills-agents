@@ -1,13 +1,13 @@
 ---
 name: dp-docs
 description: Docs layout and upkeep for a project's `docs/` dir. Load before creating, editing, moving, renaming, indexing or reviewing anything under `docs/`, and before appending to a Log, rationale or register file or changing a plan, wave or step status. Covers the kind dirs, INDEX.md files, naming, where results and temporary files go, append-only files and status cells (scripts/doc-track.sh), moves, closed documents (history: no change without the user's approval), and the reference and index check before a commit (scripts/check-refs.sh).
-allowed-tools: Bash(/home/dev/work/dippe/skills-agents/skills/dp-docs/scripts/doc-track.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-docs/scripts/check-refs.sh:*), Bash(doc-track.sh:*), Bash(check-refs.sh:*)
+allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/doc-track.sh:*), Bash(${CLAUDE_SKILL_DIR}/scripts/check-refs.sh:*), Bash(doc-track.sh:*), Bash(check-refs.sh:*)
 ---
 
 # Docs layout and upkeep
 
-`S=/home/dev/work/dippe/skills-agents/skills/dp-docs/scripts`
-`doc-track.sh` and `check-refs.sh` are on PATH (symlinks in `~/.local/bin` to `<S>/`); call them by bare name.
+`S=${CLAUDE_SKILL_DIR}/scripts`
+If `doc-track.sh` and `check-refs.sh` are on PATH (`command -v doc-track.sh`; symlinks in `~/.local/bin` to `<S>/`), call them by bare name; else by full path, `<S>` written out.
 
 The project's CLAUDE.md wins: it names the living docs, may add or drop kind dirs, and sets who may edit what. This skill fills in what it leaves open.
 

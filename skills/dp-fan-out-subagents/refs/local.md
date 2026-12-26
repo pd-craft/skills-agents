@@ -6,7 +6,8 @@ rest of the session.
 
 ## Worker
 
-`S=/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents`; call `$S/scripts/local.sh` by that path (it finds SKILL.md from its own dir).
+`<skill>` is the skill directory (SKILL.md names it); call `<skill>/scripts/local.sh` by that path (it finds SKILL.md from its own dir).
+`<amd>` is the R9700 repo: `<skill>/scripts/amd-repo.sh` prints its path (it looks beside the skills-agents checkout; `AMD_REPO` overrides).
 
 | Local model | `local-status.sh` label | `local.sh --model` | Takes (SKILL.md §1) |
 |---|---|---|---|
@@ -33,13 +34,13 @@ Server labels: `sly-27b` (the 27B on Sly), `rad-27b` (the 27B IQ4 on radiance), 
 | `other (<served name>)` on :8000, another GPU engine, or a benchmark run | Ask before starting anything: the starters unload llama-swap and refuse when VRAM is short |
 
 The session's focus picks the local model to start: agentic coding → the local coder (the user picks the 27B or Inkling), bulk text and data → Ornith. Ask once if unclear, then keep the answer for the session.
-Ornith: `/home/dev/work/pd-craft/amd/stack/serve/radiance/start_ornith_35b_vllm_rad.sh start|stop` (about 45 s, fills the card).
-27B: `/home/dev/.config/claude/local_vllm_direct/vllm.sh serve|stop` (`serve` boots the server only, about 3–5 min; `start` also opens a Claude session).
-Inkling: `/home/dev/work/pd-craft/amd/stack/serve/radiance/start_inkling2_mini_iq4r_rad.sh serve|stop` (`serve`: server only; `start` also opens a Claude session).
+Ornith: `<amd>/stack/serve/radiance/start_ornith_35b_vllm_rad.sh start|stop` (about 45 s, fills the card).
+27B: `~/.config/claude/local_vllm_direct/vllm.sh serve|stop` (`serve` boots the server only, about 3–5 min; `start` also opens a Claude session).
+Inkling: `<amd>/stack/serve/radiance/start_inkling2_mini_iq4r_rad.sh serve|stop` (`serve`: server only; `start` also opens a Claude session).
 
 ## Run
 
-- `$S/scripts/local.sh --model ornith|27b|inkling --profile read|data|code --out <file> "<brief>"` (`run_in_background` if over about 2 min; `cd` into the repo for `code`). Profiles: `read` lookups and notes, `data` counts and JSON, `code` code. A repo's agent type: `--agent <name>` in place of `--profile` (`local-27b.md`).
+- `<skill>/scripts/local.sh --model ornith|27b|inkling --profile read|data|code --out <file> "<brief>"` (`run_in_background` if over about 2 min; `cd` into the repo for `code`). Profiles: `read` lookups and notes, `data` counts and JSON, `code` code. A repo's agent type: `--agent <name>` in place of `--profile` (`local-27b.md`).
 - The brief names the tools its profile offers (`local.sh` header) and says no other exists.
 - Size: ceiling 180k, about 100k of source per session, or the task's lower limit (`ornith.md`). `local.sh` marks a run that compacted `STATUS: partial`: re-run it in smaller pieces.
 - Split jobs: one background loop per slot (Ornith 2, the local coder 1), each running its pieces one after another.

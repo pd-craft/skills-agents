@@ -1,7 +1,7 @@
 ---
 name: dp-fan-out-subagents
 description: Route work to the subagent that does it well and cheaply, and run it: Claude Haiku by default, code included, Opus only for the listed cases; free local models (Ornith, Qwen 27B, Inkling 2 Mini) only when the user explicitly asks for a local route. Load it BEFORE any Agent/subagent call, and whenever the user says fan out, use subagents, delegate, use haiku, use opus, use ornith, use inkling, use local, local agent, or do it for free. Covers model and effort, briefs, result files, task size, parallel limits and when code gets a review. Not for the subagent calls inside a running repo pipeline command such as `/dpf.*`: those run as the command says.
-allowed-tools: Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/local.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/local-status.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/run-dir.sh:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/reviews.py:*), Bash(/home/dev/work/dippe/skills-agents/skills/dp-fan-out-subagents/scripts/block-status.sh:*), Bash(local-status.sh:*), Bash(run-dir.sh:*), Bash(reviews.py:*), Bash(block-status.sh:*)
+allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/local.sh:*), Bash(${CLAUDE_SKILL_DIR}/scripts/local-status.sh:*), Bash(${CLAUDE_SKILL_DIR}/scripts/run-dir.sh:*), Bash(${CLAUDE_SKILL_DIR}/scripts/reviews.py:*), Bash(${CLAUDE_SKILL_DIR}/scripts/block-status.sh:*), Bash(${CLAUDE_SKILL_DIR}/scripts/amd-repo.sh:*), Bash(local-status.sh:*), Bash(run-dir.sh:*), Bash(reviews.py:*), Bash(block-status.sh:*)
 compatibility:
   tools:
     - claude (Claude Code CLI), jq, python3, flock
@@ -9,6 +9,8 @@ compatibility:
 ---
 
 # Fan out to subagents
+
+`<skill>` here and in `refs/` is `${CLAUDE_SKILL_DIR}`. A script named here is `<skill>/scripts/<name>`: call it by that path, written out in full (a shell variable in its place does not match this skill's permission rules).
 
 The main session is the orchestrator: it routes, writes briefs, passes file names on and reads statuses. It does not
 pre-investigate, and it opens no source, diff or result body. Its context is the most expensive one: everything it

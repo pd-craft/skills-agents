@@ -23,12 +23,13 @@
 #   ORNITH_PROMPT=none leaves dp out. LOCAL_RAW_OUT=FILE saves the raw JSON result (turns, duration, tokens).
 set -euo pipefail
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 SETTINGS="${LOCAL_SETTINGS:-$HERE/../settings.json}"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/dp-fan-out-subagents"
-ORNITH_STARTER=/home/dev/work/dp-craft/amd/stack/serve/radiance/start_ornith_35b_vllm_rad.sh
-QWEN_STARTER=/home/dev/.config/claude/local_vllm_direct/vllm.sh
-INKLING_STARTER=/home/dev/work/dp-craft/amd/stack/serve/radiance/start_inkling2_mini_iq4r_rad.sh
+AMD="$("$HERE/amd-repo.sh" 2>/dev/null || echo '<R9700 repo>')"   # the starters are only named in the no-server error
+ORNITH_STARTER=$AMD/stack/serve/radiance/start_ornith_35b_vllm_rad.sh
+QWEN_STARTER=$HOME/.config/claude/local_vllm_direct/vllm.sh
+INKLING_STARTER=$AMD/stack/serve/radiance/start_inkling2_mini_iq4r_rad.sh
 
 MODEL=""; PROFILE=read; OUT=""; AGENT=""
 while [ $# -gt 0 ]; do

@@ -1,8 +1,8 @@
 # Haiku
 
 Claude Haiku 5.5 as an Agent-tool subagent. When to use it and at which effort: SKILL.md §1. Measured, mostly `n=1`.
-Evidence: `/home/dev/work/pd-craft/amd/docs/findings/workers/2026-11-06-0930-haiku-manual.md`;
-`xhigh` vs `max`: `/home/dev/work/pd-craft/dp-forge/docs/analysis/2026-11-26-dependency-researcher-model-comparison.md`.
+Evidence: R9700 repo, `docs/findings/workers/2026-11-06-0930-haiku-manual.md`;
+`xhigh` vs `max`: dp-forge repo, `docs/analysis/2026-11-26-dependency-researcher-model-comparison.md`.
 
 ## Effort and cost
 

@@ -5,7 +5,7 @@ description: "Kotlin language server (JetBrains kotlin-lsp) through Claude Code'
 
 # Kotlin LSP: setup, readiness, tool choice, blind spots
 
-`S=/home/dev/work/dippe/skills-agents/skills/dp-kotlin-lsp/scripts`
+`S=${CLAUDE_SKILL_DIR}/scripts`
 
 Kotlin files only (`.kt`); `.kts` build files (mapped to the server, answers untested), other languages, resources and XML → `rg`. A project skill (e.g. `<project>-kotlin-lsp`) wins where it says more. In tables `\|` stands for `|`.
 Measured on a Gradle KMP + Android project with kotlin-lsp 271.3588.0 (2026-12); other versions: re-check before relying on a number.

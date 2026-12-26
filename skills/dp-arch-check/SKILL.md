@@ -1,12 +1,12 @@
 ---
 name: dp-arch-check
 description: Topology-agnostic architecture boundary, coverage, rule-card, and staleness check script (`scripts/arch-check.py`).
-allowed-tools: Bash(/home/dev/work/dippe/skills-agents/skills/dp-arch-check/scripts/arch-check.py:*)
+allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/arch-check.py:*)
 ---
 
 # Architecture check (`dp-arch-check`)
 
-`S=/home/dev/work/dippe/skills-agents/skills/dp-arch-check/scripts`
+`S=${CLAUDE_SKILL_DIR}/scripts`
 
 Runs the topology-agnostic checker against a project's versioned JSON config (`config_version: 1`; schema documented in the header comment of `$S/arch-check.py`).
 
