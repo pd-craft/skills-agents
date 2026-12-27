@@ -1722,6 +1722,20 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rc, _, err = run_cli(self.config_path, "cover", as_json=False)
         self.assertEqual((rc, err.strip()), (2, "error: kind 'service_api' required_globs must be a list of non-empty glob strings"))
 
+    def test_a_kind_without_its_language_or_repo_exits_two_with_one_line_in_every_mode(self) -> None:
+        rc, _, err = run_cli(self.config_path, "deps", as_json=False)
+        self.assertEqual(rc, 0, msg=err)  # the complete kinds load
+        for key in ("language", "repo"):
+            for mode in ("deps", "cover", "cards", "text", "all", "stale", "blocks", "status", "baseline", "gate", "stamp"):
+                with self.subTest(key=key, mode=mode):
+                    cfg = self._base_config()
+                    kind = next(k for k in cfg["kinds"] if k["name"] == "service_api")
+                    del kind[key]
+                    write(self.config_path, json.dumps(cfg))
+                    extra = ("docs/architecture/system.md",) if mode == "stamp" else ()
+                    rc, out, err = run_cli(self.config_path, mode, as_json=False, extra=extra)
+                    self.assertEqual((rc, out, err.strip()), (2, "", f"error: kind 'service_api' has no {key}"))
+
 
     # Mode gate: the structure check, then the gates of the config in order, stopping at the first failure
     def _gates_config(self, gates: object, baseline: bool = False, watched_globs: list[str] | None = None) -> None:
