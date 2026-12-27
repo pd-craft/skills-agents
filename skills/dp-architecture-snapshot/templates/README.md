@@ -4,15 +4,15 @@ Skeletons that a project's snapshot starts from. What each file holds is `../SKI
 
 | Template | Becomes (project file) | Filled by |
 |---|---|---|
-| `arch-check.json` | the check config (`SKILL.md` § 7 header lists its keys) | the init command; then the owner, for the kinds |
+| `arch-check.json` | the check config (the header of `../scripts/arch-check.py` lists its keys) | the init command; then the owner, for the kinds |
 | `digest.md` | the digest, always loaded | init; the owner keeps its rows equal to the config's kinds |
-| `map.md` | the map (the project names the file) | the owner, with the planner |
+| `map.md` | the map (the project names the file) | init, with what is decided; then the owner, with the planner |
 | `flow.md` | one flow doc per end-to-end path | the owner, with the flow's implementer |
-| `card.md` | one rule card per block or language | the block's implementer; the owner reviews |
-| `claude-md-lines.md` | lines of the project's always-loaded agent instructions | the owner |
-| `gate-lines.md` | a git `pre-commit` hook body and a CI step | the owner |
+| `card.md` | one rule card per block or language | init, for a decided contract or trap; then the block's implementer; the owner reviews |
+| `claude-md-lines.md` | lines of the project's always-loaded agent instructions | init, with the owner's yes |
+| `gate-lines.md` | a git `pre-commit` hook body and a CI step | init, with the owner's yes |
 
-Until a map or flow doc is stamped for the first time, its `checked:` placeholder makes `stale` and `gate` report a git error; `stamp` needs a commit, so commit the doc, then run `stamp`.
+Until a map or flow doc is stamped for the first time, its `checked:` placeholder makes `stale` and `gate` report a git error; `stamp` needs a commit in the code repo: commit, then run `stamp`.
 
 ## Placeholders in arch-check.json
 

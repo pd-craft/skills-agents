@@ -4,7 +4,7 @@ The gate command is `python3 -I <skill dir>/scripts/arch-check.py --config <conf
 (a) git `pre-commit` hook body, executable, at the path that `git rev-parse --git-path hooks/pre-commit` prints:
 ```sh
 #!/bin/sh
-# Architecture snapshot gate; GIT_DIR caution: SKILL.md § 7
+# Architecture snapshot gate; GIT_DIR caution: skill dp-architecture-snapshot, SKILL.md § 7
 exec python3 -I <skill dir>/scripts/arch-check.py --config <config file> gate
 ```
 
