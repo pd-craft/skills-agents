@@ -46,10 +46,11 @@ It does three things:
 
 1. Links every `skills/dp-*` dir into `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/`.
 2. Links `~/.local/bin/arch-check.py` to `plugins/dp-architecture-snapshot/bin/arch-check.py`.
-3. Registers this repo as a marketplace (`claude plugin marketplace add`), when `claude` is on PATH and the repo is not listed yet.
+3. Registers this repo as a marketplace (`claude plugin marketplace add`), when `claude` is on PATH and its name `dp-skills` is not registered yet. Claude Code keeps the entry in its user settings.
 
 Each run prints one line per item (`ok`, `linked`, `registered`, `differs`, `skipped`), then a
-summary. It never deletes or overwrites: a clash is `differs`, and the exit code is 1. A second
+summary. It never deletes or overwrites: a clash is `differs`, also when `dp-skills` is registered
+from another dir. A `differs` line, a failed `claude` call included, makes the exit code 1. A second
 run changes nothing. It also warns when `~/.local/bin` is not on `PATH`.
 
 Check it worked:

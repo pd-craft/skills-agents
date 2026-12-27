@@ -2,15 +2,25 @@
 # Sets this host up for the dp-* skills and the architecture check. Writes only under
 # the user's home (and CLAUDE_CONFIG_DIR); never deletes or overwrites; a second run changes nothing.
 set -eu
+unset CDPATH  # with it, cd may enter another dir of the same name
 
 # Named values
 SKILLS_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
 SKILL_PREFIX="dp-"
 CHECK_SRC_REL="plugins/dp-architecture-snapshot/bin/arch-check.py"
+MARKETPLACE_REL=".claude-plugin/marketplace.json"
 BIN_DIR="$HOME/.local/bin"
 CHECK_LINK="$BIN_DIR/arch-check.py"
 OBSOLETE_SKILL_LINK="$SKILLS_DIR/dp-architecture-snapshot"
 
+case $HOME in /*) ;; *)
+  echo "error: HOME is not an absolute path: '$HOME'" >&2
+  exit 1 ;;
+esac
+case $SKILLS_DIR in /*) ;; *)
+  echo "error: CLAUDE_CONFIG_DIR is not an absolute path: '$CLAUDE_CONFIG_DIR'" >&2
+  exit 1 ;;
+esac
 command -v python3 >/dev/null 2>&1 || {
   echo "error: python3 is required" >&2
   exit 1
@@ -27,6 +37,10 @@ while [ -L "$src" ]; do
   esac
 done
 REPO=$(cd -P "$(dirname "$src")" && pwd)
+[ -f "$REPO/$CHECK_SRC_REL" ] || {
+  echo "error: $REPO is not the common repo: it has no $CHECK_SRC_REL" >&2
+  exit 1
+}
 
 ok=0 linked=0 registered=0 differs=0 skipped=0
 
@@ -43,7 +57,7 @@ report() {  # report <status> <text>
 
 # link_item <target> <link> <label>: creates the link, or reports what is there; removes nothing
 link_item() {
-  if [ -L "$2" ] && [ "$2" -ef "$1" ]; then
+  if [ "$2" -ef "$1" ]; then
     report ok "$3"
   elif [ -L "$2" ]; then
     report differs "$3: link to $(readlink "$2"), not touched"
@@ -56,19 +70,15 @@ link_item() {
   fi
 }
 
-# repo_listed: exit 0 when the marketplace list on stdin holds this repo as an installLocation
-repo_listed() {
-  python3 -c '
-import json, os, sys
-try:
-    entries = json.load(sys.stdin)
-except ValueError:
-    sys.exit(1)
-repo = os.path.realpath(sys.argv[1])
-found = any(isinstance(e, dict) and e.get("installLocation")
-            and os.path.realpath(e["installLocation"]) == repo for e in entries)
-sys.exit(0 if found else 1)
-' "$REPO"
+# registered_dir: prints the dir that this repo's marketplace name is registered from, nothing when it is not;
+# stdin is the output of 'claude plugin marketplace list --json'. Fails when that is not understood.
+registered_dir() {
+  python3 -I -c '
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    name = json.load(f)["name"]
+print(next((entry["installLocation"] for entry in json.load(sys.stdin) if entry["name"] == name), ""))
+' "$REPO/$MARKETPLACE_REL" 2>/dev/null
 }
 
 mkdir -p "$SKILLS_DIR" "$BIN_DIR"
@@ -93,9 +103,14 @@ fi
 if ! command -v claude >/dev/null 2>&1; then
   report skipped "marketplace $REPO not registered: claude is not on PATH"
 elif ! listed=$(claude plugin marketplace list --json 2>/dev/null); then
-  report skipped "marketplace $REPO not checked: 'claude plugin marketplace list' failed"
-elif printf '%s' "$listed" | repo_listed; then
+  report differs "marketplace $REPO not checked: 'claude plugin marketplace list --json' failed"
+elif ! registered_from=$(printf '%s' "$listed" | registered_dir); then
+  report differs "marketplace $REPO not checked: the output of 'claude plugin marketplace list --json' is not understood"
+elif [ "$registered_from" -ef "$REPO" ]; then
   report ok "marketplace $REPO"
+elif [ -n "$registered_from" ]; then
+  # 'marketplace add' would silently point the name at this repo
+  report differs "marketplace $REPO: its name is registered from $registered_from, not touched; to move it here: claude plugin marketplace add '$REPO'"
 elif claude plugin marketplace add "$REPO" >/dev/null 2>&1; then
   report registered "marketplace $REPO"
 else
