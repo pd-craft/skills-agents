@@ -313,6 +313,27 @@ class CardLoaderTests(unittest.TestCase):
             injected += _card_ids(json.loads(out) if out else None)
         self.assertEqual(sorted(injected), [card_id("kotlin.md"), card_id("state.md"), card_id("ui.md")])
 
+    def test_parallel_reads_send_each_portion_once_and_leave_none_behind(self) -> None:
+        ids = self._sized_cards({f"size-{i}.md": THIRD for i in range(1, 6)})
+        payload = json.dumps(self._read("sess-parallel-portions", self.code / PROBE))
+        procs = [self._start() for _ in range(6)]
+        for proc in procs:
+            proc.stdin.write(payload)
+            proc.stdin.close()
+            proc.stdin = None
+        sent: list[str] = []
+        for proc in procs:
+            with proc:
+                out, err = proc.communicate()
+            self.assertEqual((proc.returncode, err), (0, ""))
+            if out:
+                result = json.loads(out)
+                self.assertLessEqual(len(result["hookSpecificOutput"]["additionalContext"]), LIMIT)
+                sent += _card_ids(result)
+        while (result := self._probe("sess-parallel-portions")) is not None:
+            sent += _card_ids(result)
+        self.assertEqual(sorted(sent), ids)
+
     def test_a_damaged_state_file_costs_a_repeat_at_most(self) -> None:
         payload = self._read("sess-bad", self.code / REDUCE)
         self._hook(payload)
