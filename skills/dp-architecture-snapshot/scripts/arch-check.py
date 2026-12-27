@@ -99,9 +99,8 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 from arch_common import (
     DEFAULT_PROFILES_DIR,
-    _expand_braces,
-    _single_glob_to_regex,
     compile_glob,
+    front_matter_list,
     match_any_glob,
     parse_frontmatter,
     profile_cards,
@@ -811,16 +810,16 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
     card_globs = [compile_glob(g) for g in ccfg.get("card_globs", [])]
     ignore_overlap = set(ccfg.get("disjoint_ignore_cards", []))
     file_to_cards: dict[str, list[str]] = {}
+    project_cards: list[str] = []
 
     for rel in docs_files:
         if not match_any_glob(rel, card_globs):
             continue
+        project_cards.append(rel)
         fm = parse_frontmatter((docs_repo / rel).read_text(encoding="utf-8", errors="replace"))
-        paths = fm.get("paths")
+        paths = front_matter_list(fm, "paths")
         if not paths:
             continue
-        if isinstance(paths, str):
-            paths = [paths]
         pats = [compile_glob(p) for p in paths]
         matched = [cf for cf in code_files if match_any_glob(cf, pats)]
         if not matched:
@@ -858,8 +857,7 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
             )
         )
 
-    # 4. Profile cards: a project card of the same file name replaces one, of two profiles the first wins.
-    # They take no part in the overlap check or the size caps.
+    # 4. Profile cards take no part in the overlap check or the size caps
     profiles = config.get("profiles", [])
     for name in profiles:
         if not (profiles_dir / name).is_dir():
@@ -872,17 +870,11 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
                     key_detail="profile dir not found",
                 )
             )
-    taken = {Path(rel).name for rel in docs_files if match_any_glob(rel, card_globs)}
-    for card_id, path in profile_cards(profiles_dir, profiles):
-        if path.name in taken:
-            continue
-        taken.add(path.name)
+    for card_id, path in profile_cards(profiles_dir, profiles, project_cards):
         fm = parse_frontmatter(path.read_text(encoding="utf-8", errors="replace"))
-        paths = fm.get("paths")
+        paths = front_matter_list(fm, "paths")
         if not paths:
             continue
-        if isinstance(paths, str):
-            paths = [paths]
         pats = [compile_glob(p) for p in paths]
         if not any(match_any_glob(cf, pats) for cf in code_files):
             violations.append(
@@ -944,9 +936,6 @@ def run_stale(config: dict[str, Any], repos: dict[str, Path]) -> list[dict[str, 
     reports: list[dict[str, Any]] = []
     for rel, fm in watched_docs(config, repos):
         checked = fm["checked"]
-        watch = fm["watch"]
-        if isinstance(watch, str):
-            watch = [watch]
         target_repo = doc_target_repo(fm, config, repos)
         if target_repo is None:
             reports.append({"card": rel, "checked": checked, "status": "error", "detail": UNKNOWN_DOC_REPO, "changed": []})
@@ -968,7 +957,7 @@ def run_stale(config: dict[str, Any], repos: dict[str, Path]) -> list[dict[str, 
             })
             continue
         changed_all = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
-        wpats = [compile_glob(w) for w in watch]
+        wpats = [compile_glob(w) for w in front_matter_list(fm, "watch")]
         matched = [c for c in changed_all if match_any_glob(c, wpats)]
         if matched:
             reports.append({
@@ -1201,7 +1190,7 @@ def run_status(
         for m in CHECK_MODES
     }
     fixed = sum(1 for v in active if v.mode == "baseline")
-    stale = sum(1 for r in run_stale(config, repos) if r["status"] in ("stale", "error"))
+    stale = len(run_stale(config, repos))  # stale docs and those whose git call failed
     watched = len(watched_docs(config, repos))
     clean = fixed == 0 and stale == 0 and not any(m["new"] for m in modes.values())
     return {"clean": clean, "modes": modes, "fixed": fixed, "stale": stale, "watched": watched}

@@ -34,7 +34,14 @@ from typing import Any
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
-from arch_common import DEFAULT_PROFILES_DIR, compile_glob, match_any_glob, parse_frontmatter, profile_cards
+from arch_common import (
+    DEFAULT_PROFILES_DIR,
+    compile_glob,
+    front_matter_list,
+    match_any_glob,
+    parse_frontmatter,
+    profile_cards,
+)
 
 CONFIG_ENV = "DP_ARCHITECTURE_SNAPSHOT_CONFIG"
 STATE_DIR_ENV = "DP_ARCHITECTURE_SNAPSHOT_STATE_DIR"
@@ -122,12 +129,8 @@ def _literal_base(docs_root: Path, glob: str) -> Path:
 
 def _make_card(card_id: str, text: str) -> Card | None:
     """The card, or None when it names no paths: such a card is never injected by path."""
-    raw_paths = parse_frontmatter(text).get("paths")
-    if not raw_paths:
-        return None
-    if isinstance(raw_paths, str):
-        raw_paths = [raw_paths]
-    return Card(card_id, [compile_glob(g) for g in raw_paths], text)
+    paths = front_matter_list(parse_frontmatter(text), "paths")
+    return Card(card_id, [compile_glob(g) for g in paths], text) if paths else None
 
 
 def load_cards(setup: Setup, profiles_dir: Path) -> list[Card]:
@@ -143,12 +146,7 @@ def load_cards(setup: Setup, profiles_dir: Path) -> list[Card]:
         card = _make_card(card_id, (setup.docs_root / card_id).read_text(encoding="utf-8"))
         if card is not None:
             cards.append(card)
-    # A project card of the same file name replaces a profile card; of two profiles, the first in the list wins.
-    taken = {Path(card_id).name for card_id in card_ids}
-    for card_id, path in profile_cards(profiles_dir, setup.profiles):
-        if path.name in taken:
-            continue
-        taken.add(path.name)
+    for card_id, path in profile_cards(profiles_dir, setup.profiles, card_ids):
         card = _make_card(card_id, path.read_text(encoding="utf-8"))
         if card is not None:
             cards.append(card)

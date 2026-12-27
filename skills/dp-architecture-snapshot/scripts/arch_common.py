@@ -97,15 +97,20 @@ def match_any_glob(rel_path: str, patterns: list[re.Pattern[str]]) -> bool:
 DEFAULT_PROFILES_DIR = Path(__file__).resolve().parent.parent / "profiles"
 
 
-def profile_cards(profiles_dir: Path, names: Iterable[str]) -> list[tuple[str, Path]]:
-    """(card id, path) of each named profile's cards, in profile order and then by file name; a missing dir yields none."""
+def profile_cards(profiles_dir: Path, names: Iterable[str], project_cards: Iterable[str]) -> list[tuple[str, Path]]:
+    """(card id, path) of the profile cards in force, in profile order and then by file name; a missing dir yields none.
+
+    A project card (`project_cards`: their paths) of the same file name replaces one; of two profiles the first wins.
+    """
     found: list[tuple[str, Path]] = []
+    taken = {Path(card).name for card in project_cards}
     for name in names:
         cards_dir = profiles_dir / name / "cards"
         if not cards_dir.is_dir():
             continue
         for path in sorted(cards_dir.glob("*.md"), key=lambda p: p.name):
-            if path.is_file():
+            if path.is_file() and path.name not in taken:
+                taken.add(path.name)
                 found.append((f"profile:{name}/{path.name}", path))
     return found
 
@@ -183,3 +188,9 @@ def parse_frontmatter(text: str) -> dict[str, Any]:
                     val = val[1:-1]
                 data[key] = val
     return data
+
+
+def front_matter_list(fm: dict[str, Any], key: str) -> list[str]:
+    """The values of a key that takes one value or a list; empty when it is missing."""
+    value = fm.get(key) or []
+    return [value] if isinstance(value, str) else value
