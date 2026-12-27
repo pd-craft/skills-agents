@@ -126,4 +126,4 @@ A gate command started from a git hook inherits `GIT_DIR` and `GIT_INDEX_FILE`: 
 | `scripts/` | The check, the card loader, what they share, and their tests (`python3 -m unittest discover -s <S>/tests`) |
 | `templates/` (added by a later step) | Skeletons of the snapshot files |
 | `profiles/<name>/` (added by a later step) | § 9; planned: `kotlin`, `cpp`, `typescript` |
-| The init command (added by a later step) | Sets a project up; until then write the config by the script's header and the docs by § 2 |
+| `commands/dp/architecture-snapshot-init.md`, in the repo that holds this skill | The init command: sets a project up, or checks one that is set up |
