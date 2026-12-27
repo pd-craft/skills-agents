@@ -19,7 +19,6 @@ from fixture_env import ENV
 SCRIPT = Path(__file__).resolve().parent.parent / "arch-check.py"
 sys.path.insert(0, str(SCRIPT.parent))
 from arch_common import (  # noqa: E402
-    CONVENTIONS_CARD_ID,
     DEFAULT_PROFILES_DIR,
     HOOK_CONTEXT_LIMIT_CHARS,
     card_portion,
@@ -738,7 +737,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
     def test_baseline_mode_creates_file_and_check_passes_with_known_count(self) -> None:
         baseline = self._enable_baseline()
         self._add_findings()
-        rc, out, err = run_cli(self.config_path, "baseline", as_json=False)
+        rc, out, err = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
         self.assertEqual(rc, 0, msg=err)
         self.assertEqual(out.splitlines(), ["baseline: 2 key(s) (2 added, 0 removed)"])
         self.assertEqual(
@@ -755,7 +754,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
     def test_finding_added_after_baseline_fails_and_is_the_only_one_reported(self) -> None:
         self._enable_baseline()
         self._add_findings()
-        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False)
+        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
         self.assertEqual(rc0, 0)
         write(self.code / self.SECOND_FILE, "package com.example.orphan\nclass Second\n")
         rc, data, _ = run_cli(self.config_path, "all")
@@ -766,7 +765,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
     def test_fixed_finding_fails_until_baseline_shrinks_the_file(self) -> None:
         baseline = self._enable_baseline()
         self._add_findings()
-        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False)
+        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
         self.assertEqual(rc0, 0)
         (self.code / self.ORPHAN_FILE).unlink()
 
@@ -794,7 +793,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
     def test_baseline_on_existing_file_leaves_new_finding_out_until_add(self) -> None:
         baseline = self._enable_baseline()
         write(self.code / self.ORPHAN_FILE, "package com.example.orphan\nclass Orphan\n")
-        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False)
+        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
         self.assertEqual(rc0, 0)
         write(self.code / self.SECOND_FILE, "package com.example.orphan\nclass Second\n")
 
@@ -846,7 +845,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
     def test_one_mode_does_not_report_another_modes_key_as_fixed(self) -> None:
         self._enable_baseline()
         self._add_findings()
-        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False)
+        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
         self.assertEqual(rc0, 0)
         (self.code / self.ORPHAN_FILE).unlink()  # the cover key no longer occurs
 
@@ -864,7 +863,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         digest = self.docs / "docs/architecture/digest.md"
         write(digest, "x" * 200)  # over its cap of 128 B
         write(self.docs / "docs/architecture/cards/ui-extra.md", "---\npaths:\n  - \"ui/src/**/home/**\"\n---\n# Overlap\n")
-        rc0, out0, err0 = run_cli(self.config_path, "baseline", as_json=False, extra=("--profiles-dir", str(self.root / "host-a")))
+        rc0, out0, err0 = run_cli(self.config_path, "baseline", as_json=False, extra=("--add", "--profiles-dir", str(self.root / "host-a")))
         self.assertEqual(rc0, 0, msg=err0)
         self.assertEqual(out0.splitlines(), ["baseline: 3 key(s) (3 added, 0 removed)"])
 
@@ -941,51 +940,12 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rc, data, err = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(profiles)))
         self.assertEqual((rc, data["violations"]), (0, []), msg=err)
 
-    def test_conventions_over_the_hook_limit_are_a_finding_unless_turned_off(self) -> None:
-        profiles = self.root / "skill/profiles"
-        extra = ("--profiles-dir", str(profiles))
-        text = "x" * (LIMIT + 1 - len(card_portion(CONVENTIONS_CARD_ID, "")))
-        write(profiles.parent / "conventions.md", text)
-        rc, data, err = run_cli(self.config_path, "cards", extra=extra)
-        self.assertEqual(rc, 1, msg=err)
-        self.assertEqual(
-            [(v["rule"], v["file"], v["detail"]) for v in data["violations"]],
-            [("card-over-hook-limit", CONVENTIONS_CARD_ID, f"{LIMIT + 1} characters as sent by the hook, limit {LIMIT}: the card can never load")],
-        )
-
-        write(profiles.parent / "conventions.md", text[1:])  # exactly at the limit
-        rc, data, err = run_cli(self.config_path, "cards", extra=extra)
-        self.assertEqual((rc, data["violations"]), (0, []), msg=err)
-
-        write(profiles.parent / "conventions.md", text)
-        cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
-        cfg["cards"]["conventions"] = False
-        write(self.config_path, json.dumps(cfg))
-        rc, data, err = run_cli(self.config_path, "cards", extra=extra)
-        self.assertEqual((rc, data["violations"]), (0, []), msg=err)
-
-    def test_the_shipped_conventions_pass_and_missing_ones_are_no_finding(self) -> None:
-        self.assertTrue((SCRIPT.parent.parent / "conventions.md").is_file())
-        for extra in ((), ("--profiles-dir", str(self.root / "no-skill/profiles"))):
-            with self.subTest(extra=extra):
-                rc, data, err = run_cli(self.config_path, "cards", extra=extra)
-                self.assertEqual((rc, data["violations"]), (0, []), msg=err)
-
-    def test_a_conventions_value_that_is_no_boolean_exits_two(self) -> None:
-        for bad in ("false", 0, None):
-            with self.subTest(value=bad):
-                cfg = self._base_config()
-                cfg["cards"]["conventions"] = bad
-                write(self.config_path, json.dumps(cfg))
-                rc, out, err = run_cli(self.config_path, "cards", as_json=False)
-                self.assertEqual((rc, out, err.strip()), (2, "", f"error: cards.conventions must be true or false, not {bad!r}"))
-
     def test_a_known_hook_limit_finding_stays_known_when_the_card_grows(self) -> None:
         self._enable_baseline()
         self._hook_limit_config()
         card = "docs/architecture/cards/big.md"
         write(self.docs / card, self._sized_card(card, LIMIT + 1))
-        rc0, out0, err0 = run_cli(self.config_path, "baseline", as_json=False)
+        rc0, out0, err0 = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
         self.assertEqual(rc0, 0, msg=err0)
         write(self.docs / card, self._sized_card(card, LIMIT + 5))
         rc, data, err = run_cli(self.config_path, "cards")
@@ -1192,7 +1152,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self._add_deps_finding()
         base = self._git_commit_code("base")
         self._write_watched_doc("docs/architecture/system.md", base)
-        rc0, _, err0 = run_cli(self.config_path, "baseline", as_json=False)
+        rc0, _, err0 = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
         self.assertEqual(rc0, 0, msg=err0)
 
         rc, out, err = run_cli(self.config_path, "status", as_json=False)
@@ -1221,7 +1181,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self._add_findings()
         base = self._git_commit_code("base")
         self._write_watched_doc("docs/architecture/system.md", base)
-        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False)
+        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
         self.assertEqual(rc0, 0)
         (self.code / self.ORPHAN_FILE).unlink()  # the known cover key no longer occurs
 
@@ -1246,12 +1206,26 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "line": "arch: deps 0, cover 0, cards 0, text 0, fixed 1, stale 0 of 1 · 1 known",
         })
 
+    def test_baseline_without_add_creates_an_empty_list_and_leaves_every_finding_out(self) -> None:
+        baseline = self._enable_baseline()
+        self._add_findings()
+        rc, out, err = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual(
+            out.splitlines(),
+            [f"not in the known list: {key}" for key in sorted([self.ORPHAN_KEY, self.GHOST_KEY])]
+            + ["baseline: 0 key(s) (0 added, 0 removed)"],
+        )
+        self.assertEqual(json.loads(baseline.read_text(encoding="utf-8")), [])
+        rc2, data, _ = run_cli(self.config_path, "all")
+        self.assertEqual((rc2, len(data["violations"]), data["suppressed"]), (1, 2, 0))
+
     def test_baseline_and_stamp_print_only_json_when_asked(self) -> None:
         self._configure(["docs/architecture/system.md"], baseline=True)
         self._add_findings()
         base = self._git_commit_code("base")
         self._write_watched_doc("docs/architecture/system.md", "abc1234")
-        rc, data, err = run_cli(self.config_path, "baseline")
+        rc, data, err = run_cli(self.config_path, "baseline", extra=("--add",))
         created = sorted([self.ORPHAN_KEY, self.GHOST_KEY])
         self.assertEqual((rc, data), (0, {"known": 2, "added": created, "removed": [], "left_out": []}), msg=err)
 
@@ -1323,7 +1297,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         cfg["baseline_file"] = "baseline.json"
         write(self.config_path, json.dumps(cfg))
         write(self.code / self.ORPHAN_FILE, "package com.example.orphan\nclass Orphan\n")
-        rc, out, err = run_cli(self.config_path, "baseline", as_json=False)
+        rc, out, err = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
         self.assertEqual((rc, out.splitlines()), (0, ["baseline: 1 key(s) (1 added, 0 removed)"]), msg=err)
         rc2, out2, err2 = run_cli(self.config_path, "status", as_json=False)
         self.assertEqual((rc2, out2.splitlines()), (0, ["arch: clean (deps 0, cover 0, cards 0, text 0, stale 0 of 0) · 1 known"]), msg=err2)
@@ -1339,7 +1313,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
     def test_accept_flag_is_refused(self) -> None:
         baseline = self._enable_baseline()
         write(self.code / self.ORPHAN_FILE, "package com.example.orphan\nclass Orphan\n")
-        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False)
+        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
         self.assertEqual(rc0, 0)
         write(self.code / self.SECOND_FILE, "package com.example.orphan\nclass Second\n")
 
@@ -1508,6 +1482,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         for name, scope, expected in (
             ("pure", {"in": "pure"}, [self.DOMAIN_MODE]),
             ("api", {"in": "api"}, [self.API_FILE]),
+            ("pure and api", {"in": ["pure", "api"]}, [self.DOMAIN_MODE, self.API_FILE]),
             ("default", {}, [self.DOMAIN_MODE, self.API_FILE, self.SCREEN_FILE]),
         ):
             with self.subTest(scope=name):
@@ -1538,7 +1513,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
     def test_inserting_lines_above_a_known_text_finding_keeps_its_key(self) -> None:
         self._text_config(kind_rules={"domain": [self.MARK_RULE]}, baseline=True)
         write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\n" + self.MARK_LINE)
-        rc0, _, err0 = run_cli(self.config_path, "baseline", as_json=False)
+        rc0, _, err0 = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
         self.assertEqual(rc0, 0, msg=err0)
         baseline = self.docs / "docs/architecture/baseline.json"
         self.assertEqual(
@@ -1558,7 +1533,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
 
         configure("no marker", [r"^java\.io\."])
         write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\nimport java.io.File\n" + self.MARK_LINE)
-        rc0, out0, err0 = run_cli(self.config_path, "baseline", as_json=False)
+        rc0, out0, err0 = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
         self.assertEqual((rc0, out0), (0, "baseline: 2 key(s) (2 added, 0 removed)\n"), msg=err0)
         configure("markers belong in the test kinds", [r"^java\.", r"^java\.io\."])
         rc, data, err = run_cli(self.config_path, "all")
@@ -1591,7 +1566,11 @@ class ArchCheckFixtureTests(unittest.TestCase):
             ("language entry without message", {"kotlin_rules": [{"pattern": "x"}]},
              "languages.kotlin.forbidden_patterns[0] has no message (pattern /x/)"),
             ("language in is not a scope", {"kotlin_rules": [{"pattern": "x", "message": "m", "in": "both"}]},
-             "languages.kotlin.forbidden_patterns[0] (pattern /x/): 'in' must be one of pure, api, all, not 'both'"),
+             "languages.kotlin.forbidden_patterns[0] (pattern /x/): 'in' must be pure, api or all, or a list of them, not 'both'"),
+            ("language in is a list with a wrong scope", {"kotlin_rules": [{"pattern": "x", "message": "m", "in": ["pure", "both"]}]},
+             "languages.kotlin.forbidden_patterns[0] (pattern /x/): 'in' must be pure, api or all, or a list of them, not ['pure', 'both']"),
+            ("language in is an empty list", {"kotlin_rules": [{"pattern": "x", "message": "m", "in": []}]},
+             "languages.kotlin.forbidden_patterns[0] (pattern /x/): 'in' must be pure, api or all, or a list of them, not []"),
         )
         for name, options, expected in cases:
             for mode in ("text", "deps"):
@@ -1676,7 +1655,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
     def test_known_required_file_finding_is_silenced_then_reported_fixed(self) -> None:
         self._required_config(["**/{block}/api/*Fake.kt"], baseline=True)
         baseline = self.docs / "docs/architecture/baseline.json"
-        rc0, out0, err0 = run_cli(self.config_path, "baseline", as_json=False)
+        rc0, out0, err0 = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
         self.assertEqual((rc0, out0.splitlines()), (0, ["baseline: 2 key(s) (2 added, 0 removed)"]), msg=err0)
         rc, data, err = run_cli(self.config_path, "cover")
         self.assertEqual((rc, data["violations"], data["suppressed"]), (0, [], 2), msg=err)
@@ -1799,7 +1778,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         marker = self.root / "gate-ran"
         self._gates_config([self._touch_gate("mark", marker)], baseline=True)
         write(self.code / self.ORPHAN_FILE, "package com.example.orphan\nclass Orphan\n")
-        rc0, _, err0 = run_cli(self.config_path, "baseline", as_json=False)
+        rc0, _, err0 = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
         self.assertEqual(rc0, 0, msg=err0)
         rc, out, err = run_cli(self.config_path, "gate", as_json=False)
         self.assertEqual((rc, out.splitlines()), (0, ["gate structure: ok", "gate mark: ok", "gate: ok (1 gates)"]), msg=err)

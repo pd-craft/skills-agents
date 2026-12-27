@@ -15,7 +15,7 @@ Config format (JSON, versioned):
         "root_package": "com.example.app",              // optional prefix filter
         "import_regexes": ["^import\\s+([\\w.*]+)"],    // group 1 = raw import/include
         "impure_imports": ["^java\\.io\\."],            // regexes matched like forbidden_imports; forbidden in the files of a pure kind (deps rule impure-import)
-        "forbidden_patterns": [{"pattern": "<regex>", "message": "<text>", "in": "pure"}],  // as a kind's, for the language's covered files of pure kinds ("pure"), of is_api kinds ("api") or of all ("all", the default); mode text
+        "forbidden_patterns": [{"pattern": "<regex>", "message": "<text>", "in": "pure"}],  // as a kind's, for the language's covered files of pure kinds ("pure"), of is_api kinds ("api") or of all ("all", the default); "in" may be a list of these; mode text
         "include_roots": ["native"],                    // for include resolver
         "aliases": {"@/": "src/"},                      // for path resolver: import prefix -> dir relative to repo root; the longest matching prefix wins
         "index_names": ["index"],                       // for path resolver: dir import tries <dir>/<name> + each extension
@@ -68,8 +68,7 @@ Config format (JSON, versioned):
       "disjoint_ignore_cards": ["language.md"],         // cards that may overlap others (file name or path)
       "rules_dir": ".claude/rules",                     // optional: checked for dangling symlinks
       "size_caps": { "docs/architecture/digest.md": 1024 },  // glob -> bytes
-      "watched_globs": ["docs/architecture/system.md", "docs/architecture/flows/*.md"],
-      "conventions": true                               // default true: the loader sends this skill's conventions.md with the first file a project or profile card matches, after those cards; false: never
+      "watched_globs": ["docs/architecture/system.md", "docs/architecture/flows/*.md"]
     },
     "profiles": ["<name>", ...],                        // optional: this skill's language profiles (profiles/<name>/cards/*.md) whose cards mode `cards` checks too (needs the cards section); a project card of the same file name replaces one
     "gates": [{"name": "<short name>", "command": ["<program>", "<arg>", ...], "cwd": "<repo alias from repos>"}],  // optional, none by default: the commands of mode gate, run in order after its structure check
@@ -82,12 +81,12 @@ Front matter of the docs repo's files: a card has `paths:` (globs in the code re
 Modes `deps`, `cover`, `cards` and `text` check, `stale` reports watched docs whose `watch:` files changed since `checked:`,
 `blocks` reports the blocks found in the code; `all` runs deps, cover, cards, text and stale. `--json` works with every mode
 but `gate`.
-Mode `cards` reports a card with `paths:`, or a conventions.md the loader would send, that is longer than the hook
+Mode `cards` reports a card with `paths:` that is longer than the hook
 context limit (`card-over-hook-limit`): the loader can never send it.
 Mode `text` reads each covered file that has an applicable forbidden pattern and reports each matching line once per
 (pattern, stripped line text): its known key is made of these two, so it holds while lines move or a message is reworded.
 Mode `baseline` (not in `all`) writes baseline_file from the findings of deps, cover, cards and text: it creates the
-file when missing, else drops the keys that no longer occur; `--add` also records new findings. A check mode
+file when missing and drops the keys that no longer occur; only `--add` records new findings, in a new file too. A check mode
 fails on a known key of its own mode that no finding has any more (`baseline:fixed`).
 Mode `stamp <doc>...` (not in `all`) sets `checked:` of the named watched docs to the short HEAD of their target repo
 and changes no other line. Mode `status` (not in `all`) prints the snapshot's state on one line (`--json`: the counts).
@@ -101,7 +100,7 @@ Exit codes:
   1  violations found (`deps`, `cover`, `cards`, `text`, `baseline:fixed`); `baseline` when it left findings out; `gate` when
      the structure check failed (no command ran)
   2  usage, config, or unsupported config_version error (a kind without its name, language or repo, or with an unknown language, a forbidden pattern without pattern or message, with a bad `in`
-     or a regex that does not compile, a bad impure_imports, import_extension_map, required_globs or cards.conventions too); `baseline` without baseline_file; `stamp` with no doc,
+     or a regex that does not compile, a bad impure_imports, import_extension_map or required_globs too); `baseline` without baseline_file; `stamp` with no doc,
      an invalid doc or a failing git call; a file that cannot be written; `gate` with a bad `gates` entry or with --json
   127 `gate` when a gate command cannot be started; otherwise `gate` exits with the failed gate's own code (1 when it is outside 1 to 255)
 """
@@ -130,14 +129,12 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 from arch_common import (
-    CONVENTIONS_CARD_ID,
     DEFAULT_PROFILES_DIR,
     HOOK_CONTEXT_LIMIT_CHARS,
     STATUS_LINE_PREFIX,
     card_portion,
     child_env,
     compile_glob,
-    conventions_text,
     front_matter_list,
     match_any_glob,
     parse_frontmatter,
@@ -159,7 +156,7 @@ class TextRule:
     pattern: re.Pattern[str]
     message: str
     # Which files of a language's rule apply: "all", "pure" (pure kinds) or "api" (is_api kinds)
-    scope: str
+    scopes: tuple[str, ...]
 
 
 @dataclass
@@ -292,10 +289,11 @@ def parse_text_rules(raw_rules: Any, where: str, scoped: bool) -> list[TextRule]
             config_error(f"{at} has no message (pattern /{pattern}/)")
         if "in" in raw and not scoped:
             config_error(f"{at} (pattern /{pattern}/): 'in' is for a language's patterns only")
-        scope = raw.get("in", "all")
-        if scope not in TEXT_SCOPES:
-            config_error(f"{at} (pattern /{pattern}/): 'in' must be one of pure, api, all, not {scope!r}")
-        rules.append(TextRule(pattern=config_regex(pattern, at), message=message, scope=scope))
+        raw_scope = raw.get("in", "all")
+        scopes = tuple(raw_scope) if isinstance(raw_scope, list) else (raw_scope,)
+        if not scopes or any(scope not in TEXT_SCOPES for scope in scopes):
+            config_error(f"{at} (pattern /{pattern}/): 'in' must be pure, api or all, or a list of them, not {raw_scope!r}")
+        rules.append(TextRule(pattern=config_regex(pattern, at), message=message, scopes=scopes))
     return rules
 
 
@@ -340,7 +338,7 @@ def parse_kinds(raw_kinds: list[dict[str, Any]], raw_languages: dict[str, Any] |
         text_rules = parse_text_rules(k.get("forbidden_patterns", []), f"kind '{k['name']}' forbidden_patterns", scoped=False)
         text_rules += [
             r for r in language_rules.get(k["language"], [])
-            if r.scope == "all" or (r.scope == "pure" and pure) or (r.scope == "api" and is_api)
+            if "all" in r.scopes or ("pure" in r.scopes and pure) or ("api" in r.scopes and is_api)
         ]
         required = k.get("required_globs", [])
         if not isinstance(required, list) or not all(isinstance(g, str) and g for g in required):
@@ -1050,8 +1048,6 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
     ccfg = config.get("cards", {})
     if not ccfg:
         return violations
-    if not isinstance(ccfg.get("conventions", True), bool):
-        config_error(f"cards.conventions must be true or false, not {ccfg['conventions']!r}")
 
     docs_repo = require_repo(repos, ccfg.get("repo"))
     code_repo = require_repo(repos, ccfg.get("code_repo"))
@@ -1180,13 +1176,6 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
                 )
             )
 
-    # 5. The skill's generic rules go out as one more card: only the hook limit applies to them
-    conventions = conventions_text(profiles_dir, ccfg)
-    if conventions is not None:
-        over_limit = _over_hook_limit(CONVENTIONS_CARD_ID, conventions)
-        if over_limit is not None:
-            violations.append(over_limit)
-
     return violations
 
 
@@ -1305,10 +1294,9 @@ def run_baseline(
 ) -> int:
     path = (config_path.parent / config["baseline_file"]).resolve()
     current = {v.key() for v in violations}
-    creating = not path.exists()
-    old = set() if creating else load_baseline(config, config_path)
+    old = load_baseline(config, config_path) if path.exists() else set()
     new = current - old
-    added = new if (add or creating) else set()
+    added = new if add else set()
     left_out = sorted(new - added)
     written = sorted((old & current) | added)
     removed = old - current

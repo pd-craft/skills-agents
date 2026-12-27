@@ -117,24 +117,6 @@ def profile_cards(profiles_dir: Path, names: Iterable[str], project_cards: Itera
 
 
 # ---------------------------------------------------------------------------
-# The skill's generic rules, which the loader sends as one more card
-# ---------------------------------------------------------------------------
-
-# No other card can have this id: a relative path never holds "//", and a profile card's id starts with "profile:".
-CONVENTIONS_CARD_ID = "skill://conventions.md"
-
-
-def conventions_text(profiles_dir: Path, cards_config: dict[str, Any]) -> str | None:
-    """conventions.md beside the profiles dir; None when `cards.conventions` is not true (its default) or the file cannot be read."""
-    if cards_config.get("conventions", True) is not True:
-        return None
-    try:
-        return (profiles_dir.parent / "conventions.md").read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
-
-
-# ---------------------------------------------------------------------------
 # Frontmatter parser (stdlib-only, handles scalars and lists)
 # ---------------------------------------------------------------------------
 

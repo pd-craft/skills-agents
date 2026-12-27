@@ -38,12 +38,7 @@
     {
       "pattern": "^(?!\\s*/?\\*)(?!.*\\bfun equals\\()(?:(?!//).)*?[\\w>)]\\?(?=\\s*(?:[,)=>{;]|->|//|by\\b|get\\b|$))",
       "message": "a nullable type: make absence a case of a sealed type",
-      "in": "api"
-    },
-    {
-      "pattern": "^(?!\\s*/?\\*)(?!.*\\bfun equals\\()(?:(?!//).)*?[\\w>)]\\?(?=\\s*(?:[,)=>{;]|->|//|by\\b|get\\b|$))",
-      "message": "a nullable type: make absence a case of a sealed type",
-      "in": "pure"
+      "in": ["api", "pure"]
     },
     {
       "pattern": "^\\s*(?:(?:public|internal|actual)\\s+)*typealias\\s",

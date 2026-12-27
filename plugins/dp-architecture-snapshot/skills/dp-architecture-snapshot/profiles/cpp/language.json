@@ -33,12 +33,7 @@
     {
       "pattern": "^(?!\\s*(?:/\\*|\\*(?:\\s|/|$)))(?:(?!//).)*?\\b(?:nullptr|NULL)\\b",
       "message": "a null pointer: say absence with std::optional or a named case",
-      "in": "api"
-    },
-    {
-      "pattern": "^(?!\\s*(?:/\\*|\\*(?:\\s|/|$)))(?:(?!//).)*?\\b(?:nullptr|NULL)\\b",
-      "message": "a null pointer: say absence with std::optional or a named case",
-      "in": "pure"
+      "in": ["api", "pure"]
     },
     {
       "pattern": "^(?!\\s*(?:/\\*|\\*(?:\\s|/|$)))(?:(?!//).)*?(?:[\\w>]\\*+(?:\\s*[,);&]|\\s+\\w)|(?<=[\\w>])(?<!return)\\s+\\*+\\w)",
