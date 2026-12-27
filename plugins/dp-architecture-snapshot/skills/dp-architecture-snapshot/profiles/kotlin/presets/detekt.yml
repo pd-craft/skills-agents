@@ -29,7 +29,7 @@ potential-bugs:
   UnsafeCallOnNullableType:
     active: true
     excludes: *tests
-  # Conventions 5.3: no cast hides a null (`value as T` on a `T?` is `!!` in another spelling).
+  # Code rules 3: no cast hides a null (`value as T` on a `T?` is `!!` in another spelling).
   CastNullableToNonNullableType:
     active: true
     excludes: *tests

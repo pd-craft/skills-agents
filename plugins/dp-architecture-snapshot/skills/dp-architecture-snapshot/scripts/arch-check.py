@@ -82,7 +82,8 @@ Modes `deps`, `cover`, `cards` and `text` check, `stale` reports watched docs wh
 `blocks` reports the blocks found in the code; `all` runs deps, cover, cards, text and stale. `--json` works with every mode
 but `gate`.
 Mode `cards` reports a card with `paths:` that is longer than the hook
-context limit (`card-over-hook-limit`): the loader can never send it.
+context limit (`card-over-hook-limit`): the loader can never send it. The same holds for a file its `include:` names;
+a name there that is no Markdown file of this skill's dir is `unknown-include`.
 Mode `text` reads each covered file that has an applicable forbidden pattern and reports each matching line once per
 (pattern, stripped line text): its known key is made of these two, so it holds while lines move or a message is reworded.
 Mode `baseline` (not in `all`) writes baseline_file from the findings of deps, cover, cards and text: it creates the
@@ -132,6 +133,7 @@ from arch_common import (
     DEFAULT_PROFILES_DIR,
     HOOK_CONTEXT_LIMIT_CHARS,
     STATUS_LINE_PREFIX,
+    card_includes,
     card_portion,
     child_env,
     compile_glob,
@@ -1043,6 +1045,28 @@ def _over_hook_limit(card_id: str, text: str) -> Violation | None:
     )
 
 
+def _include_findings(card_id: str, fm: dict[str, Any], profiles_dir: Path, seen: set[str]) -> list[Violation]:
+    """The findings for what a card's `include:` names; `seen` keeps a file named by several cards to one size finding."""
+    findings: list[Violation] = []
+    for include_id, path in card_includes(fm, profiles_dir):
+        if path is None:
+            findings.append(
+                Violation(
+                    mode="cards",
+                    rule="unknown-include",
+                    file=card_id,
+                    detail=f"{include_id}: not a Markdown file of {profiles_dir.parent}",
+                    key_detail=include_id,
+                )
+            )
+        elif include_id not in seen:
+            seen.add(include_id)
+            over_limit = _over_hook_limit(include_id, path.read_text(encoding="utf-8", errors="replace"))
+            if over_limit is not None:
+                findings.append(over_limit)
+    return findings
+
+
 def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path) -> list[Violation]:
     violations: list[Violation] = []
     ccfg = config.get("cards", {})
@@ -1093,6 +1117,7 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
     ignore_overlap = set(ccfg.get("disjoint_ignore_cards", []))
     file_to_cards: dict[str, list[str]] = {}
     project_cards: list[str] = []
+    seen_includes: set[str] = set()
 
     for rel in docs_files:
         if not match_any_glob(rel, card_globs):
@@ -1106,6 +1131,7 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
         over_limit = _over_hook_limit(rel, text)
         if over_limit is not None:
             violations.append(over_limit)
+        violations.extend(_include_findings(rel, fm, profiles_dir, seen_includes))
         pats = [compile_glob(p) for p in paths]
         matched = [cf for cf in code_files if match_any_glob(cf, pats)]
         if not matched:
@@ -1165,6 +1191,7 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
         over_limit = _over_hook_limit(card_id, text)
         if over_limit is not None:
             violations.append(over_limit)
+        violations.extend(_include_findings(card_id, fm, profiles_dir, seen_includes))
         pats = [compile_glob(p) for p in paths]
         if not any(match_any_glob(cf, pats) for cf in code_files):
             violations.append(

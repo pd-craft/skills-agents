@@ -1,0 +1,28 @@
+# Code rules for every language
+
+A language card brings these to whoever writes the code and gives their form in that language; planning and review read them too. A project's own rule or recorded exception wins over a rule here. The bracket after a rule names its gate, which reports a break by itself once the project has turned it on: a part of the structure check, or "compiler or linter", whose setting is in the language profile's presets. A gate sees only a part of a rule: review checks every rule, with or without a bracket.
+
+An **end** of a flow is where input enters (the boundary) or output leaves (rendering, a port: an API in front of IO, the platform or another system). The **wiring** is the one place that builds implementations and hands them out.
+
+1. **Functional core.** Logic is pure functions over immutable data; every changing input is a parameter, time and random values too. Side effects live only in the kinds made for them. [structure check: pure kind, text gate; compiler or linter]
+   - Side effects sit only at the two ends of a flow. Between the ends there are values only.
+   - Pure code takes values, never a service, and returns values: the result, a text key, the description of an effect. An end performs it.
+   - What pure code needs from outside is read at an end and passed in as a value. A service is handed on only where the value cannot be read ahead: as an explicit parameter down to the end that uses it, never a global, a singleton or a locator.
+2. **One-way data flow.** Event, pure transition, new state, then views and effects. Views and effects never change state; an effect's result comes back as a new event. An app with state keeps it in a store; a request–response service has the same shape per request and needs no store; code without state or effects needs only rule 1.
+3. **No null or undefined in own code, own data types first.** [compiler or linter, or the text gate]
+   - Own data types, state and API signatures hold no nullable type.
+   - Absence and failure are named cases of a type.
+   - No sentinel value stands in for null, except a named one on a hot path where a wrapper would allocate.
+   - A nullable value from a platform or library is converted where it enters.
+   - A UI component may mirror its framework's optional slot or callback parameter.
+4. **Testable at the boundary.** [structure check: required file]
+   - Pure code is tested by input and output, with nothing replaced.
+   - A test replaces only a block's API or a port at an end, by a fake or a mocking library, one way per project. A test that must replace anything else shows a side effect in the wrong place: move it to an end.
+   - A fake that tests share passes the port's contract tests, as the real implementation does.
+   - Integration is tested only at the wiring or in a rig, a named test set-up that wires real implementations.
+5. **User-visible text** comes only from resources, by key; code and data carry keys. Log, trace and developer text is not user-visible. Skipped in a project without UI. [compiler or linter, or the text gate]
+6. **No literal with a meaning in logic.** [compiler or linter]
+   - An implementation constant is named beside its only user.
+   - A tunable reaches a block as a parameter or as the config type of its API, handed over by the wiring. A block never reads the central config place, and never fetches a tunable per event on a hot path.
+7. **A feature switch** is read once at the wiring, which picks the implementation; a block holds no switch. It is tested on and off.
+8. **Trace and measure points** sit at boundaries (event in, state transition, effect start and end, port call), never inside pure code, and cost nothing on a hot path when off.

@@ -631,6 +631,37 @@ class CardLoaderTests(unittest.TestCase):
         kt = self._hook(self._read("sess-prof", self.code / REDUCE), args=self._profile_args())
         self.assertEqual(_card_ids(kt), [card_id("kotlin.md"), card_id("state.md")])
 
+    def test_an_included_file_goes_out_once_before_the_first_card_that_names_it(self) -> None:
+        ts = self.code / "web/src/app/main.ts"
+        _write(ts, "// stub\n")
+        _write(self.tmp / "shared.md", "# Shared\n\nShared rule.\n")
+        including = '---\npaths:\n  - "{glob}"\ninclude: {name}\n---\n# {label}\n\nFixture rule of {label}.\n'
+        _write(self.profiles / "ts/cards/typescript.md", including.format(glob="**/*.ts", name="shared.md", label="typescript"))
+        _write(self.profiles / "kt/cards/lang.md", including.format(glob="**/*.kt", name="shared.md", label="lang"))
+        # Not sent: a path out of the skill dir, another suffix, a missing file
+        _write(self.tmp / "notes.txt", "other suffix\n")
+        odd = '---\npaths:\n  - "**/*.ts"\ninclude:\n  - ../docs-repo/x.md\n  - notes.txt\n  - none.md\n---\n# odd\n'
+        _write(self.profiles / "ts/cards/odd.md", odd)
+        _write(self.docs / "x.md", "outside the skill dir\n")
+        self._set_profiles("ts", "kt")
+
+        res = self._hook(self._read("sess-inc", ts), args=self._profile_args())
+        self.assertEqual(_card_ids(res), ["profile:ts/odd.md", "include:shared.md", "profile:ts/typescript.md"])
+        context = res["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Shared rule.", context)
+        self.assertNotIn("other suffix", context)
+        self.assertNotIn("outside the skill dir", context)
+        records = [json.loads(line) for line in self.log_path.read_text(encoding="utf-8").splitlines()]
+        sent = [odd, "# Shared\n\nShared rule.\n", including.format(glob="**/*.ts", name="shared.md", label="typescript")]
+        self.assertEqual(records[-1]["bytes_injected"], sum(len(text.encode("utf-8")) for text in sent))
+        self.assertEqual(records[-1]["injected"], ["profile:ts/odd.md", "include:shared.md", "profile:ts/typescript.md"])
+        # A second card that names the file, in the same session: the file is not sent again
+        kt = self._hook(self._read("sess-inc", self.code / REDUCE), args=self._profile_args())
+        self.assertEqual(_card_ids(kt), [card_id("kotlin.md"), card_id("state.md"), "profile:kt/lang.md"])
+        # Another agent of the session gets it again
+        sub = self._hook(self._read("sess-inc", ts, agent="agent-1"), args=self._profile_args())
+        self.assertIn("include:shared.md", _card_ids(sub))
+
     def test_same_named_project_card_replaces_the_profile_card(self) -> None:
         ts = self.code / "web/src/app/main.ts"
         _write(ts, "// stub\n")

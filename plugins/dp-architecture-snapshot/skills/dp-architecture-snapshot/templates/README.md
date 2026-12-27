@@ -1,6 +1,6 @@
 # Templates of a project's architecture snapshot
 
-Skeletons that a project's snapshot starts from. What each file holds is `../SKILL.md` § 2; the generic rules are `../conventions.md`, never copied. A `<…>` is filled in, except `<name>` in the digest's Dir column and `(?P<block>` in the config, which stay; a `<!-- fill: … -->` line is deleted when filled.
+Skeletons that a project's snapshot starts from. What each file holds is `../SKILL.md` § 2; the generic rules are `../conventions.md` and `../code-rules.md`, never copied. A `<…>` is filled in, except `<name>` in the digest's Dir column and `(?P<block>` in the config, which stay; a `<!-- fill: … -->` line is deleted when filled.
 
 | Template | Becomes (project file) | Filled by |
 |---|---|---|

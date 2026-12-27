@@ -27,7 +27,7 @@ A fact that can be derived is not described; a rule that can be checked is not l
 | Check config | The checked rules; exemptions, each with its reason | A finding that is still to be fixed |
 | Known list | Findings still to be fixed | Anything intended |
 | Digest (always loaded) | One row per kind: dir, boundary, what it may import; a pointer to the map | Reasons, values, block names |
-| Map | What places new work: rules across kinds; naming and placing rules; what adding a file, a block, a kind or a flow doc takes beyond `conventions.md`; who owns which state and thread, once there is more than one owner; intended exceptions the config cannot express, with reasons; pointers to flows, cards and decisions | An inventory (blocks, files, symbols, state fields), a feature description, plan content, a finding, a value, a rule of `conventions.md` |
+| Map | What places new work: rules across kinds; naming and placing rules; what adding a file, a block, a kind or a flow doc takes beyond `conventions.md`; who owns which state and thread, once there is more than one owner; intended exceptions the config cannot express, with reasons; pointers to flows, cards and decisions | An inventory (blocks, files, symbols, state fields), a feature description, plan content, a finding, a value, a rule of `conventions.md` or `code-rules.md` |
 | Flow (one per end-to-end path) | The hops between blocks and API dirs, the thread of each hop, the failure branches, the measuring points, the flow's budget or the pointer to it | Steps inside one block |
 | Card (one per block or language) | What matters only while editing the files its `paths:` match: contracts, traps, patterns to follow, each with its gate in brackets when it has one | Import rules, values that the project's decisions doc holds |
 
@@ -36,9 +36,9 @@ A fact that can be derived is not described; a rule that can be checked is not l
 - Size: only what is always loaded needs a cap (the digest, a skill's main file). Map, flows and cards get one only when the project sets it. A card must also fit the hook limit (`reference.md` § Card loader).
 
 ## 3. Who reads what
-- **Planning** reads the snapshot (digest, map, `blocks`, the flows it touches), `conventions.md` and the cards of the blocks and languages it touches, since they hold the patterns the coder will follow. It settles which kinds and blocks change, who owns what and where each new file goes, and writes that into the plan, so that implementing decides no structure. How a plan is written stays with the project's planning rules.
-- **Implementing** reads its plan step, the cards of the files it edits, which the loader brings (the block's card, the language's card), and the project's decisions doc for values. `gate` checks the result.
-- **Review** reads the plan, the commits, the digest, the map, `conventions.md` and the cards of the changed files, and checks the commits against them (§ 4).
+- **Planning** reads the snapshot (digest, map, `blocks`, the flows it touches), `conventions.md` (structure), and what the coder will get: `code-rules.md` and the cards of the blocks and languages it touches. It settles which kinds and blocks change, who owns what and where each new file goes, and writes that into the plan, so that implementing decides no structure. How a plan is written stays with the project's planning rules.
+- **Implementing** reads its plan step, what the loader brings for the files it edits (the block's card, the language's card and, named by that card's `include:`, `code-rules.md`), and the project's decisions doc for values. `gate` checks the result.
+- **Review** checks the code against what the coder got (the plan, `code-rules.md`, the cards of the changed files) and the structure against the plan, `conventions.md`, the digest and the map (§ 4). It asks of the coder nothing these do not say.
 - A fact needed only while editing one block goes to that block's card or to the decisions doc, never to the map.
 
 ## 4. Moments
@@ -46,10 +46,10 @@ A fact that can be derived is not described; a rule that can be checked is not l
 | Trigger | Action |
 |---|---|
 | Session starts with "Architecture snapshot not clean: …" | Planning or structure work ahead: run `<check> all` for the details. Other work: go on |
-| Plan or design | 1. `<check> status`. 2. For each stale doc the plan rests on: refresh it (below). 3. Ground the plan in `<check> blocks`, the digest, the map and the flows it touches. 4. Read `conventions.md` of this skill dir and the cards of the blocks and languages the plan touches (a profile's: `profiles/<name>/cards/`). 5. Name in the plan each kind and block that is added, moved or removed, the dir of each new file, and the config and snapshot docs each step changes; a new kind or an exception goes to the project's owner |
+| Plan or design | 1. `<check> status`. 2. For each stale doc the plan rests on: refresh it (below). 3. Ground the plan in `<check> blocks`, the digest, the map and the flows it touches. 4. Read `conventions.md` and `code-rules.md` of this skill dir and the cards of the blocks and languages the plan touches (a profile's: `profiles/<name>/cards/`). 5. Name in the plan each kind and block that is added, moved or removed, the dir of each new file, and the config and snapshot docs each step changes; a new kind or an exception goes to the project's owner |
 | A step adds, moves or removes a file, block, kind or boundary | Its plan names it: follow the plan. It does not: place it by `conventions.md` § 2 to § 4 and the map. Either way the config and the docs that describe it change in the same step; then `<check> all` |
 | Commit | `<check> gate`; commit only on exit 0. It reads the working tree, not the git index |
-| A block of commits or a pull request is reviewed | With its head checked out and clean: 1. `<check> all`. 2. Plan against commits, both ways (`git diff --name-status <base>...<head>`, `<check> blocks`): what the plan names is there, and each file, block, kind, public name and import between blocks that the commits add is one the plan names. 3. The changed code against `conventions.md`, the digest, the map and the cards of the changed files (a profile's: `profiles/<name>/cards/`): every line, also one with a gate (§ 6). 4. Digest, map and flows still hold for what changed: `stale` sees only their watched files. How a finding is written and who fixes it stays with the project's review rules |
+| A block of commits or a pull request is reviewed | With its head checked out and clean: 1. `<check> all`. 2. Plan against commits, both ways (`git diff --name-status <base>...<head>`, `<check> blocks`): what the plan names is there, and each file, block, kind, public name and import between blocks that the commits add is one the plan names. 3. The changed code against `code-rules.md` and the cards of the changed files (a profile's: `profiles/<name>/cards/`), its structure against `conventions.md`, the digest and the map: every line, also one with a gate (§ 6). 4. Digest, map and flows still hold for what changed: `stale` sees only their watched files. How a finding is written and who fixes it stays with the project's review rules |
 | Work closes | `<check> stale`; refresh each doc it names |
 
 **Refresh** a stale doc: read what changed in the watched files since its `checked:` commit, correct the doc and, with the code committed, run `<check> stamp <doc>`. `stale` compares commits: a doc stamped before its code is committed turns stale at that commit. Never stamp a doc that was not compared with the code.
@@ -63,8 +63,8 @@ A fact that can be derived is not described; a rule that can be checked is not l
 - Only `<check> baseline --add` puts findings on the list, in a new list too: only with the owner's yes.
 
 ## 6. One rule, one gate
-- A rule has one gate, the strongest that can hold it (`conventions.md` § 7); the structure check there is this script. Import boundaries are checked here and in no linter.
-- A line of `conventions.md` or of a card ends with its gate in brackets: the gate that reports a break by itself, where the project has turned it on (a preset adopted, a pattern in the config). A gate sees only a part of a rule (imports, file names, single lines), so review (§ 4) checks every line, with or without a bracket.
+- A rule has one gate, the strongest that can hold it (`conventions.md` § 6); the structure check there is this script. Import boundaries are checked here and in no linter.
+- A line of `conventions.md`, of `code-rules.md` or of a card ends with its gate in brackets: the gate that reports a break by itself, where the project has turned it on (a preset adopted, a pattern in the config). A gate sees only a part of a rule (imports, file names, single lines), so review (§ 4) checks every line, with or without a bracket.
 - A plain ban is stated once, with the setting that holds it (a compiler or linter preset, a text pattern of the config). A card repeats it only as the pattern to write instead.
 
 ## 7. The check
@@ -89,7 +89,8 @@ A mode that checks (`deps`, `cover`, `cards`, `text`, `all`, `gate`) exits 1 on 
 
 | File of this skill | Read |
 |---|---|
-| `conventions.md` | When planning, placing and reviewing: the generic structure and code rules. A project never copies them |
+| `conventions.md` | When planning, placing and reviewing: the generic structure rules. A project never copies them |
+| `code-rules.md` | When planning and reviewing; while coding it comes with the language card: the generic code rules. A project never copies them |
 | `reference.md` | Before editing a check config, when a card or the status line did not come, before editing a profile: config keys, card loader, profiles, files of the skill |
 | `profiles/<name>/layout.md` | At set-up and before editing the config of that language: blocks and APIs, traps of the check, the language server |
 | `templates/` | When a snapshot file is created: its skeleton |

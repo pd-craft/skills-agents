@@ -6,4 +6,4 @@
 | `warnings.cmake` | `cmake/warnings.cmake`, included after `project()` | the compiler has no baseline: link `rule_warnings` to one target after the other | run on clang++ 23.1.7 and 21.0.0 and g++ 14.2.0 |
 
 ## Rules held elsewhere
-A rule that no compiler setting and no linter rule holds is not in these files: the text gates are in `language.json` and `layout.md`, and what no gate holds is a line without a bracket in `cards/cpp.md`. With gcc or a clang before 20 the hot-path rule has no gate.
+A rule that no compiler setting and no linter rule holds is not in these files: the text gates are in `language.json` and `layout.md`, and what no gate holds is a line without a bracket in `code-rules.md` or `cards/cpp.md`. With gcc or a clang before 20 the hot-path rule has no gate.

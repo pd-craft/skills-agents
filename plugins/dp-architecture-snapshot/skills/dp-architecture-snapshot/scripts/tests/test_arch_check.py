@@ -940,6 +940,32 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rc, data, err = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(profiles)))
         self.assertEqual((rc, data["violations"]), (0, []), msg=err)
 
+    def test_an_include_that_is_no_markdown_file_of_the_skill_dir_is_a_finding(self) -> None:
+        profiles = self._profiles(["ts"])
+        write(profiles.parent / "shared.md", "# Shared\n")
+        write(profiles.parent / "notes.txt", "notes\n")
+        write(
+            profiles / "ts/cards/lang.md",
+            '---\npaths:\n  - "**/*.kt"\ninclude:\n  - shared.md\n  - missing.md\n  - notes.txt\n  - ts/cards/lang.md\n---\n# Lang\n',
+        )
+        rc, data, err = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(profiles)))
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual(
+            [(v["rule"], v["file"], v["detail"].split(":", 2)[1]) for v in data["violations"]],
+            [("unknown-include", "profile:ts/lang.md", name) for name in ("missing.md", "notes.txt", "ts/cards/lang.md")],
+        )
+
+    def test_an_included_file_over_the_hook_limit_is_one_finding_for_all_its_cards(self) -> None:
+        profiles = self._profiles(["ts"])
+        include = "include:shared.md"
+        text = "# Shared\nx"
+        write(profiles.parent / "shared.md", text + "x" * (LIMIT + 1 - len(card_portion(include, text))))
+        for name in ("a.md", "b.md"):
+            write(profiles / "ts/cards" / name, '---\npaths:\n  - "**/*.kt"\ninclude: shared.md\n---\n# Card\n')
+        rc, data, err = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(profiles)))
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual([(v["rule"], v["file"]) for v in data["violations"]], [("card-over-hook-limit", include)])
+
     def test_a_known_hook_limit_finding_stays_known_when_the_card_grows(self) -> None:
         self._enable_baseline()
         self._hook_limit_config()

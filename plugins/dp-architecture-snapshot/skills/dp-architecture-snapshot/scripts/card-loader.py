@@ -7,7 +7,8 @@ globs match, the card's text is added to the session as context. The cards are t
 arch-check.json` in `CLAUDE_PROJECT_DIR`, unless `--config` or the environment names another:
 `DP_ARCHITECTURE_SNAPSHOT_CONFIG`, absolute or relative to `CLAUDE_PROJECT_DIR`), plus the
 profile cards of its `profiles` list (`profiles/<name>/cards/*.md` of this
-skill); a project card of the same file name replaces a profile card. The globs are relative to the
+skill); a project card of the same file name replaces a profile card. A card's `include:` names
+Markdown files of this skill's dir (`code-rules.md`) that go out once, before the card. The globs are relative to the
 code repo's configured dir. A file counts when it is in that dir of any checkout with the code
 repo's git common dir, so every worktree counts and docs and code may be one repo; when the code
 repo is no git repository, a file under its dir counts. Any other file gets nothing.
@@ -46,6 +47,7 @@ from arch_common import (
     DEFAULT_PROFILES_DIR,
     HOOK_CONTEXT_LIMIT_CHARS,
     STATUS_LINE_PREFIX,
+    card_includes,
     card_portion,
     child_env,
     compile_glob,
@@ -85,6 +87,7 @@ class Card:
     card_id: str  # docs-repo-relative path, the key for the dedup state and the context header
     patterns: list[re.Pattern[str]]
     text: str
+    includes: list[tuple[str, Path]]  # (id, file) of what the card's `include:` names
 
 
 # ---------------------------------------------------------------------------
@@ -137,10 +140,14 @@ def _literal_base(docs_root: Path, glob: str) -> Path:
     return docs_root.joinpath(*parts)
 
 
-def _make_card(card_id: str, text: str) -> Card | None:
+def _make_card(card_id: str, text: str, profiles_dir: Path) -> Card | None:
     """The card, or None when it names no paths: such a card is never injected by path."""
-    paths = front_matter_list(parse_frontmatter(text), "paths")
-    return Card(card_id, [compile_glob(g) for g in paths], text) if paths else None
+    fm = parse_frontmatter(text)
+    paths = front_matter_list(fm, "paths")
+    if not paths:
+        return None
+    includes = [(include_id, path) for include_id, path in card_includes(fm, profiles_dir) if path is not None]
+    return Card(card_id, [compile_glob(g) for g in paths], text, includes)
 
 
 def load_cards(setup: Setup, profiles_dir: Path) -> list[Card]:
@@ -153,11 +160,11 @@ def load_cards(setup: Setup, profiles_dir: Path) -> list[Card]:
                 card_ids.add(rel)
     cards: list[Card] = []
     for card_id in sorted(card_ids):
-        card = _make_card(card_id, (setup.docs_root / card_id).read_text(encoding="utf-8"))
+        card = _make_card(card_id, (setup.docs_root / card_id).read_text(encoding="utf-8"), profiles_dir)
         if card is not None:
             cards.append(card)
     for card_id, path in profile_cards(profiles_dir, setup.profiles, card_ids):
-        card = _make_card(card_id, path.read_text(encoding="utf-8"))
+        card = _make_card(card_id, path.read_text(encoding="utf-8"), profiles_dir)
         if card is not None:
             cards.append(card)
     return cards
@@ -396,9 +403,14 @@ def handle_payload(
         return None
 
     matched_ids = [card.card_id for card in matched]
-    portions = [(card.card_id, card_portion(card.card_id, card.text)) for card in matched]
+    texts: dict[str, str] = {}  # in sending order: an included file before the first card that names it
+    for card in matched:
+        for include_id, path in card.includes:
+            if include_id not in texts:
+                texts[include_id] = path.read_text(encoding="utf-8")
+        texts[card.card_id] = card.text
+    portions = [(item_id, card_portion(item_id, text)) for item_id, text in texts.items()]
     injected_ids = claim_cards(state_dir, session_id, agent_id, portions)
-    to_inject = [card for card in matched if card.card_id in injected_ids]
 
     if log_path is not None:
         append_log(
@@ -413,11 +425,11 @@ def handle_payload(
                 "repo_rel": repo_rel,
                 "matched": matched_ids,
                 "injected": injected_ids,
-                "bytes_injected": sum(len(card.text.encode("utf-8")) for card in to_inject),
+                "bytes_injected": sum(len(texts[item_id].encode("utf-8")) for item_id in injected_ids),
             },
         )
 
-    if not to_inject:
+    if not injected_ids:
         return None
     additional = CARD_SEPARATOR.join(portion for card_id, portion in portions if card_id in injected_ids)
     return {

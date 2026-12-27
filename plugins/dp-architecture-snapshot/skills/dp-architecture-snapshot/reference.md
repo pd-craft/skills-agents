@@ -29,7 +29,8 @@ The header of `<S>/arch-check.py` is the one home of the config keys, their synt
 | `PreCompact` | Forgets what was sent |
 
 - Order: project cards, then profile cards. A project card replaces a profile card of the same file name.
-- One hook call sends at most `HOOK_CONTEXT_LIMIT_CHARS` characters (`<S>/arch_common.py`). Cards that do not fit go out with the next matching call; a card longer than the limit is never sent, and `cards` reports it. So keep a card well under the limit, and split a long one by path.
+- A card's `include:` names Markdown files of this skill's dir (`code-rules.md`): each goes out once per session and agent, before the first card that names it. A project card that replaces a language card names `code-rules.md` to keep the generic code rules, or leaves it out and states its own.
+- One hook call sends at most `HOOK_CONTEXT_LIMIT_CHARS` characters (`<S>/arch_common.py`). Cards that do not fit go out with the next matching call; a card or an included file longer than the limit is never sent, and `cards` reports it. So keep a card well under the limit, and split a long one by path.
 - A hook failure is one line on stderr and no card: after an expected card did not come, read it by hand.
 - No card and no status line in any session: the plugin is not loaded, and Claude Code does not say so. Either the host does not know the marketplace (`claude plugin marketplace list --json` lacks `dp-skills`: `README.md` § Install of the common repo), or the session did not start in the dir whose settings enable the plugin.
 - What was sent is kept in the plugin's data dir, one small file per session and agent; files of old sessions stay and may be deleted.
@@ -37,13 +38,14 @@ The header of `<S>/arch-check.py` is the one home of the config keys, their synt
 ## Languages and profiles
 - The check and the loader know no language. A language is a `languages` entry in the config, plus the cards of the profiles the config names.
 - A profile (`profiles/<name>/`; shipped: `kotlin`, `cpp`, `typescript`) is the place for the language's config entry (`language.json`), `layout.md` (how a block and its API are written, known traps, the language server and the command that proves it answers), a rule card, and compiler and linter presets.
-- A profile's card holds the language form of the code rules of `conventions.md` § 5 and § 6, and nothing else. Any other language rule enters a profile only when it names no project noun, has a recorded reason, a second project has used it, and the owner said yes to it.
+- A profile's card holds the language form of the rules of `code-rules.md`, which it includes, and nothing else: a line without a keyword, type, idiom or tool of the language only repeats a rule and is deleted. Any other language rule enters a profile only when it names no project noun, has a recorded reason, a second project has used it, and the owner said yes to it.
 
 ## Files of this skill
 
 | Path | Holds |
 |---|---|
-| `conventions.md` | The generic structure and code rules |
+| `conventions.md` | The generic structure rules, read for planning and review |
+| `code-rules.md` | The generic code rules, included by the language cards |
 | `scripts/` | The check, the card loader, what they share, and their tests (`python3 -m unittest discover -s <S>/tests`) |
 | `templates/` | Skeletons of the snapshot files (`templates/README.md`) |
 | `profiles/<name>/` | § Languages and profiles |

@@ -220,6 +220,22 @@ CARD_SEPARATOR = "\n\n"
 STATUS_LINE_PREFIX = "arch: "
 
 
+INCLUDE_ID_PREFIX = "include:"
+
+
+def card_includes(fm: dict[str, Any], profiles_dir: Path) -> list[tuple[str, Path | None]]:
+    """(id, path) of the files a card's `include:` names, sent once before the card: Markdown files of this skill's dir.
+
+    The path is None for a name that is no such file (a path, another suffix, a missing file).
+    """
+    found: list[tuple[str, Path | None]] = []
+    for name in front_matter_list(fm, "include"):
+        path = profiles_dir.parent / name
+        plain = Path(name).name == name and name.endswith(".md") and path.is_file()
+        found.append((INCLUDE_ID_PREFIX + name, path if plain else None))
+    return found
+
+
 def card_portion(card_id: str, text: str) -> str:
     """One card as the loader's hook sends it: its id header, then its text stripped."""
     return f"<!-- card: {card_id} -->\n{text.strip()}"
