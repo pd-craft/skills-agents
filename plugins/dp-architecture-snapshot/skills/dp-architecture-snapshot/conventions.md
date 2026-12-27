@@ -21,6 +21,7 @@ Read when planning, when placing something a plan did not, and at review; a code
 11. An API states what a signature cannot show, one line each and only where it matters: thread, call order, who owns or frees what, what a failure leaves behind.
 12. An API takes the smallest form that holds: one interface file is enough. An effect's API is the least that its starter and its event receiver need.
 13. On a hot path an API passes primitives or existing objects: the boundary allocates nothing.
+14. Only a block's API is visible outside it: the type that implements an API is private to its file and leaves the block through one function whose return type is the API. The block's other files take the narrowest visibility the language has. [compiler]
 
 ## 2. Placing: what a thing does decides its kind
 

@@ -4,7 +4,7 @@ Read at set-up and before editing the check config. Patterns for writing the cod
 
 ## Block and API
 - A block is a package below `<root package>`; its path is its dir (`services.player` is `services/player/`). The API is the sub-package `api`, the implementation the sub-package `impl`.
-- `api` holds the interface and the immutable types in its signatures. `impl` holds `internal` classes.
+- `api` holds the interface and the immutable types in its signatures. `impl` holds the implementation: its class is `private` in its file, behind a public factory function; its other files are `internal` (`conventions.md` § 1 rule 14).
 - `internal` ends at the Gradle module, not at the block. With several blocks in one module only the structure check separates them; the composition root must then be in the same module, or `impl` offers a public factory function.
 - Kinds come from the path of a file (`globs`, `block_regex`), imports are resolved by package (resolver `package`). Both agree only while package and dir match: linter rule, detekt `InvalidPackageDeclaration`.
 - `<root path>` below is `<root package>` with `/` for `.`.
@@ -59,7 +59,7 @@ No other kind may import `app`, so a block gets its tunables only through its co
 ```kotlin
 data class PlayerConfig(val retryLimit: Int, val timeout: Duration)        // services/player/api
 object Tunables { val player = PlayerConfig(retryLimit = 3, timeout = 5.seconds) }   // app/config
-val player: Player = DefaultPlayer(Tunables.player, clock)                 // app/Wiring.kt
+val player: Player = defaultPlayer(Tunables.player, clock)                 // app/Wiring.kt
 ```
 
 ## Traps of the structure check

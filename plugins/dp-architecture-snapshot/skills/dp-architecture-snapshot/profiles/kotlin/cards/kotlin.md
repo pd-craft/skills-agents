@@ -20,8 +20,8 @@ The Kotlin form of the rules in `code-rules.md`, sent with this card; a line her
 - A class that starts coroutines takes its dispatcher and its `CoroutineScope` as parameters; the wiring cancels the scope. [linter]
 
 **Boundary and tests** (design)
-- An implementation is `internal`.
-- A fake is a plain class `Fake<Api>`, a mock is `mockk<Player>()`: never of an `internal` type. `mockkStatic`, `mockkObject`, `mockkConstructor` and Mockito's `mockStatic` and `mockConstruction` reach any code: rule 4 holds for them too.
+- The class that implements an API is `private` in its file, beside `fun defaultPlayer(…): Player = DefaultPlayer(…)`; the block's other files are `internal`. [compiler]
+- A fake is a plain class `Fake<Api>`, a mock is `mockk<Player>()`: never of an implementation. `mockkStatic`, `mockkObject`, `mockkConstructor` and Mockito's `mockStatic` and `mockConstruction` reach any code: rule 4 holds for them too.
 - The contract tests of a shared fake (rule 4) are an abstract class with `abstract fun create()`, and one subclass each for the fake and the real implementation; coroutines run in `runTest`.
 
 **Text and constants** (code conventions)

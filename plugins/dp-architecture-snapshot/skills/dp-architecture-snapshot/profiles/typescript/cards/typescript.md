@@ -24,6 +24,7 @@ The TypeScript form of the rules in `code-rules.md`, sent with this card; a line
 
 **Boundary and tests** (design)
 - A block's API is its `api/index.ts`, which names each export. [linter]
+- The class that implements an API is not exported; its module exports `createPlayer(…): Player`. [compiler]
 - A fake is a function `fakePlayer(): Player`, passed to the factory. `vi.mock`, `jest.mock`, `mock.module` and `vi.stubGlobal` reach any code: rule 4 holds for them too.
 - The contract tests of a shared fake (rule 4) are a function `playerContract(create)` that the tests of the fake and of the real implementation call.
 

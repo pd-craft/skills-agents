@@ -26,6 +26,7 @@ The C++ form of the rules in `code-rules.md`, sent with this card; a line here a
 
 **Boundary and tests** (design)
 - An abstract class exists only in a block's API; elsewhere call the function or type directly. [text gate]
+- The class that implements an API sits in the unnamed namespace of its `.cpp`; the block's header declares `std::unique_ptr<Player> make_player(…)`. [compiler]
 - A fake is a plain class that implements the API in memory, a mock uses `MOCK_METHOD`. A second definition at link time, `-Wl,--wrap` and a macro that renames a call reach any code: rule 4 holds for them too.
 - The contract tests of a shared fake (rule 4) are one suite parameterised by a factory, run for the fake and the real implementation.
 

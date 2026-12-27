@@ -4,7 +4,7 @@ Read at set-up and before editing the check config. Patterns for writing the cod
 
 ## Block and API
 - A block is a dir. Its API is the headers in `api/`; its implementation is all of `impl/`, headers included.
-- `api/` holds value types and, for a block with state or side effects, one abstract class with a virtual destructor. `impl/` holds the class that implements it and a factory function, which only the wiring includes.
+- `api/` holds value types and, for a block with state or side effects, one abstract class with a virtual destructor. `impl/` holds the class that implements it, private to its `.cpp`, and a factory function, which only the wiring includes.
 - Private members of a class in an API header expose their types and includes: use the abstract class, or hold a `std::unique_ptr` to a type defined in the `.cpp`.
 - All blocks share one include root, `src`, and every include is written from it: `#include "services/player/api/player.h"`. The dir in the path is what the resolver `include` and `globs` read. `include_roots` is `["src", "tests"]`, and `<own top dirs>` in `forbidden_patterns` becomes `app|domain|effects|services|state`.
 - A shared library also hides its symbols: compiler setting `-fvisibility=hidden`, with an export macro on the API only.
