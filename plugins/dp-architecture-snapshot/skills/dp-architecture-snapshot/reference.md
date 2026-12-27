@@ -8,7 +8,7 @@ The header of `<S>/arch-check.py` is the one home of the config keys, their synt
 | Keys | Purpose |
 |---|---|
 | `repos`, `languages` | Where code and docs are; how files and imports of a language are recognised; what counts as impure |
-| `kinds` | The structure rules, one entry per kind. `required_globs` is an opt-in for any file each block must hold, never a test or fake by default |
+| `kinds` | The structure rules, one entry per kind. `required_globs` names files each block must hold: by default none but the API's entry file where the language has one (`typescript`: `api/index.ts`). A project may add any file; a test or fake is there only when the project adds it |
 | `forbidden_patterns` (of a language or a kind) | Text no source line may hold. `"lint": true` marks a code convention (`SKILL.md` § 6): mode `lint` finds it, not `text`. Known findings are kept by mode, so marking a pattern later turns its known entries into fixed ones and its findings into new ones: `baseline --add` |
 | `exemptions` | Intended exceptions by file, with reasons |
 | `cards` | Where cards are, which docs are watched, size caps |

@@ -2,7 +2,7 @@
 @<digest file, relative to this file>
 - The architecture snapshot is `<digest file>` (always loaded) with `<map file>`, the flow docs in `<flows dir>/` and the rule cards in `<cards dir>/`; its check config is `<config file>`.
 - Load skill `dp-architecture-snapshot:dp-architecture-snapshot` before planning or designing against the architecture, before a step that adds, moves or removes a file, block, kind or boundary that its plan does not name, before reviewing a block of commits or a pull request, and before editing a snapshot doc, a rule card or the check config.
-- Workflow, one row per moment; the home holds the detail:
+- Workflow, one row per moment; the home holds the detail (a moment the project does not have: delete its row; no home file: "this file"):
 
   | Moment | Who | What runs | Home |
   |---|---|---|---|

@@ -64,7 +64,7 @@ Trigger: a proposal. One numbered batch, each with a recommended answer; wait.
 
 1. Kinds: names, dirs, `may_import_kinds`, which are `pure`, which wire implementations.
 2. Exemptions, each with its reason.
-3. Presets to adopt now, each with the way existing code adopts it (`presets/README.md`).
+3. Presets and lint patterns to adopt now, each with the way existing code adopts it (`presets/README.md`; a lint pattern: the known list).
 4. `gates`: the project's compile, lint and test commands, in that order.
 5. Where the gate runs: commit hook, CI, or both. CI: how the runner gets the common repo.
 6. Whether this run may commit its files.
@@ -75,7 +75,7 @@ Trigger: the answers. Create only `missing` items, in this order; copy with `cp 
 | # | Item | From | `ok` when |
 |---|---|---|---|
 | 1 | Known list | a file holding `[]` | it is a JSON list |
-| 2 | Check config | `templates/arch-check.json` | `<check> blocks` exits 0; each `languages` entry equals its `language.json` but for filled placeholders and the owner's additions |
+| 2 | Check config | `templates/arch-check.json` | `<check> blocks` exits 0; each `languages` entry equals its `language.json` but for filled placeholders and the owner's additions and removals |
 | 3 | Dirs and central config place (greenfield) | `layout.md` | the config place exists |
 | 4 | Digest | `templates/digest.md` | one row per kind of the config, under the size cap |
 | 5 | Map | `templates/map.md` | its front matter has a real `watch:` (`checked:` is set in Phase 6, step 5) |
