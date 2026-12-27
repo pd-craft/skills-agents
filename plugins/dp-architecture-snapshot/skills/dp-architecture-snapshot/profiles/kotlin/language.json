@@ -37,7 +37,7 @@
       "lint": true
     },
     {
-      "pattern": "^(?!\\s*/?\\*)(?!.*\\bfun equals\\()(?:(?!//).)*?[\\w>)]\\?(?=\\s*(?:[,)=>{;]|->|//|by\\b|get\\b|$))",
+      "pattern": "^(?!\\s*/?\\*)(?!.*\\bfun equals\\()(?!\\s+(?:val|var)\\s+\\w+\\s*:\\s*[^=]+\\?\\s*=\\s*null\\s*(?://.*)?$)(?:(?!//).)*?[\\w>)]\\?(?=\\s*(?:[,)=>{;]|->|//|by\\b|get\\b|$))",
       "message": "a nullable type: make absence a case of a sealed type",
       "in": ["api", "pure"],
       "lint": true

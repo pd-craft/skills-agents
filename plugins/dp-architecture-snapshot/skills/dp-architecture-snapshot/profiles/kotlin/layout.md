@@ -74,6 +74,7 @@ val player: Player = defaultPlayer(Tunables.player, clock)                 // ap
 | Generated code under `build/` is excluded, so an import of it resolves to nothing | List its package in `virtual_packages` |
 | A clock, sleep or print call needs no impure import: `System.currentTimeMillis()`, `Thread.sleep()`, `println()`, `kotlin.time.Clock.System.now()` written in full | Linter rule, detekt `ForbiddenMethodCall` (preset) |
 | `Instant.now()` and `LocalDate.now()` need only the import of a value type, which a pure kind may have | No gate: review |
+| The nullable pattern does not report a class-body property initialised to `null` (`    val x: Foo? = null`): it cannot tell it from a local | No gate: review; make absence a sealed case |
 
 ## Language server
 - JetBrains `kotlin-lsp`; set-up as a Claude Code plugin, start check and blind spots: skill `dp-kotlin-lsp`.

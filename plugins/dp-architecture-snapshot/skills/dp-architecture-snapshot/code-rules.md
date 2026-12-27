@@ -35,6 +35,7 @@ Their gates hold these, never review. What no gate reports, a whole rule or the 
 
 **3. No null or undefined in own code, own data types first.** [compiler, linter or lint]
    - Own data types, state and API signatures hold no nullable type.
+   - A local value inside a function may be null: it does not leave the function.
    - Absence and failure are named cases of a type.
    - No sentinel value (`-1`, an empty text) stands in for null or absence, except a named one on a hot path where a wrapper would allocate.
    - A nullable value from a platform or library is converted to a named case where it enters.
