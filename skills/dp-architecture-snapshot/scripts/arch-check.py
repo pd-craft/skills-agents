@@ -434,14 +434,16 @@ def _resolve_path_import(
         if not prefixes:
             return None
         prefix = max(prefixes, key=len)
-        base = posixpath.join(aliases[prefix], raw_imp[len(prefix):])
+        # The rest is relative to the alias dir, also when the prefix was written without its trailing slash
+        base = posixpath.join(aliases[prefix], raw_imp[len(prefix):].lstrip("/"))
     base = posixpath.normpath(base)
     if base == ".." or base.startswith(("../", "/")):
         return None
     exts: list[str] = lcfg.get("extensions", [])
     candidates = [base] + [base + ext for ext in exts]
     for name in lcfg.get("index_names", []):
-        candidates += [posixpath.join(base, name) + ext for ext in exts]
+        # normpath: joined to the repo root, ".", the name would read "./index"
+        candidates += [posixpath.normpath(posixpath.join(base, name)) + ext for ext in exts]
     for cand in candidates:
         if cand in ridx:
             return ridx[cand]

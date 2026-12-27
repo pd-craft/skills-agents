@@ -1223,6 +1223,27 @@ class PathResolverFixtureTests(unittest.TestCase):
         self.assertEqual(self._edges()["app"], ["alpha", "beta"])
 
 
+    def test_alias_and_its_dir_work_with_and_without_a_trailing_slash(self) -> None:
+        write(self.code / "src/app/main.ts", "import { util } from '@/shared/util';\nexport const app = util;\n")
+        for aliases in ({"@/": "src/"}, {"@/": "src"}, {"@": "src"}, {"@": "src/"}, {"@/shared": "src/shared"}):
+            with self.subTest(aliases=aliases):
+                cfg = self._ts_config()
+                cfg["languages"]["typescript"]["aliases"] = aliases
+                self._write_config(cfg)
+                self.assertEqual(self._edges()["app"], ["shared"])
+
+    def test_import_of_the_repo_roots_index_file_resolves(self) -> None:
+        cfg = self._ts_config()
+        cfg["kinds"].append({"name": "root", "repo": "code", "language": "typescript", "globs": ["*.ts"]})
+        cfg["languages"]["typescript"]["aliases"]["~"] = "."
+        self._write_config(cfg)
+        write(self.code / "index.ts", "export const root = 1;\n")
+        for raw in ("../..", "../../", "../../index", "~"):
+            with self.subTest(raw=raw):
+                write(self.code / "src/app/main.ts", f"import {{ root }} from '{raw}';\nexport const app = root;\n")
+                self.assertEqual(self._edges()["app"], ["root"])
+
+
 class ScriptLoadTests(unittest.TestCase):
     """The script started isolated, loaded by file path, or through a symlink still imports arch_common."""
 
