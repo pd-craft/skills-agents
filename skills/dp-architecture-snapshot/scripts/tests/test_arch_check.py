@@ -293,14 +293,10 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(data["violations"], [])
 
     def test_cross_block_import_past_api_dir_fails(self) -> None:
-        write(
-            self.code / "core/src/commonMain/kotlin/com/example/services/beta/api/BetaApi.kt",
-            "package com.example.services.beta.api\nimport com.example.services.alpha.impl.AlphaImpl\ninterface BetaApi\n",
-        )
+        self._add_deps_finding()
         rc, data, _ = run_cli(self.config_path, "deps")
         self.assertEqual(rc, 1)
-        rules = [v["rule"] for v in data["violations"]]
-        self.assertIn("api-boundary", rules)
+        self.assertEqual([v["rule"] for v in data["violations"]], ["api-boundary"])
 
     def test_direction_break_and_peer_screen_fail(self) -> None:
         write(
@@ -313,9 +309,13 @@ class ArchCheckFixtureTests(unittest.TestCase):
         )
         rc, data, _ = run_cli(self.config_path, "deps")
         self.assertEqual(rc, 1)
-        dir_files = {v["file"] for v in data["violations"] if v["rule"] == "direction"}
-        self.assertIn("core/src/commonMain/kotlin/com/example/domain/math/Mode.kt", dir_files)
-        self.assertIn("ui/src/commonMain/kotlin/com/example/ui/settings/SettingsScreen.kt", dir_files)
+        details = {v["file"]: v["detail"] for v in data["violations"] if v["rule"] == "direction"}
+        self.assertEqual(details, {
+            "core/src/commonMain/kotlin/com/example/domain/math/Mode.kt":
+                "kind 'domain' (domain/math) may not import kind 'service_api' (services/alpha) via 'com.example.services.alpha.api.AlphaApi'",
+            "ui/src/commonMain/kotlin/com/example/ui/settings/SettingsScreen.kt":
+                "kind 'ui_screen' (ui/settings) may not import peer block 'ui/home' via 'com.example.ui.home.HomeScreen'",
+        })
 
     def test_cycle_fails(self) -> None:
         write(
@@ -324,7 +324,10 @@ class ArchCheckFixtureTests(unittest.TestCase):
         )
         rc, data, _ = run_cli(self.config_path, "deps")
         self.assertEqual(rc, 1)
-        self.assertTrue(any(v["rule"] == "cycle" for v in data["violations"]))
+        self.assertEqual(
+            [(v["rule"], v["file"]) for v in data["violations"]],
+            [("cycle", "services/alpha -> services/beta -> services/alpha")],
+        )
 
     def test_forbidden_headers_and_imports_fail(self) -> None:
         # <jni.h> outside native/jni/
@@ -338,11 +341,12 @@ class ArchCheckFixtureTests(unittest.TestCase):
         )
         rc, data, _ = run_cli(self.config_path, "deps")
         self.assertEqual(rc, 1)
-        forb = [(v["file"], v["detail"]) for v in data["violations"] if v["rule"] == "forbidden-import"]
-        files = {f for f, _ in forb}
-        self.assertIn("native/core/engine.cpp", files)
-        self.assertIn("native/dsp/kernel.h", files)
-        self.assertIn("core/src/commonMain/kotlin/com/example/domain/math/Mode.kt", files)
+        self.assertEqual(sorted(v["file"] for v in data["violations"] if v["rule"] == "forbidden-import"), [
+            "core/src/commonMain/kotlin/com/example/domain/math/Mode.kt",
+            "native/core/engine.cpp",
+            "native/dsp/kernel.h",
+            "native/dsp/kernel.h",
+        ])
 
     def _api_imports_impl(self) -> list[dict]:
         _, data, _ = run_cli(self.config_path, "deps")
@@ -436,8 +440,12 @@ class ArchCheckFixtureTests(unittest.TestCase):
 
         rc, data, _ = run_cli(self.config_path, "cards")
         self.assertEqual(rc, 1)
-        rules = {v["rule"] for v in data["violations"]}
-        self.assertEqual(rules, {"overlapping-cards", "empty-card", "size-cap", "dangling-symlink"})
+        self.assertEqual(sorted((v["rule"], v["file"]) for v in data["violations"]), [
+            ("dangling-symlink", ".claude/rules/broken.md"),
+            ("empty-card", "docs/architecture/cards/ghost.md"),
+            ("overlapping-cards", "docs/architecture/cards/ui-extra.md <-> docs/architecture/cards/ui.md"),
+            ("size-cap", "docs/architecture/digest.md"),
+        ])
 
     def test_inline_paths_list_keeps_a_comma_inside_braces_or_quotes(self) -> None:
         for value in ('["ui/{theme,src}/**"]', "[ui/{theme,src}/**]", '["no/file,here", "ui/{theme,src}/**"]', "[no/file, 'ui/**']"):
@@ -502,7 +510,12 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(data["stale"], [])
 
-        # Modify watched file and commit
+        # A change outside the watch globs does not make the doc stale
+        write(self.code / "native/dsp/kernel.h", "#pragma once\n")
+        self._git_commit_code("change an unwatched file")
+        rc, data, _ = run_cli(self.config_path, "stale")
+        self.assertEqual((rc, data["stale"]), (0, []))
+
         write(self.code / "native/api/native.h", "#pragma once\n#include <stdint.h>\nint version(void);\n")
         self._git_commit_code("bump api")
 
@@ -741,8 +754,8 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rc, data, _ = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(self.root / "host-b")))
         self.assertEqual((rc, data["violations"], data["suppressed"]), (0, [], 3))
 
-        # The cap is met: that key is reported as fixed
-        write(digest, "short\n")
+        # The cap is just met: that key is reported as fixed
+        write(digest, "x" * 128)
         rc2, data2, _ = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(self.root / "host-b")))
         self.assertEqual((rc2, [(v["rule"], v["file"]) for v in data2["violations"]]), (1, [("fixed", "docs/architecture/digest.md")]))
 
@@ -783,12 +796,13 @@ class ArchCheckFixtureTests(unittest.TestCase):
         # An LF doc with plain front matter; a CRLF doc with extra keys and a comment line
         plain = self.docs / "docs/architecture/system.md"
         crlf = self.docs / "docs/architecture/flows/note.md"
-        plain_text = f"---\nchecked: {base}\nwatch:\n  - \"native/api/**\"\n---\n# System\n"
+        plain_text = f"---\nchecked: {base}\nwatch:\n  - \"native/api/**\"\n---\n# System\nchecked: by hand\n"
         crlf_text = (
             f"---\r\nchecked: {base}\r\nwatch:\r\n  - \"native/api/**\"\r\n"
             "owner: docs\r\n# a comment line\r\ntags: [a, b]\r\n---\r\n# Note flow\r\n"
         )
         plain.write_bytes(plain_text.encode("utf-8"))
+        plain.chmod(0o600)
         crlf.parent.mkdir(parents=True, exist_ok=True)
         crlf.write_bytes(crlf_text.encode("utf-8"))
         rc, data, _ = run_cli(self.config_path, "stale")
@@ -814,6 +828,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
             plain.read_bytes(),
             plain_text.replace(f"checked: {base}\n", f"checked: {head}\n").encode("utf-8"),
         )
+        self.assertEqual(plain.stat().st_mode & 0o777, 0o600)
         self.assertEqual(
             crlf.read_bytes(),
             crlf_text.replace(f"checked: {base}\r\n", f"checked: {head}\r\n").encode("utf-8"),
@@ -859,8 +874,9 @@ class ArchCheckFixtureTests(unittest.TestCase):
 
     def test_stamp_whose_git_call_fails_exits_two_and_writes_nothing(self) -> None:
         self._configure(["docs/architecture/system.md"])
+        self._git_commit_code("base")
         system = self.docs / "docs/architecture/system.md"
-        # `repo:` names the docs repo, which is no git repo: git rev-parse fails
+        # `repo:` names the docs repo, which is no git repo (the default target, the code repo, is one)
         write(system, "---\nchecked: abc1234\nrepo: docs\nwatch:\n  - \"native/api/**\"\n---\n# System\n")
         before = system.read_bytes()
         rc, out, err = run_cli(
@@ -1072,7 +1088,6 @@ class ArchCheckFixtureTests(unittest.TestCase):
         )
 
     def test_exemption_without_a_reason_is_one_deps_finding_and_one_with_a_reason_is_none(self) -> None:
-        entry = {"glob": "**/AllocRigTests.kt", "can_wire_impl": True, "may_import_kinds": ["service_impl"]}
         cases = {
             "missing": {},
             "empty": {"reason": ""},
@@ -1082,16 +1097,13 @@ class ArchCheckFixtureTests(unittest.TestCase):
         }
         for name, extra in cases.items():
             with self.subTest(reason=name):
-                cfg = self._base_config()  # the glob matches no file of the clean fixture
-                cfg["exemptions"] = [{**entry, **extra}]
+                cfg = self._base_config()
+                cfg["exemptions"].append({"glob": "**/NoSuchFile.kt", **extra})  # an entry is checked also when it matches no file
                 write(self.config_path, json.dumps(cfg))
                 rc, data, err = run_cli(self.config_path, "deps")
-                self.assertIn(rc, (0, 1), msg=err)
-                found = [(v["mode"], v["file"], v["detail"]) for v in data["violations"] if v["rule"] == "exemption-without-reason"]
-                expected = [] if name == "given" else [
-                    ("deps", "**/AllocRigTests.kt", "exemption has no reason: an intended exception says why"),
-                ]
-                self.assertEqual(found, expected)
+                found = [(v["mode"], v["rule"], v["file"]) for v in data["violations"]]
+                expected = (0, []) if name == "given" else (1, [("deps", "exemption-without-reason", "**/NoSuchFile.kt")])
+                self.assertEqual((rc, found), expected, msg=err)
 
     def test_status_json_counts_known_findings_under_known_and_has_no_accepted_key(self) -> None:
         self._configure(["docs/architecture/system.md"], baseline=True)
