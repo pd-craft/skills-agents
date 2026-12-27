@@ -22,7 +22,7 @@ The Kotlin form of `conventions.md` § 5 and § 6.
 
 **Functional core and flow**
 - A pure function takes values (`now: Instant`, `roll: Int`), not a `Clock`, `Random` or `Flow`; a class with effects takes those in its constructor. Gate: structure check: pure kind
-- The pure-kind check does not see `kotlin.time.Clock.System.now()`, nor calls that need no import: `System.nanoTime()`, `System.currentTimeMillis()`, `Thread.sleep()`, `println()`. Gate: linter rule, detekt `ForbiddenMethodCall`
+- The pure-kind check does not see `kotlin.time.Clock.System.now()` written in full, nor calls that need no import: `System.nanoTime()`, `System.currentTimeMillis()`, `Thread.sleep()`, `println()`. Gate: linter rule, detekt `ForbiddenMethodCall`
 - The transition is a top-level `fun reduce(state: State, event: Event): State` over a sealed `Event`. `MutableStateFlow.update { }` may run its lambda twice: call only `reduce` in it. Gate: none
 - A class that starts coroutines takes its dispatcher as a parameter. Gate: linter rule, detekt `InjectDispatcher`
 - It takes its `CoroutineScope` too, which the wiring cancels; no `GlobalScope`. Gate: linter rule, detekt `GlobalCoroutineUsage`

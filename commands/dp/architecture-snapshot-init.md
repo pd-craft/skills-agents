@@ -85,7 +85,7 @@ Trigger: the answers. Create only `missing` items, in this order; copy with `cp 
 
 **1.** Fill the template as `templates/README.md` says. Then:
 - `repos`: from the config's dir; for the default place in one repo both are `../..`.
-- `kinds`: greenfield: lay each object of `layout.md` over the template kind of the same name; a kind that the template lacks also needs `repo` and `language`. Brownfield: the agreed draft. Add the exemptions and per-kind patterns that `layout.md` asks for.
+- `kinds`: greenfield: lay each object of `layout.md` over the template kind of the same name; a kind that the template lacks also needs `repo` and `language`. Brownfield: the agreed draft. Add the exemptions, forbidden imports and per-kind patterns that `layout.md` asks for.
 - Placeholders inside a profile's `language.json`: values in `layout.md` § Block and API and from the project.
 - `profiles`, `gates` (`name`, `command` as a list, `cwd` a repo alias): set.
 

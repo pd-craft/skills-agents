@@ -25,7 +25,7 @@ The C++ form of `conventions.md` § 5 and § 6.
 - A pure function takes time and random values as arguments. A pure kind may not include `<chrono>`: a duration is an own type or an integer with its unit in the name. Gate: structure check: pure kind
 - The transition is `State reduce(State state, const Event& event)` with a variant `Event`; move the old state in to save a copy. Gate: none
 - Views and effects get `const State&` and never cast it away. Gate: linter rule, clang-tidy `cppcoreguidelines-pro-type-const-cast`
-- Hot-path functions, which the project lists with their bans (allocation, lock, log, throw), are `noexcept` and `[[clang::nonblocking]]`. Gate: compiler setting `-Werror=function-effects` (clang 20 or later)
+- Hot-path functions, which the project lists with their bans (allocation, lock, log, throw), are `noexcept` and `[[clang::nonblocking]]`. Gate: compiler setting `-Werror=function-effects`, with `-Werror=perf-constraint-implies-noexcept` for the `noexcept` (clang 20 or later)
 
 **Boundary**
 - An abstract class exists only as a port's API; elsewhere call the function or type directly. Gate: text gate: `virtual` outside API files
