@@ -1,0 +1,7 @@
+{
+  "name": "dp-architecture-snapshot",
+  "description": "Architecture snapshot of a project: rule cards on read and edit, structure check at the commit gate, init command",
+  "author": {
+    "name": "pd-craft"
+  }
+}

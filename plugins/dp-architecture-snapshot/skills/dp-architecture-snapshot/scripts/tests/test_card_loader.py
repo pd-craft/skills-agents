@@ -596,6 +596,16 @@ class CardLoaderTests(unittest.TestCase):
             env={"DP_ARCHITECTURE_SNAPSHOT_CONFIG": str(self.config), "CLAUDE_PROJECT_DIR": str(self.tmp)},
         )
         self.assertEqual(_card_ids(via_env), expected)
+        # A project's settings hold no host path: relative to the project dir, whatever dir the hook starts in
+        via_relative_env = self._hook(
+            self._read("sess-cfg-env-rel", self.code / REDUCE),
+            args=state_args,
+            env={
+                "DP_ARCHITECTURE_SNAPSHOT_CONFIG": self.config.relative_to(self.docs).as_posix(),
+                "CLAUDE_PROJECT_DIR": str(self.docs),
+            },
+        )
+        self.assertEqual(_card_ids(via_relative_env), expected)
         via_project = self._hook(
             self._read("sess-cfg-proj", self.code / REDUCE),
             args=state_args,

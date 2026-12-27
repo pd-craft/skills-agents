@@ -4,8 +4,9 @@
 The first time a session (main or subagent) reads or edits a file that a card's `paths:`
 globs match, the card's text is added to the session as context. The cards are the
 `cards.card_globs` files of the docs repo in the project's check config (`docs/architecture/
-arch-check.json` unless `--config`, `DP_ARCHITECTURE_SNAPSHOT_CONFIG` or `CLAUDE_PROJECT_DIR` says
-otherwise), plus the profile cards of its `profiles` list (`profiles/<name>/cards/*.md` of this
+arch-check.json` in `CLAUDE_PROJECT_DIR`, unless `--config` or the environment names another:
+`DP_ARCHITECTURE_SNAPSHOT_CONFIG`, absolute or relative to `CLAUDE_PROJECT_DIR`), plus the
+profile cards of its `profiles` list (`profiles/<name>/cards/*.md` of this
 skill); a project card of the same file name replaces a profile card. The globs are relative to the
 code repo's configured dir. A file counts when it is in that dir of any checkout with the code
 repo's git common dir, so every worktree counts and docs and code may be one repo; when the code
@@ -98,11 +99,8 @@ class Card:
 def resolve_config_path(option: str | None, payload_cwd: Path) -> Path:
     if option:
         return Path(option).resolve()
-    env = os.environ.get(CONFIG_ENV)
-    if env:
-        return Path(env).resolve()
     project = os.environ.get(PROJECT_DIR_ENV) or str(payload_cwd)
-    return (Path(project) / DEFAULT_CONFIG_REL).resolve()
+    return (Path(project) / (os.environ.get(CONFIG_ENV) or DEFAULT_CONFIG_REL)).resolve()
 
 
 def load_setup(config: Path) -> Setup | None:
