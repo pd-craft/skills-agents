@@ -952,7 +952,9 @@ def run_stale(config: dict[str, Any], repos: dict[str, Path]) -> list[dict[str, 
             reports.append({"card": rel, "checked": checked, "status": "error", "detail": UNKNOWN_DOC_REPO, "changed": []})
             continue
         proc = subprocess.run(
-            ["git", "-C", str(target_repo), "diff", "--name-only", f"{checked}..HEAD"],
+            # Paths as the watch globs name them: relative to the repo dir (it may lie below the git root), unquoted
+            ["git", "-C", str(target_repo), "-c", "core.quotepath=off", "diff", "--name-only", "--relative",
+             "--end-of-options", f"{checked}..HEAD"],
             capture_output=True,
             text=True,
         )

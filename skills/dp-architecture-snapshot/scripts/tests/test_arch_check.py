@@ -500,6 +500,34 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(data["stale"][0]["status"], "stale")
         self.assertEqual(data["stale"][0]["changed"], ["native/api/native.h"])
 
+    def test_stale_in_a_repo_dir_below_the_git_root_and_with_a_non_ascii_file_name(self) -> None:
+        # One git repo holds the docs and, in a subdir, the code: `watch:` globs stay relative to the code dir
+        self._configure(["docs/architecture/system.md"])
+        self._git(self.root, "init", "-q")
+        self._git(self.root, "add", "-A")
+        self._git(self.root, "commit", "-q", "-m", "base")
+        base = self._git(self.root, "rev-parse", "--short", "HEAD")
+        self._write_watched_doc("docs/architecture/system.md", base)
+        write(self.code / "native/api/n\u00e9v.h", "#pragma once\n")
+        self._git(self.root, "add", "-A")
+        self._git(self.root, "commit", "-q", "-m", "watched file")
+        rc, data, err = run_cli(self.config_path, "stale")
+        self.assertEqual(rc, 0, msg=err)
+        self.assertEqual([r["changed"] for r in data["stale"]], [["native/api/n\u00e9v.h"]])
+
+    def test_checked_value_is_never_read_as_a_git_option(self) -> None:
+        self._configure(["docs/architecture/system.md"])
+        self._git_commit_code("base")
+        self._write_watched_doc("docs/architecture/system.md", f"--output={self.root / 'written'}")
+        rc, data, err = run_cli(self.config_path, "stale")
+        self.assertEqual(rc, 0, msg=err)
+        self.assertEqual([r["status"] for r in data["stale"]], ["error"])
+        self.assertEqual(list(self.root.glob("written*")), [])
+
+    def _git(self, repo: Path, *args: str) -> str:
+        identity = ["-c", "user.name=Test", "-c", "user.email=t@e"]
+        return subprocess.run(["git", "-C", str(repo), *identity, *args], check=True, capture_output=True, text=True).stdout.strip()
+
     def test_unsupported_config_version_exits_two(self) -> None:
         cfg = self._base_config()
         cfg["config_version"] = 99
