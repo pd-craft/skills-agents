@@ -44,6 +44,7 @@ from arch_common import (
     CARD_SEPARATOR,
     DEFAULT_PROFILES_DIR,
     HOOK_CONTEXT_LIMIT_CHARS,
+    STATUS_LINE_PREFIX,
     card_portion,
     child_env,
     compile_glob,
@@ -65,8 +66,6 @@ RESET_EVENTS = ("SessionStart", "PreCompact", "session-start", "pre-compact")
 SESSION_START_EVENTS = ("SessionStart", "session-start")
 GIT_TIMEOUT_S = 5
 STATUS_TIMEOUT_S = 10
-# format_status of arch-check.py starts its status line with this; the context line leaves it out.
-STATUS_LINE_PREFIX = "arch: "
 GLOB_META = "*?[{"
 
 
@@ -422,7 +421,7 @@ def handle_payload(
 
     if not to_inject:
         return None
-    additional = CARD_SEPARATOR.join(card_portion(card.card_id, card.text) for card in to_inject)
+    additional = CARD_SEPARATOR.join(portion for card_id, portion in portions if card_id in injected_ids)
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",

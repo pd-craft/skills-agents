@@ -130,6 +130,7 @@ if _SCRIPTS_DIR not in sys.path:
 from arch_common import (
     DEFAULT_PROFILES_DIR,
     HOOK_CONTEXT_LIMIT_CHARS,
+    STATUS_LINE_PREFIX,
     card_portion,
     child_env,
     compile_glob,
@@ -1562,14 +1563,12 @@ def run_status(
 
 def format_status(status: dict[str, Any]) -> str:
     modes = status["modes"]
-    stale, watched = status["stale"], status["watched"]
+    counts = ", ".join(f"{name} {mode['new']}" for name, mode in modes.items())
+    stale = f"stale {status['stale']} of {status['watched']}"
     if status["clean"]:
-        line = f"arch: clean (deps 0, cover 0, cards 0, text 0, stale {stale} of {watched})"
+        line = f"{STATUS_LINE_PREFIX}clean ({counts}, {stale})"
     else:
-        line = (
-            f"arch: deps {modes['deps']['new']}, cover {modes['cover']['new']}, cards {modes['cards']['new']}, "
-            f"text {modes['text']['new']}, fixed {status['fixed']}, stale {stale} of {watched}"
-        )
+        line = f"{STATUS_LINE_PREFIX}{counts}, fixed {status['fixed']}, {stale}"
     known = sum(m["known"] for m in modes.values())
     if known:
         line += f" · {known} known"
@@ -1583,7 +1582,7 @@ def format_status(status: dict[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Topology-agnostic architecture boundary and card checker.")
     parser.add_argument("--config", required=True, help="Path to architecture check JSON config.")
-    parser.add_argument("mode", choices=["deps", "cover", "cards", "text", "stale", "blocks", "all", "baseline", "stamp", "status", "gate"], help="Check mode to run.")
+    parser.add_argument("mode", choices=[*CHECK_MODES, "stale", "blocks", "all", "baseline", "stamp", "status", "gate"], help="Check mode to run.")
     parser.add_argument("docs", nargs="*", metavar="doc", help="With mode stamp: the watched docs to stamp (paths against the working directory).")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON.")
     parser.add_argument("--add", action="store_true", help="With mode baseline: also add the new findings to the known list.")

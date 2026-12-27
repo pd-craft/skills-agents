@@ -210,12 +210,14 @@ def child_env() -> dict[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# Hook context: the card portions the loader sends in one additionalContext string
+# Hook context: what the loader sends in one additionalContext string
 # ---------------------------------------------------------------------------
 
 # Claude Code hooks reference (read 2026-12-27): a longer additionalContext string is replaced by a file path and a preview.
 HOOK_CONTEXT_LIMIT_CHARS = 10_000
 CARD_SEPARATOR = "\n\n"
+# The check script's status line starts with it; the loader's session-start line shows the rest.
+STATUS_LINE_PREFIX = "arch: "
 
 
 def card_portion(card_id: str, text: str) -> str:
