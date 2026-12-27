@@ -49,7 +49,7 @@ A fact that can be derived is not described; a rule that can be checked is not l
 | Plan or design | 1. `<check> status`. 2. For each stale doc the plan rests on: refresh it (below). 3. Ground the plan in `<check> blocks`, the digest, the map and the flows it touches. 4. Read `conventions.md` and `code-rules.md` of this skill dir and the cards of the blocks and languages the plan touches (a profile's: `profiles/<name>/cards/`). 5. Name in the plan each kind and block that is added, moved or removed, the dir of each new file, and the config and snapshot docs each step changes; a new kind or an exception goes to the project's owner |
 | A step adds, moves or removes a file, block, kind or boundary | Its plan names it: follow the plan. It does not: place it by `conventions.md` § 2 to § 4 and the map. Either way the config and the docs that describe it change in the same step; then `<check> all` |
 | Commit | `<check> gate`; commit only on exit 0. It reads the working tree, not the git index |
-| A block of commits or a pull request is reviewed | With its head checked out and clean: 1. `<check> all` and the project's tests. 2. Plan against commits, both ways (`git diff --name-status <base>...<head>`, `<check> blocks`): what the plan names is there, and each file, block, kind and import between blocks that the commits add is one the plan names, and each public name too where the plan decides names. 3. The changed code against `code-rules.md` and the cards of the changed files (a profile's: `profiles/<name>/cards/`), its structure against `conventions.md`, the digest and the map: every line, also one with a gate (§ 6). 4. Digest, map and flows still hold for what changed: `stale` sees only their watched files. How a finding is written and who fixes it stays with the project's review rules |
+| A block of commits or a pull request is reviewed | With its head checked out and clean: 1. `<check> all` and the project's tests. 2. Plan against commits, both ways (`git diff --name-status <base>...<head>`, `<check> blocks`): what the plan names is there, and each file, block, kind and import between blocks that the commits add is one the plan names, and each public name too where the plan decides names. 3. The changed code against `code-rules.md` and the cards of the changed files (a profile's: `profiles/<name>/cards/`), its structure against `conventions.md`, the digest and the map: every line, also one with a gate (§ 6). A break of a convention is listed apart, never among the structure findings. 4. Digest, map and flows still hold for what changed: `stale` sees only their watched files. How a finding is written and who fixes it stays with the project's review rules |
 | Work closes | `<check> stale`; refresh each doc it names |
 
 **Refresh** a stale doc: read what changed in the watched files since its `checked:` commit, correct the doc and, with the code committed, run `<check> stamp <doc>`. `stale` compares commits: a doc stamped before its code is committed turns stale at that commit. Never stamp a doc that was not compared with the code.
@@ -59,13 +59,16 @@ A fact that can be derived is not described; a rule that can be checked is not l
 ## 5. Findings
 - A finding is fixed, or the project's owner calls it intended. Intended: a config rule changes, or an exemption is added with its reason. An agent proposes either and never decides it.
 - The known list is a to-do list that only shrinks. It is no rule, permission or precedent: new code never copies what it lists.
-- A fixed finding fails the check until `<check> baseline` takes it off the list; commit the list with the fix.
+- The list holds structure and lint findings; each entry names its mode. A fixed finding fails that mode until `<check> baseline` takes it off the list; commit the list with the fix.
 - Only `<check> baseline --add` puts findings on the list, in a new list too: only with the owner's yes.
 
 ## 6. One rule, one gate
+- **Structure** is where a thing lives and what it may depend on: kinds, blocks, APIs, import direction, cycles, the purity of a kind, wiring, the place of a port, a switch or the config, and a text pattern that keeps every dependency visible to the check. **Convention** is how a line or a type is written inside its place: absence and null, pointers, the mutability of a type, statics, literals, user-visible text.
+- The architecture state (`all`, `status`, the session-start line) and an architecture review count structure only. A convention is held by the compiler or a linter; the architecture side reads only whether that gate passes.
+- A text pattern marked `lint` is the linter of last resort: for a convention that no compiler setting and no linter rule of the language holds.
 - A rule has one gate, the strongest that can hold it (`conventions.md` § 6); the structure check there is this script. Import boundaries are checked here and in no linter.
 - A line of `conventions.md`, of `code-rules.md` or of a card ends with its gate in brackets: the gate that reports a break by itself, where the project has turned it on (a preset adopted, a pattern in the config). A gate sees only a part of a rule (imports, file names, single lines), so review (§ 4) checks every line, with or without a bracket.
-- A plain ban is stated once, with the setting that holds it (a compiler or linter preset, a text pattern of the config). A card repeats it only as the pattern to write instead.
+- A plain ban is stated once, with the setting that holds it (a compiler or linter preset, a pattern of the config). A card repeats it only as the pattern to write instead.
 
 ## 7. The check
 
@@ -74,16 +77,17 @@ A fact that can be derived is not described; a rule that can be checked is not l
 | `deps` | Does an import break a direction, an API boundary, wiring, purity or a ban, or close a cycle? |
 | `cover` | Does every source file belong to a kind, and does every block hold its required files? |
 | `cards` | Do card paths match files without overlap, do sizes hold, can the loader send every card? |
-| `text` | Does a source line match a forbidden pattern? |
+| `text` | Does a source line match a forbidden pattern of the structure? |
 | `stale` | Which watched docs describe files that changed since they were checked? |
-| `all` | The five above in one run; a stale doc is no finding |
-| `status` | How many new, fixed, stale and known findings, on one line? |
+| `all` | The five above in one run, the structure; a stale doc is no finding |
+| `lint` | Does a source line match a pattern marked `lint`, a code convention? |
+| `status` | How many new, fixed, stale and known findings of the structure, on one line? With a lint pattern in the config, `; lint <n>` follows |
 | `blocks` | Which blocks exist, with kinds, file count, API, purity and imports? |
 | `baseline` | Writes the known list: creates it, drops what is fixed; `--add` also records new findings |
 | `stamp <doc>…` | Sets `checked:` of the named docs to the current commit |
-| `gate` | May this be committed? The four checks, then the project's own commands in order, stopping at the first failure; stale docs are only reported |
+| `gate` | May this be committed? The four structure checks, `lint`, then the project's own commands in order, stopping at the first failure; stale docs are only reported |
 
-A mode that checks (`deps`, `cover`, `cards`, `text`, `all`, `gate`) exits 1 on a finding, and `baseline` when it left one out; `gate` exits with the code of a failed command. 2 is a usage or config error. `--json` works with every mode but `gate`.
+A mode that checks (`deps`, `cover`, `cards`, `text`, `lint`, `all`, `gate`) exits 1 on a finding, and `baseline` when it left one out; `gate` exits with the code of a failed command. 2 is a usage or config error. `--json` works with every mode but `gate`.
 
 ## 8. More, read when needed
 

@@ -9,12 +9,14 @@ The header of `<S>/arch-check.py` is the one home of the config keys, their synt
 |---|---|
 | `repos`, `languages` | Where code and docs are; how files and imports of a language are recognised; what counts as impure |
 | `kinds` | The structure rules, one entry per kind |
+| `forbidden_patterns` (of a language or a kind) | Text no source line may hold. `"lint": true` marks a code convention (`SKILL.md` § 6): mode `lint` finds it, not `text`. Known findings are kept by mode, so marking a pattern later turns its known entries into fixed ones and its findings into new ones: `baseline --add` |
 | `exemptions` | Intended exceptions by file, with reasons |
 | `cards` | Where cards are, which docs are watched, size caps |
 | `profiles` | The language profiles in force |
 | `gates` | The project's own commands for the gate: compile, lint, tests |
 | `baseline_file` | Where the known list is |
 
+- `status --json`: `clean`, `modes` (new and known per mode), `fixed`, `stale`, `watched` and `line` (the text form, which the card loader shows) are the structure's. `lint` is what makes mode `lint` fail: its new findings and its fixed known entries.
 - Outside a session (a git hook, CI, a project tool) the plugin's `bin/` is not on PATH: there the name `arch-check.py` comes from the link that the install script makes (`README.md` § Install of the common repo, which holds this plugin).
 - A gate command started from a git hook inherits `GIT_DIR` and `GIT_INDEX_FILE`: a command that runs git in another repo must unset them or set its own.
 
@@ -25,7 +27,7 @@ The header of `<S>/arch-check.py` is the one home of the config keys, their synt
 | Event | Does |
 |---|---|
 | `PreToolUse` on `Read`, `Edit`, `Write` | Adds the cards whose `paths:` match the file, each once per session and agent |
-| `SessionStart` | Forgets what was sent; adds the status line when the snapshot is not clean |
+| `SessionStart` | Forgets what was sent; adds the status line when the structure is not clean; lint findings add none |
 | `PreCompact` | Forgets what was sent |
 
 - Order: project cards, then profile cards. A project card replaces a profile card of the same file name.

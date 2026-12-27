@@ -11,14 +11,14 @@ The C++ form of the rules in `code-rules.md`, sent with this card; a line here a
 
 **Data and absence**
 - Data is a `struct` of values without setters. Its members are not `const` or references, which would remove assignment; the objects are `const` instead, locals too. [linter]
-- Absence is `std::optional`, a choice is a `std::variant` of named structs, a failure is `std::expected` (C++23) or the project's result type; never a null pointer, `-1`, or `bool` with an out-parameter. [text gate]
-- A required argument is a reference, a stored one `gsl::not_null<T*>`; a pointer from a C API is checked where it enters. [text gate]
+- Absence is `std::optional`, a choice is a `std::variant` of named structs, a failure is `std::expected` (C++23) or the project's result type; never a null pointer, `-1`, or `bool` with an out-parameter. [lint]
+- A required argument is a reference, a stored one `gsl::not_null<T*>`; a pointer from a C API is checked where it enters. [lint]
 - Nothing owns through a raw pointer: use a value or `std::unique_ptr`. [linter]
 - `std::visit` gets one overload per case; a generic `auto` overload swallows a new case.
 
 **Functional core and flow**
 - A pure function takes time and random values as arguments. A pure kind may not include `<chrono>`: a duration is an own type or an integer with its unit in the name. [structure check]
-- Pure code takes no port (`Clock&`) or logger as a parameter or member; a service is never a global or a function-local `static`. [structure check]
+- Pure code takes no port (`Clock&`) or logger as a parameter or member; a service is never a global or a function-local `static`. [structure check; lint]
 - A `std::function` or template callback that reads the outside is a service too: call it at the end and pass its result.
 - The transition is `State reduce(State state, const Event& event)` with a variant `Event`; move the old state in to save a copy. Views and effects get `const State&`.
 - Hot-path functions, which the project lists with their bans (allocation, lock, log, throw), are `noexcept` and `[[clang::nonblocking]]`. [compiler]

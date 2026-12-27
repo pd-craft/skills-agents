@@ -114,13 +114,13 @@ Trigger: the answers. Create only `missing` items, in this order; copy with `cp 
 Trigger: Phase 5 done, or a config found in Phase 1. In the second case first compare every item of the Phase 5 table and run Phase 2 step 1; without `check`, a yes for a `missing` item runs its row of Phase 5.
 
 1. `<check> cards`, `<check> cover`, `<check> blocks`, then `<check> gate`. Exit 2, or a Python traceback, is a config error: fix what this run wrote, else ask.
-2. Findings: show counts by rule, then examples. The owner chooses per group (`SKILL.md` § 5); `check` only shows them:
+2. Findings in two groups, structure first: `<check> all`, counts by rule, then examples. Then lint apart: `<check> lint`, counts by pattern message, never added to the structure count (`SKILL.md` § 6). The owner chooses per group of findings (`SKILL.md` § 5); `check` only shows them:
 
    | Choice | Do |
    |---|---|
    | Fix now | fix, run `gate` again |
    | Intended | a config rule or an exemption with its reason |
-   | Known list | last, when the other groups are settled: `<check> baseline --add` records **all** that is left, so show that list and get the yes for it |
+   | Known list | last, when the other groups are settled: `<check> baseline --add` records **all** that is left, structure and lint, so show that list and get the yes for it |
 
    A failing `gates` command: show its output. Fix it, use the tool's own baseline, or leave the gate out with the owner's yes.
 3. Loader, from the session's dir, for one real source file `F` (relative path). It prints the card names of each call until none is left:
@@ -138,5 +138,5 @@ Trigger: Phase 5 done, or a config found in Phase 1. In the second case first co
 ## Phase 7: Report
 1. One table, the language servers and the ten items of Phase 5: item → `ok` | `created` | `differs (left as is)` | `missing (owner said no)` | `unverified: <why>`.
 2. Open fill markers: `grep -rn 'fill:' <snapshot dir>`, and every `<…>` left in the config and presets. What stays by design: `templates/README.md`.
-3. Known list: count by rule, or empty.
+3. Known list: structure count by rule, lint count apart (each key starts with its mode), or empty.
 4. By hand: the sections to fill, a new session for plugins, the hook in each clone, § Install of the common repo on each other host, unverified presets (`presets/README.md`, column Verified), the card lines whose preset was not adopted (only review holds them until then: `SKILL.md` § 6), commits and stamps left open.

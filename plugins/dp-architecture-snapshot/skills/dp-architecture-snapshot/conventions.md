@@ -54,4 +54,4 @@ Read when planning, when placing something a plan did not, and at review; never 
    - A plan step that touches a flow with a budget names its measurement before code.
 
 ## 6. Gates
-One rule has one gate, the strongest that can hold it: compiler setting, then linter rule, then structure check, then boundary test. No rule is enforced twice.
+One rule has one gate, the strongest that can hold it: compiler setting, then linter rule, or a lint pattern of the check where the language has no such rule, then structure check, then boundary test. A code convention has only the first two. No rule is enforced twice.
