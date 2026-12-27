@@ -28,8 +28,8 @@ A fact that can be derived is not described; a rule that can be checked is not l
 | Check config | The checked rules; exemptions, each with its reason | A finding that is still to be fixed |
 | Known list | Findings still to be fixed | Anything intended |
 | Digest (always loaded) | One row per kind: dir, boundary, what it may import; a pointer to the map | Reasons, values, block names |
-| Map | What places new work: rules across kinds; naming and placing rules; how to add a file, a block and a kind; who owns which state and thread; the budget of each flow that has one; intended exceptions the config cannot express, with reasons; pointers to flows, cards and decisions | An inventory (blocks, files, symbols, state fields), a feature description, plan content, a finding, a rule of `conventions.md` |
-| Flow (one per end-to-end path) | The hops between blocks and API dirs, the thread of each hop, the failure branch | Steps inside one block |
+| Map | What places new work: rules across kinds; naming and placing rules; how to add a file, a block, a kind and a flow doc; who owns which state and thread; the budget of each flow that has one; intended exceptions the config cannot express, with reasons; pointers to flows, cards and decisions | An inventory (blocks, files, symbols, state fields), a feature description, plan content, a finding, a rule of `conventions.md` |
+| Flow (one per end-to-end path) | The hops between blocks and API dirs, the thread of each hop, the failure branches, the measuring points | Steps inside one block |
 | Card (one per block or language) | What matters only while editing the files its `paths:` match: contracts, traps, each rule with its gate | Import rules, values that the project's decisions doc holds |
 
 - One fact has one file; the others point to it. The digest's kind table repeats the config: change both in the same step.
@@ -53,7 +53,7 @@ A fact that can be derived is not described; a rule that can be checked is not l
 
 **Refresh** a stale doc: read what changed in the watched files since its `checked:` commit, correct the doc and, with the code committed, run `<check> stamp <doc>`. `stale` compares commits: a doc stamped before its code is committed turns stale at that commit. Never stamp a doc that was not compared with the code.
 
-**Language server first**: before a snapshot is created or refreshed, each language of the project has a working language server; text search misses callers and types. Which one and how to prove it answers: the profile's `layout.md` (§ 10).
+**Language server first**: before a snapshot is created or refreshed, each language of the project has a working language server; text search misses callers and types. Which one and how to prove it answers: the profile's `layout.md` (§ 9).
 
 ## 5. Findings
 - A finding is fixed, or the project's owner calls it intended. Intended: a config rule changes, or an exemption is added with its reason. An agent proposes either and never decides it.
@@ -62,9 +62,9 @@ A fact that can be derived is not described; a rule that can be checked is not l
 - `<check> baseline --add` puts new findings on the list: only with the owner's yes.
 
 ## 6. One rule, one gate
-- A rule gets the strongest gate that can hold it, in this order: compiler setting, linter rule, structure check (this script), boundary test.
+- `conventions.md` § 7 says which gate a rule gets; the structure check there is this script.
 - The rule's line in its card names that gate, or says it has none.
-- No rule is enforced twice: import boundaries are checked here and in no linter.
+- Import boundaries are checked here and in no linter.
 
 ## 7. The check
 
