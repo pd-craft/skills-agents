@@ -40,6 +40,7 @@ Config format (JSON, versioned):
         "pure": false,                                  // true: the language's impure_imports are forbidden in this kind's files (deps rule impure-import)
         "forbidden_patterns": [{"pattern": "<regex>", "message": "<text>"}],  // regexes searched in each source line of this kind's files; a match is a forbidden-pattern finding (mode text)
         "forbidden_blocks": ["^services/audio$"],       // regexes matched against target block names
+        "required_globs": ["**/{block}/fake/*.kt"],     // mode cover: each block of the kind holds a file matching every glob ({block} = the block's name, literal; no match: block-without-required-file); files = all listed files of the kind's repo outside exclude_globs
         "file_rules": [                                 // optional per-file restrictions within a kind
           {
             "when_not_matching": ["*Root.kt", "*Preview.kt", "*Tests.kt"],  // globs on the file name or the path
@@ -154,6 +155,8 @@ class KindSpec:
     pure: bool
     # The kind's own forbidden patterns and those of its language that apply to it (mode text)
     text_rules: list[TextRule] = field(default_factory=list)
+    # Glob templates: {block} is replaced per block, and each such block must hold a matching file (mode cover)
+    required_globs: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -279,6 +282,9 @@ def parse_kinds(raw_kinds: list[dict[str, Any]], raw_languages: dict[str, Any] |
             r for r in language_rules.get(k["language"], [])
             if r.scope == "all" or (r.scope == "pure" and pure) or (r.scope == "api" and is_api)
         ]
+        required = k.get("required_globs", [])
+        if not isinstance(required, list) or not all(isinstance(g, str) and g for g in required):
+            config_error(f"kind '{k['name']}' required_globs must be a list of non-empty glob strings")
         specs.append(
             KindSpec(
                 name=k["name"],
@@ -296,6 +302,7 @@ def parse_kinds(raw_kinds: list[dict[str, Any]], raw_languages: dict[str, Any] |
                 file_rules=file_rules,
                 pure=pure,
                 text_rules=text_rules,
+                required_globs=required,
             )
         )
     return specs
@@ -447,6 +454,53 @@ def run_cover(files: list[SourceFile]) -> list[Violation]:
                     detail=f"source file ({sf.language}) matches no configured block kind",
                 )
             )
+    return violations
+
+
+# A block name holding one of these would be read as glob syntax in a required_globs entry, so it is refused
+GLOB_SYNTAX_CHARS = "*?[]{},"
+
+
+def _block_glob(template: str, block: str) -> str:
+    """The required_globs entry with {block} replaced by the block's name, literally."""
+    if "{block}" not in template:
+        return template
+    if any(c in block for c in GLOB_SYNTAX_CHARS):
+        config_error(f"block '{block}' holds a glob character, so required_globs entry '{template}' cannot name it")
+    return template.replace("{block}", block)
+
+
+def run_required_files(
+    config: dict[str, Any],
+    repos: dict[str, Path],
+    kinds: list[KindSpec],
+    files: list[SourceFile],
+) -> list[Violation]:
+    """Mode cover: each block of a kind with required_globs holds a file matching every glob, else one finding each."""
+    required_kinds = {k.name: k for k in kinds if k.required_globs}
+    if not required_kinds:
+        return []
+    present = sorted({(sf.block, sf.kind.name) for sf in files if sf.kind is not None and sf.kind.name in required_kinds})
+    if not present:
+        return []
+    excludes = [compile_glob(g) for lcfg in config.get("languages", {}).values() for g in lcfg.get("exclude_globs", [])]
+    repo_files: dict[str, list[str]] = {}
+    violations: list[Violation] = []
+    for block, kind_name in present:
+        kind = required_kinds[kind_name]
+        for glob in sorted({_block_glob(t, block) for t in kind.required_globs}):
+            if kind.repo not in repo_files:
+                repo_files[kind.repo] = _list_repo_files(require_repo(repos, kind.repo), excludes)
+            pattern = compile_glob(glob)
+            if not any(pattern.match(rel) for rel in repo_files[kind.repo]):
+                violations.append(
+                    Violation(
+                        mode="cover",
+                        rule="block-without-required-file",
+                        file=block,
+                        detail=f"block '{block}' of kind '{kind.name}' has no file matching '{glob}'",
+                    )
+                )
     return violations
 
 
@@ -1192,6 +1246,7 @@ def run_checks(
     violations: list[Violation] = []
     if "cover" in modes:
         violations.extend(run_cover(files))
+        violations.extend(run_required_files(config, repos, kinds, files))
     if "deps" in modes:
         violations.extend(run_deps(config, files, kinds))
     if "cards" in modes:

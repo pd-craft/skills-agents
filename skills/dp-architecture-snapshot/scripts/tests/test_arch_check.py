@@ -1421,6 +1421,100 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rc, out, err = run_cli(self.config_path, "text", as_json=False)
         self.assertEqual((rc, out), (0, "OK (text)\n"), msg=err)
 
+    ALPHA_FAKE = "core/src/commonMain/kotlin/com/example/services/alpha/api/AlphaApiFake.kt"
+    ALPHA_TEST = "core/src/commonMain/kotlin/com/example/services/alpha/api/AlphaApiTest.kt"
+    BETA_FAKE = "core/src/commonMain/kotlin/com/example/services/beta/api/BetaApiFake.kt"
+    BETA_DETAIL = "block 'services/beta' of kind 'service_api' has no file matching '**/services/beta/api/*Fake.kt'"
+
+    def _required_config(self, globs: object, kind_name: str = "service_api", baseline: bool = False) -> None:
+        cfg = self._base_config()
+        for kind in cfg["kinds"]:
+            if kind["name"] == kind_name:
+                kind["required_globs"] = globs
+        if baseline:
+            cfg["baseline_file"] = "baseline.json"
+        write(self.config_path, json.dumps(cfg))
+
+    def test_block_without_its_required_file_is_one_cover_finding(self) -> None:
+        self._required_config(["**/{block}/api/*Fake.kt"])
+        write(self.code / self.ALPHA_FAKE, "package com.example.services.alpha.api\nclass AlphaApiFake\n")
+        rc, data, err = run_cli(self.config_path, "cover")
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual([(v["mode"], v["rule"], v["file"], v["detail"]) for v in data["violations"]], [
+            ("cover", "block-without-required-file", "services/beta", self.BETA_DETAIL),
+        ])
+
+    def test_required_file_in_a_dir_no_kind_covers_meets_the_requirement(self) -> None:
+        self._required_config(["**/{block}/api/*Fake.kt"])
+        write(self.code / self.ALPHA_FAKE, "package com.example.services.alpha.api\nclass AlphaApiFake\n")
+        write(self.code / "fakes/services/beta/api/BetaApiFake.kt", "package com.example.services.beta.api\nclass BetaApiFake\n")
+        rc, data, err = run_cli(self.config_path, "cover")
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual([(v["rule"], v["file"]) for v in data["violations"]], [
+            ("uncovered-file", "fakes/services/beta/api/BetaApiFake.kt"),
+        ])
+
+    def test_two_globs_one_met_and_one_not_is_one_finding(self) -> None:
+        self._required_config(["**/{block}/api/*Fake.kt", "**/{block}/api/*Test.kt"])
+        write(self.code / self.ALPHA_FAKE, "package com.example.services.alpha.api\nclass AlphaApiFake\n")
+        write(self.code / self.ALPHA_TEST, "package com.example.services.alpha.api\nclass AlphaApiTest\n")
+        write(self.code / self.BETA_FAKE, "package com.example.services.beta.api\nclass BetaApiFake\n")
+        rc, data, err = run_cli(self.config_path, "cover")
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual([(v["file"], v["detail"]) for v in data["violations"]], [
+            ("services/beta", "block 'services/beta' of kind 'service_api' has no file matching '**/services/beta/api/*Test.kt'"),
+        ])
+
+    def test_kind_without_required_globs_and_block_without_its_kind_give_nothing(self) -> None:
+        self._required_config(["**/{block}/impl/*Fake.kt"], kind_name="service_impl")
+        rc, data, err = run_cli(self.config_path, "cover")
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual([(v["file"], v["detail"]) for v in data["violations"]], [
+            ("services/alpha", "block 'services/alpha' of kind 'service_impl' has no file matching '**/services/alpha/impl/*Fake.kt'"),
+        ])
+
+    def test_known_required_file_finding_is_silenced_then_reported_fixed(self) -> None:
+        self._required_config(["**/{block}/api/*Fake.kt"], baseline=True)
+        baseline = self.docs / "docs/architecture/baseline.json"
+        rc0, out0, err0 = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual((rc0, out0.splitlines()), (0, ["baseline: 2 key(s) (2 added, 0 removed)"]), msg=err0)
+        rc, data, err = run_cli(self.config_path, "cover")
+        self.assertEqual((rc, data["violations"], data["suppressed"]), (0, [], 2), msg=err)
+
+        write(self.code / self.BETA_FAKE, "package com.example.services.beta.api\nclass BetaApiFake\n")
+        rc2, data2, err2 = run_cli(self.config_path, "cover")
+        self.assertEqual(rc2, 1, msg=err2)
+        self.assertEqual([(v["mode"], v["rule"], v["file"]) for v in data2["violations"]], [("baseline", "fixed", "services/beta")])
+        self.assertEqual(data2["suppressed"], 1)
+
+        rc3, out3, err3 = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual((rc3, out3.splitlines()), (0, ["baseline: 1 key(s) (0 added, 1 removed)"]), msg=err3)
+        self.assertEqual(len(json.loads(baseline.read_text(encoding="utf-8"))), 1)
+        rc4, data4, err4 = run_cli(self.config_path, "cover")
+        self.assertEqual((rc4, data4["violations"], data4["suppressed"]), (0, [], 1), msg=err4)
+
+    def test_all_and_status_count_the_finding_under_cover(self) -> None:
+        self._required_config(["**/{block}/api/*Fake.kt"])
+        write(self.code / self.ALPHA_FAKE, "package com.example.services.alpha.api\nclass AlphaApiFake\n")
+        rc, out, err = run_cli(self.config_path, "all", as_json=False)
+        self.assertEqual((rc, out.splitlines()), (1, [f"[cover:block-without-required-file] services/beta: {self.BETA_DETAIL}"]), msg=err)
+        rc2, status_out, err2 = run_cli(self.config_path, "status", as_json=False)
+        self.assertEqual((rc2, status_out.splitlines()), (0, ["arch: deps 0, cover 1, cards 0, text 0, fixed 0, stale 0 of 0"]), msg=err2)
+        _, status, _ = run_cli(self.config_path, "status")
+        self.assertEqual(status["modes"]["cover"], {"new": 1, "known": 0})
+
+    def test_block_name_with_a_glob_character_is_a_config_error_for_an_entry_naming_it(self) -> None:
+        self._required_config(["**/{block}/api/*Fake.kt"])
+        write(self.code / "core/src/commonMain/kotlin/com/example/services/a[1]/api/AOneApi.kt", "package com.example.services.a1.api\ninterface AOneApi\n")
+        rc, out, err = run_cli(self.config_path, "cover", as_json=False)
+        self.assertEqual((rc, out), (2, ""))
+        self.assertEqual(err.strip(), "error: block 'services/a[1]' holds a glob character, so required_globs entry '**/{block}/api/*Fake.kt' cannot name it")
+
+    def test_required_globs_that_is_not_a_list_of_glob_strings_exits_two(self) -> None:
+        self._required_config("**/{block}/api/*Fake.kt")
+        rc, _, err = run_cli(self.config_path, "cover", as_json=False)
+        self.assertEqual((rc, err.strip()), (2, "error: kind 'service_api' required_globs must be a list of non-empty glob strings"))
+
 
 class PathResolverFixtureTests(unittest.TestCase):
     """A TypeScript-style tree: imports name files by path (relative, aliased, index files)."""
