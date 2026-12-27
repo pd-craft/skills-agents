@@ -16,7 +16,7 @@ from pathlib import Path
 from fixture_env import ENV
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from arch_common import CARD_SEPARATOR, HOOK_CONTEXT_LIMIT_CHARS, card_portion  # noqa: E402
+from arch_common import CARD_SEPARATOR, CONVENTIONS_CARD_ID, HOOK_CONTEXT_LIMIT_CHARS, card_portion  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().parent.parent / "card-loader.py"
 CARD_DIR = "docs/architecture/cards"
@@ -108,7 +108,8 @@ def _write_config(path: Path, *, repos: dict[str, str], cards_repo: str, code_re
     config = {
         "config_version": 1,
         "repos": repos,
-        "cards": {"repo": cards_repo, "code_repo": code_repo, "card_globs": CARD_GLOBS},
+        # conventions off: only the conventions tests want the card, which would join every list of ids
+        "cards": {"repo": cards_repo, "code_repo": code_repo, "card_globs": CARD_GLOBS, "conventions": False},
     }
     _write(path, json.dumps(config, indent=2) + "\n")
 
@@ -747,6 +748,74 @@ class CardLoaderTests(unittest.TestCase):
         self.assertEqual(_card_ids(self._probe("sess-agents", agent="sub-1")), ids[:2])
         self.assertEqual(_card_ids(self._probe("sess-agents", agent="sub-1")), ids[2:])
         self.assertEqual(_card_ids(self._probe("sess-agents")), ids[2:])
+
+    # --- The skill's conventions.md as the last card -------------------------------------------
+
+    def _conventions(self, text: str | None, *, key: bool | None = None) -> None:
+        """conventions.md beside the fixture profiles dir (None: no file) and the config key (None: not in the config)."""
+        if text is not None:
+            _write(self.profiles.parent / "conventions.md", text)
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        del config["cards"]["conventions"]
+        if key is not None:
+            config["cards"]["conventions"] = key
+        _write(self.config, json.dumps(config, indent=2) + "\n")
+
+    def _ids(self, session: str, path: Path, *, agent: str | None = None) -> list[str]:
+        return _card_ids(self._hook(self._read(session, path, agent=agent), args=self._profile_args()))
+
+    def test_conventions_go_out_once_per_session_and_agent_after_project_and_profile_cards(self) -> None:
+        self._conventions("# Rules\n\nFixture convention.\n")
+        self._profile_card("kt", "a-lang.md", "lang", ["**/*.kt"])
+        self._set_profiles("kt")
+        expected = [card_id("kotlin.md"), card_id("state.md"), "profile:kt/a-lang.md", CONVENTIONS_CARD_ID]
+
+        first = self._hook(self._read("sess-conv", self.code / REDUCE), args=self._profile_args())
+        self.assertEqual(_card_ids(first), expected)
+        self.assertTrue(first["hookSpecificOutput"]["additionalContext"].endswith("\nFixture convention."))
+        self.assertEqual(self._ids("sess-conv", self.code / REDUCE), [])
+        # Another file brings its own new card only
+        self.assertEqual(self._ids("sess-conv", self.code / MIXER), [card_id("engine.md")])
+        self.assertEqual(self._ids("sess-conv", self.code / REDUCE, agent="sub-1"), expected)
+        self.assertEqual(self._ids("sess-conv-2", self.code / MIXER), [card_id("engine.md"), CONVENTIONS_CARD_ID])
+
+    def test_conventions_key_false_never_sends_them_and_true_does(self) -> None:
+        self._conventions("# Rules\n", key=False)
+        self.assertEqual(self._ids("sess-conv-off", self.code / MIXER), [card_id("engine.md")])
+        self.assertEqual(self._ids("sess-conv-off", self.code / MIXER), [])
+        self._conventions("# Rules\n", key=True)
+        self.assertEqual(self._ids("sess-conv-on", self.code / MIXER), [card_id("engine.md"), CONVENTIONS_CARD_ID])
+
+    def test_a_code_repo_file_that_no_card_matches_does_not_bring_the_conventions(self) -> None:
+        self._conventions("# Rules\n")
+        for rel in ("README.md", "docs/architecture/arch-check.json"):
+            _write(self.code / rel, "stub\n")
+            self.assertEqual(self._ids("sess-conv-doc", self.code / rel), [])
+        self.assertEqual(self._ids("sess-conv-doc", self.code / MIXER), [card_id("engine.md"), CONVENTIONS_CARD_ID])
+
+    def test_conventions_wait_for_a_later_call_when_the_cards_fill_the_limit(self) -> None:
+        self._conventions(sized_text(CONVENTIONS_CARD_ID, HALF))
+        ids = self._sized_cards({"size-1.md": THIRD, "size-2.md": THIRD})
+        self.assertGreater(2 * THIRD + HALF + 2 * SEP, LIMIT)
+        self.assertEqual(self._ids("sess-conv-late", self.code / PROBE), ids)
+        self.assertEqual(self._ids("sess-conv-late", self.code / PROBE), [CONVENTIONS_CARD_ID])
+        self.assertEqual(self._ids("sess-conv-late", self.code / PROBE), [])
+
+    def test_missing_or_unreadable_conventions_are_no_card_and_no_error(self) -> None:
+        self._conventions(None)
+        # _hook asserts exit 0 and an empty stderr
+        self.assertEqual(self._ids("sess-conv-none", self.code / MIXER), [card_id("engine.md")])
+        (self.profiles.parent / "conventions.md").write_bytes(b"\xff\xfe")
+        self.assertEqual(self._ids("sess-conv-bad", self.code / MIXER), [card_id("engine.md")])
+
+    def test_the_shipped_conventions_fit_the_limit_and_are_sent(self) -> None:
+        self._conventions(None)
+        text = (SCRIPT.parent.parent / "conventions.md").read_text(encoding="utf-8")
+        self.assertLessEqual(len(card_portion(CONVENTIONS_CARD_ID, text)), LIMIT)
+        # No --profiles-dir: the loader finds the file of its own skill dir
+        out = self._hook(self._read("sess-conv-real", self.code / MIXER))
+        self.assertEqual(_card_ids(out), [card_id("engine.md"), CONVENTIONS_CARD_ID])
+        self.assertIn(text.strip(), out["hookSpecificOutput"]["additionalContext"])
 
     # --- SessionStart: the snapshot's line ---------------------------------------------------
 

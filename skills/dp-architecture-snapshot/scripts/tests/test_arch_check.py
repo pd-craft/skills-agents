@@ -16,7 +16,7 @@ from fixture_env import ENV
 
 SCRIPT = Path(__file__).resolve().parent.parent / "arch-check.py"
 sys.path.insert(0, str(SCRIPT.parent))
-from arch_common import HOOK_CONTEXT_LIMIT_CHARS, card_portion  # noqa: E402
+from arch_common import CONVENTIONS_CARD_ID, HOOK_CONTEXT_LIMIT_CHARS, card_portion  # noqa: E402
 
 LIMIT = HOOK_CONTEXT_LIMIT_CHARS
 
@@ -929,6 +929,36 @@ class ArchCheckFixtureTests(unittest.TestCase):
         write(profiles / "ts/cards/big.md", self._sized_card(card, LIMIT, paths="**/*.kt"))
         rc, data, err = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(profiles)))
         self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+
+    def test_conventions_over_the_hook_limit_are_a_finding_unless_turned_off(self) -> None:
+        profiles = self.root / "skill/profiles"
+        extra = ("--profiles-dir", str(profiles))
+        text = "x" * (LIMIT + 1 - len(card_portion(CONVENTIONS_CARD_ID, "")))
+        write(profiles.parent / "conventions.md", text)
+        rc, data, err = run_cli(self.config_path, "cards", extra=extra)
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual(
+            [(v["rule"], v["file"], v["detail"]) for v in data["violations"]],
+            [("card-over-hook-limit", CONVENTIONS_CARD_ID, f"{LIMIT + 1} characters as sent by the hook, limit {LIMIT}: the card can never load")],
+        )
+
+        write(profiles.parent / "conventions.md", text[1:])  # exactly at the limit
+        rc, data, err = run_cli(self.config_path, "cards", extra=extra)
+        self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+
+        write(profiles.parent / "conventions.md", text)
+        cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
+        cfg["cards"]["conventions"] = False
+        write(self.config_path, json.dumps(cfg))
+        rc, data, err = run_cli(self.config_path, "cards", extra=extra)
+        self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+
+    def test_the_shipped_conventions_pass_and_missing_ones_are_no_finding(self) -> None:
+        self.assertTrue((SCRIPT.parent.parent / "conventions.md").is_file())
+        for extra in ((), ("--profiles-dir", str(self.root / "no-skill/profiles"))):
+            with self.subTest(extra=extra):
+                rc, data, err = run_cli(self.config_path, "cards", extra=extra)
+                self.assertEqual((rc, data["violations"]), (0, []), msg=err)
 
     def test_a_known_hook_limit_finding_stays_known_when_the_card_grows(self) -> None:
         self._enable_baseline()

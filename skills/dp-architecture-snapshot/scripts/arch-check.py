@@ -67,7 +67,8 @@ Config format (JSON, versioned):
       "disjoint_ignore_cards": ["language.md"],         // cards that may overlap others (file name or path)
       "rules_dir": ".claude/rules",                     // optional: checked for dangling symlinks
       "size_caps": { "docs/architecture/digest.md": 1024 },  // glob -> bytes
-      "watched_globs": ["docs/architecture/system.md", "docs/architecture/flows/*.md"]
+      "watched_globs": ["docs/architecture/system.md", "docs/architecture/flows/*.md"],
+      "conventions": true                               // default true: the loader sends this skill's conventions.md with the first file a project or profile card matches, after those cards; false: never
     },
     "profiles": ["<name>", ...],                        // optional: this skill's language profiles (profiles/<name>/cards/*.md) whose cards mode `cards` checks too (needs the cards section); a project card of the same file name replaces one
     "gates": [{"name": "<short name>", "command": ["<program>", "<arg>", ...], "cwd": "<repo alias from repos>"}],  // optional, none by default: the commands of mode gate, run in order after its structure check
@@ -80,8 +81,8 @@ Front matter of the docs repo's files: a card has `paths:` (globs in the code re
 Modes `deps`, `cover`, `cards` and `text` check, `stale` reports watched docs whose `watch:` files changed since `checked:`,
 `blocks` reports the blocks found in the code; `all` runs deps, cover, cards, text and stale. `--json` works with every mode
 but `gate`.
-Mode `cards` reports a card with `paths:` that is longer than the hook context limit (`card-over-hook-limit`):
-the loader can never send it.
+Mode `cards` reports a card with `paths:`, or a conventions.md the loader would send, that is longer than the hook
+context limit (`card-over-hook-limit`): the loader can never send it.
 Mode `text` reads each covered file that has an applicable forbidden pattern and reports each matching line once per
 (pattern, stripped line text): its known key is made of these two, so it holds while lines move or a message is reworded.
 Mode `baseline` (not in `all`) writes baseline_file from the findings of deps, cover, cards and text: it creates the
@@ -128,12 +129,14 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 from arch_common import (
+    CONVENTIONS_CARD_ID,
     DEFAULT_PROFILES_DIR,
     HOOK_CONTEXT_LIMIT_CHARS,
     STATUS_LINE_PREFIX,
     card_portion,
     child_env,
     compile_glob,
+    conventions_text,
     front_matter_list,
     match_any_glob,
     parse_frontmatter,
@@ -1152,6 +1155,13 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
                     detail=f"paths {paths} match no files in repo '{ccfg['code_repo']}'",
                 )
             )
+
+    # 5. The skill's generic rules go out as one more card: only the hook limit applies to them
+    conventions = conventions_text(profiles_dir, ccfg)
+    if conventions is not None:
+        over_limit = _over_hook_limit(CONVENTIONS_CARD_ID, conventions)
+        if over_limit is not None:
+            violations.append(over_limit)
 
     return violations
 

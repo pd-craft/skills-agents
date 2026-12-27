@@ -10,6 +10,8 @@ skill); a project card of the same file name replaces a profile card. The globs 
 code repo's configured dir. A file counts when it is in that dir of any checkout with the code
 repo's git common dir, so every worktree counts and docs and code may be one repo; when the code
 repo is no git repository, a file under its dir counts. Any other file gets nothing.
+A file that one of these cards matches also gets this skill's `conventions.md`, as the last card,
+unless the config's `cards.conventions` is false.
 
 The cards of one call go out as one context string of at most `HOOK_CONTEXT_LIMIT_CHARS` characters
 (`arch_common.py`): in card order, each card that fits together with those before it. A card that
@@ -42,12 +44,14 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 from arch_common import (
     CARD_SEPARATOR,
+    CONVENTIONS_CARD_ID,
     DEFAULT_PROFILES_DIR,
     HOOK_CONTEXT_LIMIT_CHARS,
     STATUS_LINE_PREFIX,
     card_portion,
     child_env,
     compile_glob,
+    conventions_text,
     front_matter_list,
     match_any_glob,
     parse_frontmatter,
@@ -77,6 +81,7 @@ class Setup:
     code_root: Path
     card_globs: tuple[str, ...]
     profiles: tuple[str, ...]
+    cards_config: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -115,6 +120,7 @@ def load_setup(config: Path) -> Setup | None:
         code_root=repos[cards["code_repo"]],
         card_globs=globs,
         profiles=tuple(raw.get("profiles") or ()),
+        cards_config=cards,
     )
 
 
@@ -396,6 +402,10 @@ def handle_payload(
     matched = [card for card in load_cards(setup, profiles_dir) if match_any_glob(repo_rel, card.patterns)]
     if not matched:
         return None
+    # Only beside another card: those globs tell source files from the docs and config of a one-repo project
+    conventions = conventions_text(profiles_dir, setup.cards_config)
+    if conventions is not None:
+        matched.append(Card(CONVENTIONS_CARD_ID, [], conventions))
 
     matched_ids = [card.card_id for card in matched]
     portions = [(card.card_id, card_portion(card.card_id, card.text)) for card in matched]
