@@ -63,7 +63,7 @@ Trigger: Phase 2 done. Writes only a draft in a scratch dir.
 Trigger: a proposal. One numbered batch, each with a recommended answer; wait.
 
 1. Kinds: names, dirs, `may_import_kinds`, which are `pure`, which wire implementations.
-2. Exemptions, each with its reason; `required_globs` (tests and fakes per block).
+2. Exemptions, each with its reason.
 3. Presets to adopt now, each with the way existing code adopts it (`presets/README.md`).
 4. `gates`: the project's compile, lint and test commands, in that order.
 5. Where the gate runs: commit hook, CI, or both. CI: how the runner gets the common repo.

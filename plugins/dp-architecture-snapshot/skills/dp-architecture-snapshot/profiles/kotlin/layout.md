@@ -17,12 +17,12 @@ src/main/kotlin/<root path>/
   domain/<topic>/<Type>.kt             pure logic
   services/<name>/api/<Name>.kt        interface and its types
   services/<name>/impl/Default<Name>.kt
-src/test/kotlin/<root path>/
+src/test/kotlin/<root path>/           each file only where `code-rules.md` rule 4 asks for it
   domain/<topic>/<Type>Test.kt
   services/<name>/api/fake/Fake<Name>.kt
   services/<name>/api/<Name>ContractTest.kt    abstract
   services/<name>/api/Fake<Name>Test.kt        the contract on the fake
-  services/<name>/impl/Default<Name>Test.kt    the contract on the real one
+  services/<name>/impl/Default<Name>Test.kt    the real one, through its API
 ```
 - Multiplatform: the same tree under `src/commonMain/kotlin` and `src/commonTest/kotlin`; a platform's implementation goes to `services/<name>/impl/` of its source set (`src/androidMain/kotlin`, …).
 - Several Gradle modules: the same tree in each. A fake that another module's tests need goes to `src/testFixtures/kotlin` (Gradle plugin `java-test-fixtures`) or to a test-support module.
@@ -31,14 +31,11 @@ Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for
 ```json
 [
   {"name": "domain", "globs": ["**/src/*/kotlin/<root path>/domain/**"],
-   "block_regex": "/<root path>/(?P<block>domain/[^/]+)/",
-   "required_globs": ["**/{block}/**/*Test.kt"]},
+   "block_regex": "/<root path>/(?P<block>domain/[^/]+)/"},
   {"name": "service_api", "globs": ["**/src/*/kotlin/<root path>/services/*/api/**"],
-   "block_regex": "/<root path>/(?P<block>services/[^/]+)/api/",
-   "required_globs": ["**/{block}/api/fake/*.kt", "**/{block}/api/*ContractTest.kt"]},
+   "block_regex": "/<root path>/(?P<block>services/[^/]+)/api/"},
   {"name": "service_impl", "globs": ["**/src/*/kotlin/<root path>/services/*/impl/**"],
-   "block_regex": "/<root path>/(?P<block>services/[^/]+)/impl/",
-   "required_globs": ["**/{block}/impl/*Test.kt"]},
+   "block_regex": "/<root path>/(?P<block>services/[^/]+)/impl/"},
   {"name": "app", "repo": "code", "language": "kotlin", "globs": ["**/src/*/kotlin/<root path>/app/**"],
    "can_wire_impl": true, "may_import_kinds": ["*"]}
 ]

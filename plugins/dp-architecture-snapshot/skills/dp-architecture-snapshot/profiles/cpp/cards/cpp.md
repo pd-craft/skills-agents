@@ -27,7 +27,7 @@ The C++ form of the rules in `code-rules.md`, sent with this card; a line here a
 - An abstract class exists only as a port's API; elsewhere call the function or type directly. [text gate]
 - An expected failure never leaves an API as an exception.
 - A fake is a plain class that implements the API in memory, a mock uses `MOCK_METHOD`. A second definition at link time, `-Wl,--wrap` and a macro that renames a call reach any code: rule 4 holds for them too.
-- A port's contract tests are one suite parameterised by a factory, run for the fake and the real implementation. [structure check: only that the files exist]
+- The contract tests of a shared fake (rule 4) are one suite parameterised by a factory, run for the fake and the real implementation.
 
 **Across blocks**
 - Text for the user leaves C++ as an enum or struct case that the UI maps to a key.

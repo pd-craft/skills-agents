@@ -17,12 +17,12 @@ src/
   domain/<topic>/<type>.h, <type>.cpp  pure logic
   services/<name>/api/<name>.h         abstract class and its types
   services/<name>/impl/default_<name>.h, default_<name>.cpp
-tests/
+tests/                                 each file only where `code-rules.md` rule 4 asks for it
   domain/<topic>/<type>_test.cpp
   services/<name>/api/fake/fake_<name>.h
   services/<name>/api/<name>_contract.h        the suite, given a factory
   services/<name>/api/fake_<name>_test.cpp     the contract on the fake
-  services/<name>/impl/default_<name>_test.cpp the contract on the real one
+  services/<name>/impl/default_<name>_test.cpp the real one, through its API
 ```
 - A C interface for another language is its own API dir with a C header; its `impl/` turns null pointers and codes into the types of the blocks behind it. Its header needs raw pointers: give it an exemption with `allow_patterns` and that reason.
 
@@ -30,14 +30,11 @@ Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for
 ```json
 [
   {"name": "domain", "globs": ["{src,tests}/domain/**"],
-   "block_regex": "^(?:src|tests)/(?P<block>domain/[^/]+)/",
-   "required_globs": ["tests/{block}/**/*_test.cpp"]},
+   "block_regex": "^(?:src|tests)/(?P<block>domain/[^/]+)/"},
   {"name": "service_api", "globs": ["{src,tests}/services/*/api/**"],
-   "block_regex": "^(?:src|tests)/(?P<block>services/[^/]+)/api/",
-   "required_globs": ["tests/{block}/api/fake/*.h", "tests/{block}/api/*_contract.h"]},
+   "block_regex": "^(?:src|tests)/(?P<block>services/[^/]+)/api/"},
   {"name": "service_impl", "globs": ["{src,tests}/services/*/impl/**"],
-   "block_regex": "^(?:src|tests)/(?P<block>services/[^/]+)/impl/",
-   "required_globs": ["tests/{block}/impl/*_test.cpp"]},
+   "block_regex": "^(?:src|tests)/(?P<block>services/[^/]+)/impl/"},
   {"name": "app", "repo": "code", "language": "cpp", "globs": ["{src,tests}/app/**"],
    "can_wire_impl": true, "may_import_kinds": ["*"]}
 ]

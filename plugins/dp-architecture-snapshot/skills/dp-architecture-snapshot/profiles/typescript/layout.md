@@ -17,26 +17,24 @@ src/
   domain/<topic>/<name>.ts             pure logic
   services/<name>/api/index.ts         the port and its types
   services/<name>/impl/<name>.ts       the factory
-test/
+test/                                  each file only where `code-rules.md` rule 4 asks for it
   domain/<topic>/<name>.test.ts
   services/<name>/api/fake/fake<Name>.ts
   services/<name>/api/<name>.contract.ts     the suite, given a factory
   services/<name>/api/fake<Name>.test.ts     the contract on the fake
-  services/<name>/impl/<name>.test.ts        the contract on the real one
+  services/<name>/impl/<name>.test.ts        the real one, through its API
 ```
 
 Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for the composition root:
 ```json
 [
   {"name": "domain", "globs": ["{src,test}/domain/**"],
-   "block_regex": "^(?:src|test)/(?P<block>domain/[^/]+)/",
-   "required_globs": ["test/{block}/**/*.test.{ts,tsx}"]},
+   "block_regex": "^(?:src|test)/(?P<block>domain/[^/]+)/"},
   {"name": "service_api", "globs": ["{src,test}/services/*/api/**"],
    "block_regex": "^(?:src|test)/(?P<block>services/[^/]+)/api/",
-   "required_globs": ["src/{block}/api/index.ts", "test/{block}/api/fake/*.ts", "test/{block}/api/*.contract.ts"]},
+   "required_globs": ["src/{block}/api/index.ts"]},
   {"name": "service_impl", "globs": ["{src,test}/services/*/impl/**"],
-   "block_regex": "^(?:src|test)/(?P<block>services/[^/]+)/impl/",
-   "required_globs": ["test/{block}/impl/*.test.{ts,tsx}"]},
+   "block_regex": "^(?:src|test)/(?P<block>services/[^/]+)/impl/"},
   {"name": "app", "repo": "code", "language": "typescript", "globs": ["{src,test}/app/**"],
    "can_wire_impl": true, "may_import_kinds": ["*"]}
 ]

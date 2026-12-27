@@ -15,14 +15,18 @@ An **end** of a flow is where input enters (the boundary) or output leaves (rend
    - No sentinel value (`-1`, an empty text) stands in for null or absence, except a named one on a hot path where a wrapper would allocate.
    - A nullable value from a platform or library is converted to a named case where it enters.
    - A UI component may mirror its framework's optional slot or callback parameter.
-4. **Testable at the boundary.** [structure check: required file]
+4. **Tests only where they protect, through the public surface.**
+   - A test calls what other blocks call: a block's API, or the public functions of pure code. Nothing inside a block is tested on its own.
+   - Worth a test: pure logic that decides or computes; the contract of an API or a port; a limit that nothing else checks (a hot path's allocation); a fixed bug, its failing test first.
+   - No test for glue, wiring, layout, a plain accessor or a design value (a colour, a size, a duration). No test count and no coverage figure is a goal.
+   - Each test has a case that fails on a wrong value.
    - Pure code is tested by input and output, with nothing replaced.
    - A test replaces only a block's API or a port at an end, by a fake or a mocking library, one way per project. A test that must replace anything else shows a side effect in the wrong place: move it to an end.
-   - A fake that tests share passes the port's contract tests, as the real implementation does.
+   - A fake that the tests of several blocks share passes the port's contract tests, as the real implementation does; one that a single block's tests use needs none.
    - Integration is tested only at the wiring or in a rig, a named test set-up that wires real implementations.
 5. **User-visible text** comes only from resources, by key; code and data carry keys. Log, trace and developer text is not user-visible. Skipped in a project without UI. [linter or lint]
 6. **No literal with a meaning in logic.** [compiler or linter]
    - An implementation constant is named in the file of its only user.
    - A tunable reaches a block as a parameter or as the config type of its API, handed over by the wiring. A block never reads the central config place, and never fetches a tunable per event on a hot path.
-7. **A feature switch** is read once at the wiring, which picks the implementation; a block holds no switch. It is tested on and off.
+7. **A feature switch** is read once at the wiring, which picks the implementation; a block holds no switch. What rule 4 asks to test is tested with it on and off.
 8. **Trace and measure points** sit at boundaries (event in, state transition, effect start and end, port call), never inside pure code, and cost nothing on a hot path when off.

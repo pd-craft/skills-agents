@@ -41,7 +41,7 @@ Config format (JSON, versioned):
         "pure": false,                                  // true: the language's impure_imports are forbidden in this kind's files (deps rule impure-import)
         "forbidden_patterns": [{"pattern": "<regex>", "message": "<text>", "lint": false}],  // regexes searched in each source line of this kind's files; a match is a forbidden-pattern finding of mode text, or with "lint": true (a code convention, no structure) of mode lint
         "forbidden_blocks": ["^services/audio$"],       // regexes matched against target block names
-        "required_globs": ["**/{block}/fake/*.kt"],     // mode cover: each block of the kind holds a file matching every glob ({block} = the block's name, literal; a must with a block_regex; no match: block-without-required-file); files = all listed files of the kind's repo outside exclude_globs
+        "required_globs": ["**/{block}/index.ts"],      // optional; mode cover: each block of the kind holds a file matching every glob ({block} = the block's name, literal; a must with a block_regex; no match: block-without-required-file); files = all listed files of the kind's repo outside exclude_globs
         "file_rules": [                                 // optional per-file restrictions within a kind
           {
             "when_not_matching": ["*Root.kt", "*Preview.kt", "*Tests.kt"],  // globs on the file name or the path

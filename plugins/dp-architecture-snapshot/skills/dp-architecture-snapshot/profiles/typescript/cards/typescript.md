@@ -25,7 +25,7 @@ The TypeScript form of the rules in `code-rules.md`, sent with this card; a line
 **Boundary and tests**
 - A block's API is its `api/index.ts`, which names each export. [linter]
 - A fake is a function `fakePlayer(): Player`, passed to the factory. `vi.mock`, `jest.mock`, `mock.module` and `vi.stubGlobal` reach any code: rule 4 holds for them too.
-- A port's contract tests are a function `playerContract(create)` that the tests of the fake and of the real implementation call. [structure check: only that the files exist]
+- The contract tests of a shared fake (rule 4) are a function `playerContract(create)` that the tests of the fake and of the real implementation call.
 
 **Across blocks**
 - User-visible text is a key lookup, also in `title`, `alt`, `placeholder` and `aria-label`. [linter]

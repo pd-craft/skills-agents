@@ -22,7 +22,7 @@ The Kotlin form of the rules in `code-rules.md`, sent with this card; a line her
 **Boundary and tests**
 - An implementation is `internal`.
 - A fake is a plain class `Fake<Api>`, a mock is `mockk<Player>()`: never of an `internal` type. `mockkStatic`, `mockkObject`, `mockkConstructor` and Mockito's `mockStatic` and `mockConstruction` reach any code: rule 4 holds for them too.
-- A port's contract tests are an abstract class with `abstract fun create()`, and one subclass each for the fake and the real implementation; coroutines run in `runTest`. [structure check: only that the files exist]
+- The contract tests of a shared fake (rule 4) are an abstract class with `abstract fun create()`, and one subclass each for the fake and the real implementation; coroutines run in `runTest`.
 
 **Across blocks**
 - User-visible text is a resource lookup such as `stringResource(…)`, also in content descriptions, notifications and messages made from an exception. [lint]
