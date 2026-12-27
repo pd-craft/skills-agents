@@ -1471,11 +1471,26 @@ class ArchCheckFixtureTests(unittest.TestCase):
         baseline = self.docs / "docs/architecture/baseline.json"
         self.assertEqual(
             json.loads(baseline.read_text(encoding="utf-8")),
-            [f"text|forbidden-pattern|{self.DOMAIN_MODE}|{self.MARK_DETAIL}"],
+            [f"text|forbidden-pattern|{self.DOMAIN_MODE}|'val mark = MARK_TEXT_GATE()' (matched /MARK_TEXT_GATE/)"],
         )
         write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\n// one\n// two\n" + self.MARK_LINE)
         rc, out, err = run_cli(self.config_path, "text", as_json=False)
         self.assertEqual((rc, out.splitlines()), (0, ["(1 known finding(s), still to fix)", "OK (text)"]), msg=err)
+
+    def test_rewording_a_message_or_adding_an_impure_pattern_keeps_the_known_keys(self) -> None:
+        def configure(message: str, impure: list[str]) -> None:
+            self._text_config(kind_rules={"domain": [{**self.MARK_RULE, "message": message}]}, pure_kinds=("domain",), baseline=True)
+            cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
+            cfg["languages"]["kotlin"]["impure_imports"] = impure
+            write(self.config_path, json.dumps(cfg))
+
+        configure("no marker", [r"^java\.io\."])
+        write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\nimport java.io.File\n" + self.MARK_LINE)
+        rc0, out0, err0 = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual((rc0, out0), (0, "baseline: 2 key(s) (2 added, 0 removed)\n"), msg=err0)
+        configure("markers belong in the test kinds", [r"^java\.", r"^java\.io\."])
+        rc, data, err = run_cli(self.config_path, "all")
+        self.assertEqual((rc, data["violations"], data["suppressed"]), (0, [], 2), msg=err)
 
     def test_allow_patterns_exemption_removes_the_findings_of_its_file_only(self) -> None:
         other = "core/src/commonMain/kotlin/com/example/domain/math/Other.kt"

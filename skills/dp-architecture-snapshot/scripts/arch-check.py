@@ -82,7 +82,7 @@ Modes `deps`, `cover`, `cards` and `text` check, `stale` reports watched docs wh
 but `gate`.
 Mode `cards` reports a card longer than the hook context limit (`card-over-hook-limit`): the loader can never send it.
 Mode `text` reads each covered file that has an applicable forbidden pattern and reports each matching line once per
-(pattern, stripped line text): the finding carries no line number, so its known key holds while lines move.
+(pattern, stripped line text): its known key is made of these two, so it holds while lines move or a message is reworded.
 Mode `baseline` (not in `all`) writes baseline_file from the findings of deps, cover, cards and text: it creates the
 file when missing, else drops the keys that no longer occur; `--add` also records new findings. A check mode
 fails on a known key of its own mode that no finding has any more (`baseline:fixed`).
@@ -554,12 +554,14 @@ def run_text(files: list[SourceFile]) -> list[Violation]:
             for rule in sf.kind.text_rules:
                 if rule.pattern.search(line) and (rule.pattern.pattern, stripped) not in reported:
                     reported.add((rule.pattern.pattern, stripped))
+                    match = f"'{stripped}' (matched /{rule.pattern.pattern}/)"
                     violations.append(
                         Violation(
                             mode="text",
                             rule="forbidden-pattern",
                             file=sf.rel_path,
-                            detail=f"{rule.message}: '{stripped}' (matched /{rule.pattern.pattern}/)",
+                            detail=f"{rule.message}: {match}",
+                            key_detail=match,  # the message is not in the key: rewording it keeps the known findings
                         )
                     )
     return violations
@@ -809,6 +811,7 @@ def run_deps(
                         rule="impure-import",
                         file=sf.rel_path,
                         detail=f"pure kind '{k.name}' imports '{raw_imp}' (matched /{hit.pattern}/ of language '{sf.language}')",
+                        key_detail=f"pure kind '{k.name}' imports '{raw_imp}'",  # which pattern hits first depends on the list's order
                     )
                 )
 
