@@ -12,8 +12,10 @@ repo's git common dir, so every worktree counts and docs and code may be one rep
 repo is no git repository, a file under its dir counts. Any other file gets nothing.
 
 Per session and agent the injected cards are kept in a state dir, which SessionStart and
-PreCompact clear. A failure is one stderr line and no output: a hook never breaks a tool call.
-On SessionStart a project whose snapshot is not clean gets one context line, from the check script's `status` mode.
+PreCompact clear: one agent's when the payload names it, else all of the session. A failure is
+one stderr line, exit 0 and no output: a hook never breaks a tool call.
+On SessionStart a project whose snapshot is not clean gets one context line, from the check
+script's `status` mode.
 """
 
 from __future__ import annotations
@@ -284,17 +286,15 @@ def append_log(log_path: Path, record: dict[str, Any]) -> None:
 # SessionStart: the snapshot's state (the check script's status mode, in a child process)
 # ---------------------------------------------------------------------------
 
-def session_start_context(config: Path, profiles_option: Path | None) -> str | None:
+def session_start_context(config: Path, profiles_dir: Path) -> str | None:
     """The context line for a snapshot that is not clean; None when it is clean, has no config or the check fails."""
     if not config.is_file():
         return None
     # The counts come from the check script itself, so a change of its rules reaches this line without a change here.
     cmd = [
         sys.executable, "-I", "-B", str(Path(_SCRIPTS_DIR, "arch-check.py")),
-        "--config", str(config), "status", "--json",
+        "--config", str(config), "--profiles-dir", str(profiles_dir), "status", "--json",
     ]
-    if profiles_option is not None:
-        cmd += ["--profiles-dir", str(profiles_option)]
     try:
         proc = subprocess.run(cmd, capture_output=True, encoding="utf-8", env=_child_env(), timeout=STATUS_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -334,7 +334,6 @@ def handle_payload(
     state_dir: Path,
     log_path: Path | None,
     profiles_dir: Path,
-    profiles_option: Path | None = None,
     event_override: str | None = None,
 ) -> dict[str, Any] | None:
     event = event_override or str(payload.get("hook_event_name") or "PreToolUse")
@@ -347,7 +346,7 @@ def handle_payload(
         reset_seen(state_dir, session_id, agent_id if payload.get("agent_id") else None)
         out = None
         if event in SESSION_START_EVENTS:
-            line = session_start_context(resolve_config_path(config_option, cwd), profiles_option)
+            line = session_start_context(resolve_config_path(config_option, cwd), profiles_dir)
             if line is not None:
                 out = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": line}}
         if log_path is not None:
@@ -433,14 +432,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         raw = sys.stdin.buffer.read().strip()  # bytes: JSON is UTF-8 whatever the locale
         payload = json.loads(raw) if raw else {}
-        profiles_option = Path(args.profiles_dir).resolve() if args.profiles_dir else None
         out = handle_payload(
             payload,
             config_option=args.config,
             state_dir=resolve_state_dir(args.state_dir),
             log_path=resolve_log(args.log),
-            profiles_dir=profiles_option or DEFAULT_PROFILES_DIR,
-            profiles_option=profiles_option,
+            profiles_dir=Path(args.profiles_dir).resolve() if args.profiles_dir else DEFAULT_PROFILES_DIR,
             event_override=args.event,
         )
         if out is not None:
