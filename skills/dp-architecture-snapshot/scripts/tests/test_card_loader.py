@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -148,19 +149,25 @@ class CardLoaderTests(unittest.TestCase):
     def _args(self) -> list[str]:
         return ["--config", str(self.config), "--state-dir", str(self.state_dir), "--log", str(self.log_path)]
 
-    def _run(self, stdin: str, *, args: list[str] | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    def _start(self, *, args: list[str] | None = None, env: dict[str, str] | None = None) -> subprocess.Popen[str]:
         base_env = {k: v for k, v in ENV.items() if k not in LOADER_ENV}
         base_env["HOME"] = str(self.home)
         base_env.update(env or {})
         # -I as the hook runs it; -B keeps bytecode out of the skill dir.
-        return subprocess.run(
+        return subprocess.Popen(
             [sys.executable, "-I", "-B", str(SCRIPT), *(self._args() if args is None else args)],
-            input=stdin,
-            capture_output=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             env=base_env,
             cwd=str(self.tmp),
         )
+
+    def _run(self, stdin: str, *, args: list[str] | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        with self._start(args=args, env=env) as proc:
+            out, err = proc.communicate(stdin)
+        return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 
     def _hook(self, payload: dict, *, args: list[str] | None = None, env: dict[str, str] | None = None) -> dict | None:
         proc = self._run(json.dumps(payload), args=args, env=env)
@@ -241,6 +248,31 @@ class CardLoaderTests(unittest.TestCase):
         )
         self.assertIn(card_id("audio-service.md"), _card_ids(self._hook(main_payload)))
 
+    def test_parallel_reads_inject_each_card_exactly_once(self) -> None:
+        # One session reads several files at once, so its hook processes run at the same time.
+        files = [REDUCE, STATE_API, UI_FILE, UI_FILE] * 5
+        procs = [self._start() for _ in files]
+        time.sleep(0.5)  # all are up and wait for stdin
+        for proc, rel in zip(procs, files):
+            proc.stdin.write(json.dumps(self._read("sess-par", self.code / rel)))
+            proc.stdin.close()
+        injected: list[str] = []
+        for proc in procs:
+            out, err = proc.stdout.read(), proc.stderr.read()
+            proc.stdout.close()
+            proc.stderr.close()
+            self.assertEqual((proc.wait(), err), (0, ""))
+            injected += _card_ids(json.loads(out) if out else None)
+        self.assertEqual(sorted(injected), [card_id("kotlin.md"), card_id("state.md"), card_id("ui.md")])
+
+    def test_a_damaged_state_file_costs_a_repeat_at_most(self) -> None:
+        payload = self._read("sess-bad", self.code / REDUCE)
+        self._hook(payload)
+        (state_file,) = self.state_dir.iterdir()
+        state_file.write_bytes(b"\xff\xfe[\x00 cut")
+        self.assertEqual(_card_ids(self._hook(payload)), [card_id("kotlin.md"), card_id("state.md")])
+        self.assertIsNone(self._hook(payload))
+
     def test_write_new_file_and_ignore_docs_repo(self) -> None:
         new_file = self.code / "shared/src/commonMain/kotlin/com/example/app/effects/audio/NewEffect.kt"
         res = self._hook(self._read("sess-new", new_file, tool="Write"))
@@ -316,7 +348,7 @@ class CardLoaderTests(unittest.TestCase):
                 self.assertEqual(_card_ids(res), [card_id("kotlin.md"), card_id("state.md")])
                 written = [
                     str(d) for d in expected_dirs.values()
-                    if (d / f"{session}__main.json").exists()
+                    if (d / f"{session}__main.txt").exists()
                 ]
                 self.assertEqual(written, [str(expected_dirs[label])])
 

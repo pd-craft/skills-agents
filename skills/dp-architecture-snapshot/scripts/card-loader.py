@@ -218,40 +218,43 @@ def _safe_key(value: str) -> str:
 
 
 def _state_file(state_dir: Path, session_id: str, agent_id: str) -> Path:
-    return state_dir / f"{_safe_key(session_id)}__{_safe_key(agent_id)}.json"
+    return state_dir / f"{_safe_key(session_id)}__{_safe_key(agent_id)}.txt"
 
 
-def load_seen(state_dir: Path, session_id: str, agent_id: str) -> set[str]:
-    sf = _state_file(state_dir, session_id, agent_id)
-    if not sf.exists():
-        return set()
-    try:
-        data = json.loads(sf.read_text(encoding="utf-8"))
-        if isinstance(data, list):
-            return {str(x) for x in data}
-    except (OSError, json.JSONDecodeError):
-        pass
-    return set()
+def claim_cards(state_dir: Path, session_id: str, agent_id: str, card_ids: list[str]) -> list[str]:
+    """The cards not injected yet, now marked as injected.
 
-
-def save_seen(state_dir: Path, session_id: str, agent_id: str, seen: set[str]) -> None:
+    Parallel tool calls run this at the same time: each appends its pid and cards in one write, and the
+    first line that names a card owns it. A damaged line is skipped.
+    """
     state_dir.mkdir(parents=True, exist_ok=True)
-    sf = _state_file(state_dir, session_id, agent_id)
-    tmp = sf.with_suffix(".tmp")
-    tmp.write_text(json.dumps(sorted(seen)), encoding="utf-8")
-    tmp.replace(sf)
+    pid = str(os.getpid())
+    with _state_file(state_dir, session_id, agent_id).open("a+", encoding="utf-8", errors="replace") as f:
+
+        def owners() -> dict[str, str]:
+            f.seek(0)
+            found: dict[str, str] = {}
+            for line in f.read().splitlines():
+                owner, _, card_id = line.partition(" ")
+                found.setdefault(card_id, owner)
+            return found
+
+        seen = owners()
+        new = [card_id for card_id in card_ids if card_id not in seen]
+        if not new:
+            return []
+        f.write("".join(f"\n{pid} {card_id}" for card_id in new) + "\n")
+        f.flush()
+        now = owners()
+    return [card_id for card_id in new if now.get(card_id) == pid]
 
 
 def reset_seen(state_dir: Path, session_id: str, agent_id: str | None) -> None:
-    if not state_dir.exists():
-        return
     if agent_id:
-        sf = _state_file(state_dir, session_id, agent_id)
-        if sf.exists():
-            sf.unlink()
+        _state_file(state_dir, session_id, agent_id).unlink(missing_ok=True)
     else:
-        for entry in state_dir.glob(f"{_safe_key(session_id)}__*.json"):
-            entry.unlink()
+        for entry in state_dir.glob(f"{_safe_key(session_id)}__*.txt"):
+            entry.unlink(missing_ok=True)
 
 
 def append_log(log_path: Path, record: dict[str, Any]) -> None:
@@ -367,13 +370,9 @@ def handle_payload(
     if not matched:
         return None
 
-    seen = load_seen(state_dir, session_id, agent_id)
-    to_inject = [card for card in matched if card.card_id not in seen]
-    injected_ids = [card.card_id for card in to_inject]
     matched_ids = [card.card_id for card in matched]
-    if injected_ids:
-        seen.update(injected_ids)
-        save_seen(state_dir, session_id, agent_id, seen)
+    injected_ids = claim_cards(state_dir, session_id, agent_id, matched_ids)
+    to_inject = [card for card in matched if card.card_id in injected_ids]
 
     if log_path is not None:
         append_log(
