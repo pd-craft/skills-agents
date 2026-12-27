@@ -39,6 +39,34 @@ LOADER_ENV = (
     "CLAUDE_PLUGIN_DATA",
     "CLAUDE_PROJECT_DIR",
 )
+# SessionStart fixtures: the languages and kinds that the check script's status mode needs.
+SNAPSHOT_LANGUAGES = {
+    "kotlin": {
+        "extensions": [".kt"],
+        "resolver": "package",
+        "package_regex": r"^package\s+([\w.]+)",
+        "import_regexes": [r"^import\s+([\w.*]+)"],
+    },
+    "cpp": {
+        "extensions": [".h", ".cpp"],
+        "resolver": "include",
+        "import_regexes": [r'^\s*#include\s+([<"][^>"]+[>"])'],
+    },
+}
+SNAPSHOT_KINDS = [
+    {"name": "shared", "repo": "code", "language": "kotlin", "globs": ["shared/**/*.kt"],
+     "may_import_kinds": ["shared"], "forbidden_imports": [r"^android\."]},
+    {"name": "compose", "repo": "code", "language": "kotlin", "globs": ["composeApp/**/*.kt"],
+     "may_import_kinds": ["shared", "compose"]},
+    {"name": "engine", "repo": "code", "language": "cpp", "globs": ["engine/**"],
+     "may_import_kinds": ["engine"]},
+]
+# The known-list key of the forbidden-import finding in REDUCE (check script: mode|rule|file|detail).
+KNOWN_REDUCE = r"deps|forbidden-import|shared/src/commonMain/kotlin/com/example/app/services/state/impl/Reduce.kt|kind 'shared' forbids import 'android.os.Bundle' (matched /^android\./)"
+SNAPSHOT_LINE = (
+    "Architecture snapshot not clean: deps {deps}, cover 0, cards 0, fixed 0, stale 0 of 0. "
+    "Details: skill dp-architecture-snapshot, mode all."
+)
 
 
 def card_id(name: str) -> str:
@@ -395,6 +423,88 @@ class CardLoaderTests(unittest.TestCase):
         ctx = res["hookSpecificOutput"]["additionalContext"]
         self.assertIn("Fixture rule of first-lang.", ctx)
         self.assertNotIn("second-lang", ctx)
+
+    # --- SessionStart: the snapshot's line ---------------------------------------------------
+
+    def _setup_snapshot(self, *, config_version: int = 1, known: list[str] | None = None) -> None:
+        """A snapshot that is clean as written: the check config's kinds, the code files, no card without code."""
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        config.update(config_version=config_version, languages=SNAPSHOT_LANGUAGES, kinds=SNAPSHOT_KINDS)
+        config["cards"]["disjoint_ignore_cards"] = ["kotlin.md"]
+        if known is not None:
+            config["baseline_file"] = "known.json"
+            _write(self.docs / "docs/architecture/known.json", json.dumps(known))
+        _write(self.config, json.dumps(config, indent=2) + "\n")
+        (self.docs / CARD_DIR / "effects.md").unlink()  # its paths match no code file
+        self._write_kotlin(REDUCE, "com.example.app.services.state.impl")
+        self._write_kotlin(STATE_API, "com.example.app.services.state.api")
+        self._write_kotlin(UI_FILE, "com.example.app.ui.fx")
+
+    def _write_kotlin(self, rel: str, package: str, *imports: str) -> None:
+        _write(self.code / rel, f"package {package}\n" + "".join(f"import {name}\n" for name in imports))
+
+    def _session_start(self, session: str = "sess-start") -> dict:
+        return {"hook_event_name": "SessionStart", "session_id": session, "source": "startup", "cwd": str(self.docs)}
+
+    def _session_line(self, out: dict | None) -> str:
+        self.assertIsNotNone(out)
+        return out["hookSpecificOutput"]["additionalContext"]
+
+    def test_session_start_on_a_clean_snapshot_prints_nothing(self) -> None:
+        self._setup_snapshot()
+        self.assertIsNone(self._hook(self._session_start()))
+        self.assertFalse(self._log_records()[-1]["line_out"])
+
+    def test_session_start_on_one_boundary_finding_prints_one_context_line(self) -> None:
+        self._setup_snapshot()
+        self._write_kotlin(REDUCE, "com.example.app.services.state.impl", "android.os.Bundle")
+        out = self._hook(self._session_start())
+        self.assertEqual(
+            out,
+            {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": SNAPSHOT_LINE.format(deps=1)}},
+        )
+        self.assertTrue(self._log_records()[-1]["line_out"])
+
+    def test_known_finding_that_covers_the_only_one_makes_the_snapshot_clean(self) -> None:
+        self._setup_snapshot(known=[KNOWN_REDUCE])
+        self._write_kotlin(REDUCE, "com.example.app.services.state.impl", "android.os.Bundle")
+        self.assertIsNone(self._hook(self._session_start()))
+
+    def test_known_list_covering_one_of_two_findings_names_the_new_one_and_the_known_count(self) -> None:
+        self._setup_snapshot(known=[KNOWN_REDUCE])
+        self._write_kotlin(REDUCE, "com.example.app.services.state.impl", "android.os.Bundle")
+        self._write_kotlin(STATE_API, "com.example.app.services.state.api", "android.util.Log")
+        line = self._session_line(self._hook(self._session_start()))
+        self.assertEqual(line, SNAPSHOT_LINE.format(deps=1) + " Known findings still to fix: 1.")
+
+    def test_precompact_on_an_unclean_snapshot_prints_nothing_and_still_resets(self) -> None:
+        self._setup_snapshot()
+        self._write_kotlin(REDUCE, "com.example.app.services.state.impl", "android.os.Bundle")
+        jni = self._read("sess-pc", self.code / JNI)
+        self.assertIn(card_id("audio-service.md"), _card_ids(self._hook(jni)))
+        self.assertIsNone(self._hook({"hook_event_name": "PreCompact", "session_id": "sess-pc", "agent_id": "main"}))
+        self.assertIn(card_id("audio-service.md"), _card_ids(self._hook(jni)))
+
+    def test_config_the_check_script_rejects_prints_nothing_and_exits_zero(self) -> None:
+        self._setup_snapshot(config_version=2)
+        proc = self._run(json.dumps(self._session_start()))
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(proc.stdout, "")
+        self.assertEqual(
+            proc.stderr.splitlines(),
+            ["card-loader: arch status check failed: exit 2: error: unsupported config_version 2 (expected 1)"],
+        )
+
+    def test_session_start_resets_the_injected_cards_with_or_without_a_line(self) -> None:
+        self._setup_snapshot()
+        self._write_kotlin(REDUCE, "com.example.app.services.state.impl", "android.os.Bundle")
+        jni = self._read("sess-ss-reset", self.code / JNI)
+        self.assertIn(card_id("audio-service.md"), _card_ids(self._hook(jni)))
+        self._session_line(self._hook(self._session_start("sess-ss-reset")))  # not clean: a line goes out
+        self.assertIn(card_id("audio-service.md"), _card_ids(self._hook(jni)))
+        self._write_kotlin(REDUCE, "com.example.app.services.state.impl")  # fixed: clean, no line
+        self.assertIsNone(self._hook(self._session_start("sess-ss-reset")))
+        self.assertIn(card_id("audio-service.md"), _card_ids(self._hook(jni)))
 
 
 if __name__ == "__main__":

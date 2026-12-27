@@ -13,6 +13,7 @@ file gets nothing.
 
 Per session and agent the injected cards are kept in a state dir, which SessionStart and
 PreCompact clear. A failure is one stderr line and no output: a hook never breaks a tool call.
+On SessionStart a project whose snapshot is not clean gets one context line, from the check script's `status` mode.
 """
 
 from __future__ import annotations
@@ -44,6 +45,8 @@ DEFAULT_CONFIG_REL = Path("docs/architecture/arch-check.json")
 DEFAULT_STATE_REL = Path(".local/state/dp-architecture-snapshot/card-loader-state")
 TOOLS = ("Read", "Edit", "Write")
 RESET_EVENTS = ("SessionStart", "PreCompact", "session-start", "pre-compact")
+SESSION_START_EVENTS = ("SessionStart", "session-start")
+STATUS_TIMEOUT_S = 10
 GLOB_META = "*?[{"
 
 
@@ -260,6 +263,49 @@ def append_log(log_path: Path, record: dict[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------------------
+# SessionStart: the snapshot's state (the check script's status mode, in a child process)
+# ---------------------------------------------------------------------------
+
+def session_start_context(config: Path, profiles_option: Path | None) -> str | None:
+    """The context line for a snapshot that is not clean; None when it is clean, has no config or the check fails."""
+    if not config.is_file():
+        return None
+    # The counts come from the check script itself, so a change of its rules reaches this line without a change here.
+    cmd = [
+        sys.executable, "-I", "-B", str(Path(_SCRIPTS_DIR, "arch-check.py")),
+        "--config", str(config), "status", "--json",
+    ]
+    if profiles_option is not None:
+        cmd += ["--profiles-dir", str(profiles_option)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=STATUS_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"card-loader: arch status check failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return None
+    if proc.returncode != 0:
+        first = (proc.stderr.strip().splitlines() or ["no error text"])[0]
+        print(f"card-loader: arch status check failed: exit {proc.returncode}: {first}", file=sys.stderr)
+        return None
+    try:
+        status = json.loads(proc.stdout)
+        if status["clean"]:
+            return None
+        modes = status["modes"]
+        line = (
+            f"Architecture snapshot not clean: deps {modes['deps']['new']}, cover {modes['cover']['new']}, "
+            f"cards {modes['cards']['new']}, fixed {status['fixed']}, stale {status['stale']} of {status['watched']}. "
+            "Details: skill dp-architecture-snapshot, mode all."
+        )
+        known = sum(m["known"] for m in modes.values())
+    except (ValueError, KeyError, TypeError):
+        print("card-loader: arch status check failed: its output is not the status JSON", file=sys.stderr)
+        return None
+    if known:
+        line += f" Known findings still to fix: {known}."
+    return line
+
+
+# ---------------------------------------------------------------------------
 # Hook handling
 # ---------------------------------------------------------------------------
 
@@ -270,15 +316,22 @@ def handle_payload(
     state_dir: Path,
     log_path: Path | None,
     profiles_dir: Path,
+    profiles_option: Path | None = None,
     event_override: str | None = None,
 ) -> dict[str, Any] | None:
     event = event_override or str(payload.get("hook_event_name") or "PreToolUse")
     session_id = str(payload.get("session_id") or "default")
     agent_id = str(payload.get("agent_id") or "main")
+    cwd = Path(str(payload.get("cwd") or os.getcwd()))
 
     if event in RESET_EVENTS:
         # A fresh session or a compaction: the next read injects its cards again.
         reset_seen(state_dir, session_id, agent_id if payload.get("agent_id") else None)
+        out = None
+        if event in SESSION_START_EVENTS:
+            line = session_start_context(resolve_config_path(config_option, cwd), profiles_option)
+            if line is not None:
+                out = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": line}}
         if log_path is not None:
             append_log(
                 log_path,
@@ -288,9 +341,10 @@ def handle_payload(
                     "session_id": session_id,
                     "agent_id": agent_id,
                     "action": "reset",
+                    "line_out": out is not None,
                 },
             )
-        return None
+        return out
 
     tool_name = str(payload.get("tool_name") or "")
     if tool_name and tool_name not in TOOLS:
@@ -301,7 +355,6 @@ def handle_payload(
     file_path = str(tool_input.get("file_path") or "")
     if not file_path:
         return None
-    cwd = Path(str(payload.get("cwd") or os.getcwd()))
 
     setup = load_setup(resolve_config_path(config_option, cwd))
     if setup is None:
@@ -363,12 +416,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         raw = sys.stdin.read().strip()
         payload = json.loads(raw) if raw else {}
+        profiles_option = Path(args.profiles_dir).resolve() if args.profiles_dir else None
         out = handle_payload(
             payload,
             config_option=args.config,
             state_dir=resolve_state_dir(args.state_dir),
             log_path=resolve_log(args.log),
-            profiles_dir=Path(args.profiles_dir).resolve() if args.profiles_dir else DEFAULT_PROFILES_DIR,
+            profiles_dir=profiles_option or DEFAULT_PROFILES_DIR,
+            profiles_option=profiles_option,
             event_override=args.event,
         )
         if out is not None:
