@@ -410,7 +410,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--log", default=None)
     parser.add_argument("--event", default=None)
     parser.add_argument("--profiles-dir", default=None, help="the skill's profiles dir (default: profiles/ beside scripts/)")
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit:  # argparse has printed the reason; its exit code 2 would block the tool call
+        return 0
     try:
         raw = sys.stdin.read().strip()
         payload = json.loads(raw) if raw else {}

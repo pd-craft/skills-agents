@@ -328,6 +328,11 @@ class CardLoaderTests(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].startswith("card-loader: "))
 
+    def test_unknown_option_exits_zero_because_two_would_block_the_tool_call(self) -> None:
+        proc = self._run(json.dumps(self._read("sess-opt", self.code / REDUCE)), args=[*self._args(), "--no-such-option"])
+        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+        self.assertIn("unrecognized arguments: --no-such-option", proc.stderr)
+
     def test_code_repo_that_is_no_git_repo_matches_by_path(self) -> None:
         plain = self.tmp / "code-plain"
         _write(plain / MIXER, "// stub\n")
