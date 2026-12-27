@@ -33,12 +33,14 @@
     {
       "pattern": "^(?!\\s*(?:private\\b|/?\\*))(?:(?!//).)*?(?:[:<,(]|->)\\s*(?:\\w+\\.)*Mutable[A-Z]\\w*\\b(?!\\()",
       "message": "a mutable type in an API: expose the read-only type (List, StateFlow)",
-      "in": "api"
+      "in": "api",
+      "lint": true
     },
     {
       "pattern": "^(?!\\s*/?\\*)(?!.*\\bfun equals\\()(?:(?!//).)*?[\\w>)]\\?(?=\\s*(?:[,)=>{;]|->|//|by\\b|get\\b|$))",
       "message": "a nullable type: make absence a case of a sealed type",
-      "in": ["api", "pure"]
+      "in": ["api", "pure"],
+      "lint": true
     },
     {
       "pattern": "^\\s*(?:(?:public|internal|actual)\\s+)*typealias\\s",

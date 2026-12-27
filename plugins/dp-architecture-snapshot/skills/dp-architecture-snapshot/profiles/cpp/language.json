@@ -33,17 +33,20 @@
     {
       "pattern": "^(?!\\s*(?:/\\*|\\*(?:\\s|/|$)))(?:(?!//).)*?\\b(?:nullptr|NULL)\\b",
       "message": "a null pointer: say absence with std::optional or a named case",
-      "in": ["api", "pure"]
+      "in": ["api", "pure"],
+      "lint": true
     },
     {
       "pattern": "^(?!\\s*(?:/\\*|\\*(?:\\s|/|$)))(?:(?!//).)*?(?:[\\w>]\\*+(?:\\s*[,);&]|\\s+\\w)|(?<=[\\w>])(?<!return)\\s+\\*+\\w)",
       "message": "a raw pointer in an API: take a reference, a value or gsl::not_null",
-      "in": "api"
+      "in": "api",
+      "lint": true
     },
     {
       "pattern": "^\\s+(?:inline\\s+)?static\\s(?![^=;{(]*\\bconst(?:expr)?\\b)[^=;{(]*[=;{]",
       "message": "a mutable static is hidden state: keep it in the object that owns it",
-      "in": "all"
+      "in": "all",
+      "lint": true
     },
     {
       "pattern": "^\\s*#\\s*(?:el)?if(?:n?def)?\\b(?!.*_H(?:PP)?_*\\s*$).*(?<![A-Z0-9])(?:FEATURE|ENABLED?|DISABLED?|USE|WITH)(?![A-Z0-9])",

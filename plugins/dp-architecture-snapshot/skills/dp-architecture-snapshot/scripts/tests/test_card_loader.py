@@ -858,6 +858,17 @@ class CardLoaderTests(unittest.TestCase):
             "Details: skill dp-architecture-snapshot, mode all.",
         )
 
+    def test_open_lint_findings_never_reach_the_session_start_line(self) -> None:
+        self._setup_snapshot()
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        config["languages"]["kotlin"]["forbidden_patterns"] = [{"pattern": "FIXME_TOKEN", "message": "no FIXME", "lint": True}]
+        _write(self.config, json.dumps(config, indent=2) + "\n")
+        _write(self.code / REDUCE, "package com.example.app.services.state.impl\n// FIXME_TOKEN\n")
+        self.assertIsNone(self._hook(self._session_start()))
+        # Beside a structure finding the line counts that one alone
+        self._write_kotlin(STATE_API, "com.example.app.services.state.api", "android.util.Log")
+        self.assertEqual(self._session_line(self._hook(self._session_start())), SNAPSHOT_LINE.format(deps=1))
+
     def test_session_start_checks_the_profile_cards_of_the_given_profiles_dir(self) -> None:
         self._setup_snapshot()
         self._profile_card("fixture-only", "style.md", "style", ["**/*.kt"])

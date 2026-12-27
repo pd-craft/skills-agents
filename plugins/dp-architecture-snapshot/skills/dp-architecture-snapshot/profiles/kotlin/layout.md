@@ -52,7 +52,7 @@ The language entry reaches only pure, API or all kinds. Each kind that renders (
 ```json
 [
   {"pattern": "(?:(?<!\\.)\\b(?:Text|BasicText)\\(\\s*|\\b(?:text|title|placeholder|contentDescription|stateDescription|onClickLabel)\\s*=\\s*)\"(?:\\$\\w+\\b|\\$\\{[^}]*\\}|[^\"$\\w]|[\\d_])*[^\\W\\d_]",
-   "message": "a text literal shown to the user: take it from a string resource"}
+   "message": "a text literal shown to the user: take it from a string resource", "lint": true}
 ]
 ```
 

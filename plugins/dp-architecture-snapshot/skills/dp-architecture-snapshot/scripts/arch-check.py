@@ -15,7 +15,7 @@ Config format (JSON, versioned):
         "root_package": "com.example.app",              // optional prefix filter
         "import_regexes": ["^import\\s+([\\w.*]+)"],    // group 1 = raw import/include
         "impure_imports": ["^java\\.io\\."],            // regexes matched like forbidden_imports; forbidden in the files of a pure kind (deps rule impure-import)
-        "forbidden_patterns": [{"pattern": "<regex>", "message": "<text>", "in": "pure"}],  // as a kind's, for the language's covered files of pure kinds ("pure"), of is_api kinds ("api") or of all ("all", the default); "in" may be a list of these; mode text
+        "forbidden_patterns": [{"pattern": "<regex>", "message": "<text>", "in": "pure"}],  // as a kind's, for the language's covered files of pure kinds ("pure"), of is_api kinds ("api") or of all ("all", the default); "in" may be a list of these; "lint" as in a kind's
         "include_roots": ["native"],                    // for include resolver
         "aliases": {"@/": "src/"},                      // for path resolver: import prefix -> dir relative to repo root; the longest matching prefix wins
         "index_names": ["index"],                       // for path resolver: dir import tries <dir>/<name> + each extension
@@ -39,7 +39,7 @@ Config format (JSON, versioned):
         "can_wire_impl": false,                         // true allows importing non-api targets of has_api_dir blocks and lifts api-imports-impl
         "forbidden_imports": ["^<jni\\.h>$"],           // regexes matched against raw import/include strings
         "pure": false,                                  // true: the language's impure_imports are forbidden in this kind's files (deps rule impure-import)
-        "forbidden_patterns": [{"pattern": "<regex>", "message": "<text>"}],  // regexes searched in each source line of this kind's files; a match is a forbidden-pattern finding (mode text)
+        "forbidden_patterns": [{"pattern": "<regex>", "message": "<text>", "lint": false}],  // regexes searched in each source line of this kind's files; a match is a forbidden-pattern finding of mode text, or with "lint": true (a code convention, no structure) of mode lint
         "forbidden_blocks": ["^services/audio$"],       // regexes matched against target block names
         "required_globs": ["**/{block}/fake/*.kt"],     // mode cover: each block of the kind holds a file matching every glob ({block} = the block's name, literal; a must with a block_regex; no match: block-without-required-file); files = all listed files of the kind's repo outside exclude_globs
         "file_rules": [                                 // optional per-file restrictions within a kind
@@ -57,7 +57,7 @@ Config format (JSON, versioned):
         "reason": "test rig wires the impl",                // required, non-empty: why the exception is intended
         "can_wire_impl": true,
         "allow_impure": true,                           // the matched files get no impure-import finding
-        "allow_patterns": true,                         // the matched files get no forbidden-pattern finding (mode text)
+        "allow_patterns": true,                         // the matched files get no forbidden-pattern finding (modes text and lint)
         "may_import_kinds": ["service_impl"]            // added to the kind's own list
       }
     ],
@@ -71,7 +71,7 @@ Config format (JSON, versioned):
       "watched_globs": ["docs/architecture/system.md", "docs/architecture/flows/*.md"]
     },
     "profiles": ["<name>", ...],                        // optional: this skill's language profiles (profiles/<name>/cards/*.md) whose cards mode `cards` checks too (needs the cards section); a project card of the same file name replaces one
-    "gates": [{"name": "<short name>", "command": ["<program>", "<arg>", ...], "cwd": "<repo alias from repos>"}],  // optional, none by default: the commands of mode gate, run in order after its structure check
+    "gates": [{"name": "<short name>", "command": ["<program>", "<arg>", ...], "cwd": "<repo alias from repos>"}],  // optional, none by default: the commands of mode gate, run in order after its structure check and mode lint
     "baseline_file": null                               // optional path to JSON list of known findings still to fix; never a rule; shrinks only
   }
 
@@ -79,28 +79,31 @@ Front matter of the docs repo's files: a card has `paths:` (globs in the code re
 (a commit), `watch:` (globs in its target repo) and optionally `repo:` (that repo's alias, default cards.code_repo).
 
 Modes `deps`, `cover`, `cards` and `text` check, `stale` reports watched docs whose `watch:` files changed since `checked:`,
-`blocks` reports the blocks found in the code; `all` runs deps, cover, cards, text and stale. `--json` works with every mode
-but `gate`.
+`blocks` reports the blocks found in the code; `all` runs deps, cover, cards, text and stale: the structure. `--json` works
+with every mode but `gate`.
 Mode `cards` reports a card with `paths:` that is longer than the hook
 context limit (`card-over-hook-limit`): the loader can never send it. The same holds for a file its `include:` names;
 a name there that is no Markdown file of this skill's dir is `unknown-include`.
 Mode `text` reads each covered file that has an applicable forbidden pattern and reports each matching line once per
 (pattern, stripped line text): its known key is made of these two, so it holds while lines move or a message is reworded.
-Mode `baseline` (not in `all`) writes baseline_file from the findings of deps, cover, cards and text: it creates the
+Mode `lint` (not in `all`) does the same with the patterns marked "lint": true, which `text` leaves out.
+Mode `baseline` (not in `all`) writes baseline_file from the findings of deps, cover, cards, text and lint: it creates the
 file when missing and drops the keys that no longer occur; only `--add` records new findings, in a new file too. A check mode
 fails on a known key of its own mode that no finding has any more (`baseline:fixed`).
 Mode `stamp <doc>...` (not in `all`) sets `checked:` of the named watched docs to the short HEAD of their target repo
-and changes no other line. Mode `status` (not in `all`) prints the snapshot's state on one line (`--json`: the counts).
+and changes no other line. Mode `status` (not in `all`) prints the structure's state on one line, then `; lint <n>` when the
+config has a lint pattern (`--json`: the counts; its `line` is the structure's part alone).
 Mode `gate` (not in `all`) is the one entry point of a commit hook, CI and agents: it runs the check modes through the
-known list as `all` does and stops at a finding; else it runs each `gates` command in config order, with no shell, in the
-dir of its `cwd` repo, stdin closed, and stops at the first failure. A stale watched doc is reported and never fails it.
+known list as `all` does and stops at a finding, then mode `lint` in the same way; else it runs each `gates` command in
+config order, with no shell, in the dir of its `cwd` repo, stdin closed, and stops at the first failure. A stale watched
+doc is reported and never fails it.
 
 Exit codes:
   0  clean; always for a report (`stale`, `blocks`, `status`) that ran; `baseline` when it left nothing out; `stamp` when it stamped every doc;
      `gate` when every gate passed
-  1  violations found (`deps`, `cover`, `cards`, `text`, `baseline:fixed`); `baseline` when it left findings out; `gate` when
-     the structure check failed (no command ran)
-  2  usage, config, or unsupported config_version error (a kind without its name, language or repo, or with an unknown language, a forbidden pattern without pattern or message, with a bad `in`
+  1  violations found (`deps`, `cover`, `cards`, `text`, `lint`, `baseline:fixed`); `baseline` when it left findings out; `gate` when
+     the structure check or mode lint failed (no command ran)
+  2  usage, config, or unsupported config_version error (a kind without its name, language or repo, or with an unknown language, a forbidden pattern without pattern or message, with a bad `in` or `lint`
      or a regex that does not compile, a bad impure_imports, import_extension_map or required_globs too); `baseline` without baseline_file; `stamp` with no doc,
      an invalid doc or a failing git call; a file that cannot be written; `gate` with a bad `gates` entry or with --json
   127 `gate` when a gate command cannot be started; otherwise `gate` exits with the failed gate's own code (1 when it is outside 1 to 255)
@@ -145,6 +148,9 @@ from arch_common import (
 
 SUPPORTED_CONFIG_VERSION = 1
 
+# Holds the findings of the code conventions, apart from the structure's check modes (CHECK_MODES)
+LINT_MODE = "lint"
+
 # A failed gate shows the end of its output: the error is there, the rest would bury the gate line
 GATE_TAIL_LINES = 40
 
@@ -159,6 +165,8 @@ class TextRule:
     message: str
     # Which files of a language's rule apply: "all", "pure" (pure kinds) or "api" (is_api kinds)
     scopes: tuple[str, ...]
+    # True: a code convention, found by mode lint; False: structure, found by mode text
+    lint: bool
 
 
 @dataclass
@@ -179,7 +187,7 @@ class KindSpec:
     pure: bool
     # Of a pure kind: its language's impure_imports
     impure_imports: list[re.Pattern[str]] = field(default_factory=list)
-    # The kind's own forbidden patterns and those of its language that apply to it (mode text)
+    # The kind's own forbidden patterns and those of its language that apply to it (modes text and lint)
     text_rules: list[TextRule] = field(default_factory=list)
     # Glob templates: {block} is replaced per block, and each such block must hold a matching file (mode cover)
     required_globs: list[str] = field(default_factory=list)
@@ -295,8 +303,16 @@ def parse_text_rules(raw_rules: Any, where: str, scoped: bool) -> list[TextRule]
         scopes = tuple(raw_scope) if isinstance(raw_scope, list) else (raw_scope,)
         if not scopes or any(scope not in TEXT_SCOPES for scope in scopes):
             config_error(f"{at} (pattern /{pattern}/): 'in' must be pure, api or all, or a list of them, not {raw_scope!r}")
-        rules.append(TextRule(pattern=config_regex(pattern, at), message=message, scopes=scopes))
+        lint = raw.get("lint", False)
+        if not isinstance(lint, bool):
+            config_error(f"{at} (pattern /{pattern}/): 'lint' must be true or false, not {lint!r}")
+        rules.append(TextRule(pattern=config_regex(pattern, at), message=message, scopes=scopes, lint=lint))
     return rules
+
+
+def has_lint_pattern(config: dict[str, Any]) -> bool:
+    holders = [*config.get("languages", {}).values(), *config.get("kinds", [])]
+    return any(rule.get("lint", False) for holder in holders for rule in holder.get("forbidden_patterns", []))
 
 
 def parse_import_extension_map(raw: Any, where: str) -> None:
@@ -567,15 +583,19 @@ def run_required_files(
 
 
 # ---------------------------------------------------------------------------
-# Mode: text
+# Modes: text and lint
 # ---------------------------------------------------------------------------
 
-def run_text(files: list[SourceFile]) -> list[Violation]:
-    """Forbidden-pattern findings: one per (pattern, stripped line text) in a file, with no line number in the key."""
+def run_text(files: list[SourceFile], mode: str) -> list[Violation]:
+    """Findings of the forbidden patterns of `mode` (text or lint): one per (pattern, stripped line text) in a file,
+    with no line number in the key."""
     violations: list[Violation] = []
     for sf in files:
+        if sf.kind is None or sf.allow_patterns:
+            continue
         # Files without an applicable pattern are not opened
-        if sf.kind is None or not sf.kind.text_rules or sf.allow_patterns:
+        rules = [r for r in sf.kind.text_rules if r.lint == (mode == LINT_MODE)]
+        if not rules:
             continue
         try:
             lines = sf.abs_path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -584,13 +604,13 @@ def run_text(files: list[SourceFile]) -> list[Violation]:
         reported: set[tuple[str, str]] = set()
         for line in lines:
             stripped = line.strip()
-            for rule in sf.kind.text_rules:
+            for rule in rules:
                 if rule.pattern.search(line) and (rule.pattern.pattern, stripped) not in reported:
                     reported.add((rule.pattern.pattern, stripped))
                     match = f"'{stripped}' (matched /{rule.pattern.pattern}/)"
                     violations.append(
                         Violation(
-                            mode="text",
+                            mode=mode,
                             rule="forbidden-pattern",
                             file=sf.rel_path,
                             detail=f"{rule.message}: {match}",
@@ -1341,9 +1361,10 @@ def run_baseline(
 
 
 # ---------------------------------------------------------------------------
-# Findings of the check modes (shared by the check modes, baseline and status)
+# Findings of the check modes (shared by the check modes, lint, baseline, status and gate)
 # ---------------------------------------------------------------------------
 
+# The structure: what `all`, `status` and the loader's session-start line count
 CHECK_MODES = ["deps", "cover", "cards", "text"]
 
 
@@ -1356,7 +1377,7 @@ def run_checks(
     modes: list[str],
     profiles_dir: Path,
 ) -> tuple[list[Violation], list[Violation]]:
-    """Findings of the check modes in `modes`, split by the baseline into (active, suppressed).
+    """Findings of the check modes and lint in `modes`, split by the baseline into (active, suppressed).
 
     Active also holds a baseline:fixed finding for each known key of these modes that no finding has any more.
     """
@@ -1368,8 +1389,9 @@ def run_checks(
         violations.extend(run_deps(config, files, kinds))
     if "cards" in modes:
         violations.extend(run_cards(config, repos, profiles_dir))
-    if "text" in modes:
-        violations.extend(run_text(files))
+    for mode in ("text", LINT_MODE):
+        if mode in modes:
+            violations.extend(run_text(files, mode))
 
     # Filter baseline (Stage 2 brownfield support; empty set when baseline_file is null)
     active = [v for v in violations if v.key() not in baseline]
@@ -1391,7 +1413,7 @@ def run_checks(
 
 
 # ---------------------------------------------------------------------------
-# Mode: gate (the structure check, then the project's own commands; not part of `all`)
+# Mode: gate (the structure check, lint, then the project's own commands; not part of `all`)
 # ---------------------------------------------------------------------------
 
 def parse_gates(config: dict[str, Any], repos: dict[str, Path]) -> list[GateSpec]:
@@ -1448,6 +1470,19 @@ def run_gate_command(gate: GateSpec) -> int:
     return proc.returncode if 1 <= proc.returncode <= 255 else 1
 
 
+def report_check_gate(name: str, active: list[Violation], suppressed: list[Violation]) -> bool:
+    """Prints the gate line of the script's own checks, after the findings that fail it; True when it passed."""
+    if not active:
+        print(f"gate {name}: ok")
+        return True
+    for v in active:
+        print(v.format())
+    if suppressed:
+        print(f"({len(suppressed)} known finding(s), still to fix)")
+    print(f"gate {name}: failed ({len(active)} findings)")
+    return False
+
+
 def run_gate(
     config: dict[str, Any],
     repos: dict[str, Path],
@@ -1457,15 +1492,8 @@ def run_gate(
 ) -> int:
     gates = parse_gates(config, repos)
     files = discover_files(config, repos, kinds)
-    active, suppressed = run_checks(config, repos, kinds, files, baseline, CHECK_MODES, profiles_dir)
-    if active:
-        for v in active:
-            print(v.format())
-        if suppressed:
-            print(f"({len(suppressed)} known finding(s), still to fix)")
-        print(f"gate structure: failed ({len(active)} findings)")
+    if not report_check_gate("structure", *run_checks(config, repos, kinds, files, baseline, CHECK_MODES, profiles_dir)):
         return 1
-    print("gate structure: ok")
 
     stale_reports = run_stale(config, repos)
     for r in stale_reports:
@@ -1474,6 +1502,11 @@ def run_gate(
     stale_count = sum(1 for r in stale_reports if r["status"] == "stale")
     if stale_count:
         print(f"gate stale: {stale_count} of {len(watched_docs(config, repos))} watched docs (not a failure)")
+
+    lint_active, lint_known = run_checks(config, repos, kinds, files, baseline, [LINT_MODE], profiles_dir)
+    # Without a lint pattern the gate has no such step; a known entry left from one still fails it
+    if (has_lint_pattern(config) or lint_active) and not report_check_gate(LINT_MODE, lint_active, lint_known):
+        return 1
 
     for gate in gates:
         code = run_gate_command(gate)
@@ -1607,10 +1640,13 @@ def run_status(
     stale = len(run_stale(config, repos))  # stale docs and those whose git call failed
     watched = len(watched_docs(config, repos))
     clean = fixed == 0 and stale == 0 and not any(m["new"] for m in modes.values())
-    return {"clean": clean, "modes": modes, "fixed": fixed, "stale": stale, "watched": watched}
+    lint, _ = run_checks(config, repos, kinds, files, baseline, [LINT_MODE], profiles_dir)
+    # lint stands apart: clean and the other counts are the structure's
+    return {"clean": clean, "modes": modes, "fixed": fixed, "stale": stale, "watched": watched, "lint": len(lint)}
 
 
 def format_status(status: dict[str, Any]) -> str:
+    """The structure's state on one line; no lint in it, since the loader shows this line at a session start."""
     modes = status["modes"]
     counts = ", ".join(f"{name} {mode['new']}" for name, mode in modes.items())
     stale = f"stale {status['stale']} of {status['watched']}"
@@ -1631,7 +1667,7 @@ def format_status(status: dict[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Topology-agnostic architecture boundary and card checker.")
     parser.add_argument("--config", required=True, help="Path to architecture check JSON config.")
-    parser.add_argument("mode", choices=[*CHECK_MODES, "stale", "blocks", "all", "baseline", "stamp", "status", "gate"], help="Check mode to run.")
+    parser.add_argument("mode", choices=[*CHECK_MODES, LINT_MODE, "stale", "blocks", "all", "baseline", "stamp", "status", "gate"], help="Check mode to run.")
     parser.add_argument("docs", nargs="*", metavar="doc", help="With mode stamp: the watched docs to stamp (paths against the working directory).")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON.")
     parser.add_argument("--add", action="store_true", help="With mode baseline: also add the new findings to the known list.")
@@ -1659,14 +1695,14 @@ def main(argv: list[str] | None = None) -> int:
             print("error: mode baseline needs baseline_file in the config", file=sys.stderr)
             return 2
         files = discover_files(config, repos, kinds)
-        violations, _ = run_checks(config, repos, kinds, files, set(), CHECK_MODES, profiles_dir)
+        violations, _ = run_checks(config, repos, kinds, files, set(), [*CHECK_MODES, LINT_MODE], profiles_dir)
         return run_baseline(config, config_path, violations, args.add, args.as_json)
     baseline = load_baseline(config, config_path)
     if args.mode == "gate":
         return run_gate(config, repos, kinds, baseline, profiles_dir)
 
     modes = [*CHECK_MODES, "stale"] if args.mode == "all" else [args.mode]
-    need_files = any(m in ("deps", "cover", "text", "blocks", "status") for m in modes)
+    need_files = any(m in ("deps", "cover", "text", LINT_MODE, "blocks", "status") for m in modes)
     files = discover_files(config, repos, kinds) if need_files else []
 
     if args.mode == "blocks":
@@ -1687,10 +1723,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.mode == "status":
         status = run_status(config, repos, kinds, files, baseline, profiles_dir)
         if args.as_json:
-            # line is the text form: a caller that shows it needs no status format of its own
+            # line is the text form of the structure's state: a caller that shows it needs no status format of its own
             print(json.dumps({**status, "line": format_status(status)}, indent=2))
         else:
-            print(format_status(status))
+            lint = f"; lint {status['lint']}" if has_lint_pattern(config) else ""
+            print(format_status(status) + lint)
         return 0
 
     stale_reports = run_stale(config, repos) if "stale" in modes else []

@@ -1154,6 +1154,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "fixed": 0,
             "stale": 1,
             "watched": 2,
+            "lint": 0,
             "line": "arch: deps 1, cover 1, cards 1, text 0, fixed 0, stale 1 of 2",
         })
         self.assertEqual(data["line"], out.rstrip("\n"))
@@ -1199,6 +1200,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "fixed": 0,
             "stale": 0,
             "watched": 1,
+            "lint": 0,
             "line": "arch: clean (deps 0, cover 0, cards 0, text 0, stale 0 of 1) · 3 known",
         })
 
@@ -1229,6 +1231,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "fixed": 1,
             "stale": 0,
             "watched": 1,
+            "lint": 0,
             "line": "arch: deps 0, cover 0, cards 0, text 0, fixed 1, stale 0 of 1 · 1 known",
         })
 
@@ -1597,6 +1600,8 @@ class ArchCheckFixtureTests(unittest.TestCase):
              "languages.kotlin.forbidden_patterns[0] (pattern /x/): 'in' must be pure, api or all, or a list of them, not ['pure', 'both']"),
             ("language in is an empty list", {"kotlin_rules": [{"pattern": "x", "message": "m", "in": []}]},
              "languages.kotlin.forbidden_patterns[0] (pattern /x/): 'in' must be pure, api or all, or a list of them, not []"),
+            ("kind lint is no boolean", {"kind_rules": {"domain": [{"pattern": "x", "message": "m", "lint": "false"}]}},
+             "kind 'domain' forbidden_patterns[0] (pattern /x/): 'lint' must be true or false, not 'false'"),
         )
         for name, options, expected in cases:
             for mode in ("text", "deps"):
@@ -1620,6 +1625,116 @@ class ArchCheckFixtureTests(unittest.TestCase):
         _, status, _ = run_cli(self.config_path, "status")
         self.assertFalse(status["clean"])
         self.assertEqual(status["modes"]["text"], {"new": 1, "known": 0})
+
+    # --- lint patterns (forbidden_patterns with "lint": true, mode lint) -----
+
+    LINT_RULE = {"pattern": "!!", "message": "no non-null assertion", "lint": True}
+    LINT_LINE = "fun pick(name: String?): String = name!!\n"
+    LINT_DETAIL = "no non-null assertion: 'fun pick(name: String?): String = name!!' (matched /!!/)"
+    LINT_KEY = f"lint|forbidden-pattern|{DOMAIN_MODE}|'fun pick(name: String?): String = name!!' (matched /!!/)"
+
+    def _lint_project(self, mark: bool = False, baseline: bool = False) -> None:
+        """The domain kind has a structure pattern and a lint pattern; its file breaks the lint one and, with `mark`, both."""
+        self._text_config(kind_rules={"domain": [self.MARK_RULE, self.LINT_RULE]}, baseline=baseline)
+        write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\n" + self.LINT_LINE + (self.MARK_LINE if mark else ""))
+
+    def _found(self, mode: str) -> tuple[int, list[tuple[str, str, str, str]]]:
+        rc, data, err = run_cli(self.config_path, mode)
+        self.assertIsInstance(data, dict, msg=err)
+        return rc, [(v["mode"], v["rule"], v["file"], v["detail"]) for v in data["violations"]]
+
+    def test_each_of_the_modes_text_and_lint_runs_only_its_own_patterns_and_all_has_no_lint(self) -> None:
+        self._lint_project(mark=True)
+        structure = (1, [("text", "forbidden-pattern", self.DOMAIN_MODE, self.MARK_DETAIL)])
+        self.assertEqual(self._found("text"), structure)
+        self.assertEqual(self._found("all"), structure)
+        self.assertEqual(self._found("lint"), (1, [("lint", "forbidden-pattern", self.DOMAIN_MODE, self.LINT_DETAIL)]))
+
+    def test_a_language_pattern_may_be_a_lint_pattern_and_keeps_its_scope(self) -> None:
+        self._text_config(kotlin_rules=[{**self.MARK_RULE, "in": "api", "lint": True}])
+        for rel in (self.DOMAIN_MODE, self.API_FILE):
+            self._mark_kotlin(rel)
+        self.assertEqual(self._found("text"), (0, []))
+        self.assertEqual(self._found("lint"), (1, [("lint", "forbidden-pattern", self.API_FILE, self.MARK_DETAIL)]))
+
+    def test_an_allow_patterns_exemption_lifts_lint_patterns_too(self) -> None:
+        self._text_config(
+            kind_rules={"domain": [self.LINT_RULE]},
+            exemptions=({"glob": "**/domain/math/Mode.kt", "reason": "test code", "allow_patterns": True},),
+        )
+        write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\n" + self.LINT_LINE)
+        rc, out, err = run_cli(self.config_path, "lint", as_json=False)
+        self.assertEqual((rc, out), (0, "OK (lint)\n"), msg=err)
+
+    def test_a_lint_finding_fails_the_gate_after_the_structure_check_and_no_command_runs(self) -> None:
+        self._lint_project()
+        marker = self.root / "gate-ran"
+        cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
+        cfg["gates"] = [self._touch_gate("mark", marker)]
+        write(self.config_path, json.dumps(cfg))
+        rc, out, err = run_cli(self.config_path, "gate", as_json=False)
+        self.assertEqual((rc, out.splitlines()), (1, [
+            "gate structure: ok",
+            f"[lint:forbidden-pattern] {self.DOMAIN_MODE}: {self.LINT_DETAIL}",
+            "gate lint: failed (1 findings)",
+        ]), msg=err)
+        self.assertFalse(marker.exists())
+
+        write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\n")
+        rc2, out2, err2 = run_cli(self.config_path, "gate", as_json=False)
+        self.assertEqual(
+            (rc2, out2.splitlines()), (0, ["gate structure: ok", "gate lint: ok", "gate mark: ok", "gate: ok (1 gates)"]), msg=err2)
+
+    def test_a_structure_finding_stops_the_gate_before_lint(self) -> None:
+        self._lint_project(mark=True)
+        rc, out, err = run_cli(self.config_path, "gate", as_json=False)
+        self.assertEqual((rc, out.splitlines()), (1, [
+            f"[text:forbidden-pattern] {self.DOMAIN_MODE}: {self.MARK_DETAIL}",
+            "gate structure: failed (1 findings)",
+        ]), msg=err)
+
+    def test_a_known_lint_finding_passes_and_a_fixed_one_fails_only_lint_until_baseline_drops_it(self) -> None:
+        self._lint_project(baseline=True)
+        baseline = self.docs / "docs/architecture/baseline.json"
+        write(baseline, "[]\n")
+        rc, out, err = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual((rc, out.splitlines()), (1, [f"not in the known list: {self.LINT_KEY}", "baseline: 0 key(s) (0 added, 0 removed)"]), msg=err)
+        rc, _, err = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
+        self.assertEqual((rc, json.loads(baseline.read_text(encoding="utf-8"))), (0, [self.LINT_KEY]), msg=err)
+        self.assertEqual(self._found("lint"), (0, []))
+        rc, out, err = run_cli(self.config_path, "gate", as_json=False)
+        self.assertEqual((rc, out.splitlines()), (0, ["gate structure: ok", "gate lint: ok", "gate: ok (0 gates)"]), msg=err)
+
+        write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\n")
+        rc, found = self._found("lint")
+        self.assertEqual((rc, [row[:3] for row in found]), (1, [("baseline", "fixed", self.DOMAIN_MODE)]))
+        self.assertEqual(self._found("text"), (0, []))
+        self.assertEqual(self._found("all"), (0, []))
+        _, status, _ = run_cli(self.config_path, "status")
+        self.assertEqual((status["clean"], status["fixed"], status["lint"]), (True, 0, 1))
+
+        rc, out, err = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual((rc, out), (0, "baseline: 0 key(s) (0 added, 1 removed)\n"), msg=err)
+        self.assertEqual(self._found("lint"), (0, []))
+
+    def test_status_counts_lint_apart_and_its_line_shows_it_only_with_a_lint_pattern(self) -> None:
+        clean = "arch: clean (deps 0, cover 0, cards 0, text 0, stale 0 of 0)"
+        self._lint_project()
+        _, status, _ = run_cli(self.config_path, "status")
+        self.assertEqual((status["clean"], status["line"], status["lint"]), (True, clean, 1))
+        self.assertEqual(list(status["modes"]), ["deps", "cover", "cards", "text"])
+        rc, out, err = run_cli(self.config_path, "status", as_json=False)
+        self.assertEqual((rc, out), (0, f"{clean}; lint 1\n"), msg=err)
+
+        write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\n")
+        _, out, _ = run_cli(self.config_path, "status", as_json=False)
+        self.assertEqual(out, f"{clean}; lint 0\n")
+
+        self._text_config(kind_rules={"domain": [self.MARK_RULE]})
+        _, out, _ = run_cli(self.config_path, "status", as_json=False)
+        self.assertEqual(out, f"{clean}\n")
+        _, status, _ = run_cli(self.config_path, "status")
+        self.assertEqual(status["lint"], 0)
 
     def test_text_mode_without_any_forbidden_pattern_passes(self) -> None:
         write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\nfun pick(name: String?): String = name!!\n")
@@ -1741,7 +1856,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rc, _, err = run_cli(self.config_path, "deps", as_json=False)
         self.assertEqual(rc, 0, msg=err)  # the complete kinds load
         for key in ("language", "repo"):
-            for mode in ("deps", "cover", "cards", "text", "all", "stale", "blocks", "status", "baseline", "gate", "stamp"):
+            for mode in ("deps", "cover", "cards", "text", "lint", "all", "stale", "blocks", "status", "baseline", "gate", "stamp"):
                 with self.subTest(key=key, mode=mode):
                     cfg = self._base_config()
                     kind = next(k for k in cfg["kinds"] if k["name"] == "service_api")
@@ -2197,37 +2312,37 @@ class ShippedProfileTests(unittest.TestCase):
         },
     }
 
-    # Per language and message of a shipped pattern: the fixture dirs where it applies, lines it must
-    # report there, and similar lines it must not
+    # Per language and message of a shipped pattern: the mode that runs it (text: structure, lint: convention),
+    # the fixture dirs where it applies, lines it must report there, and similar lines it must not
     PATTERN_LINES = {
         "kotlin": {
             "a mutable type in an API: expose the read-only type (List, StateFlow)": (
-                "api",
+                "lint", "api",
                 ["    val names: MutableList<String>", "fun all(): Map<String, MutableSet<Int>>", "typealias Fill = (Int) -> MutableList<Int>"],
                 ["    val names: List<String>", "    private val names: MutableList<String> = mutableListOf()",
                  "    val state: StateFlow<Int> = MutableStateFlow(0)", " * Never returns a view of: MutableList<String>",
                  "import kotlinx.coroutines.flow.MutableStateFlow"],
             ),
             "a nullable type: make absence a case of a sealed type": (
-                "api pure",
+                "lint", "api pure",
                 ["    fun find(id: Id): Item?", "data class Pick(val item: Item?, val at: Int)", "    val onHit: (() -> Unit)? = null",
                  "    val items: List<Item?>", "    fun first(): List<Item>? {", "    val last: Item? // the newest"],
                 ["    val size = item?.size ?: 0", "    val item = other as? Item ?: Item.None", "    // is it (really) an Item?",
                  " * Is there an Item?", '    val text = "Really?"', "    override fun equals(other: Any?): Boolean = other is Item"],
             ),
             "a typealias in an API hides the block it points to: use the type itself": (
-                "api",
+                "text", "api",
                 ["typealias Sound = Clip", "public typealias Sound = Clip"],
                 ["private typealias Sound = Clip", "// typealias Sound = Clip", "val typealiasName = 1"],
             ),
             "an own name written in full hides the dependency from the structure check: import it": (
-                "api pure app",
+                "text", "api pure app",
                 ["    val beta = example.app.features.beta.api.Beta()", "class Alpha(val beta: example.app.features.beta.api.Beta)"],
                 ["package example.app.features.alpha.api", "import example.app.features.beta.api.Beta", " * See [example.app.features.beta.api.Beta]",
                  '    val action = "example.app.features.OPEN"', "    val other = org.example.app.features.Beta()"],
             ),
             "a text literal shown to the user: take it from a string resource": (
-                "app",
+                "lint", "app",
                 ['    Text("Play")', '    Text(text = "Play")', '    Icon(icon, contentDescription = "3 items")', '    title = "$count items",'],
                 ["    Text(stringResource(Res.string.play))", '    Text("$count")', '    Text("${state.count} / 9")', '    text = "",',
                  '    val row = Item.Text("Play")', '    val tag = "Play"'],
@@ -2235,46 +2350,46 @@ class ShippedProfileTests(unittest.TestCase):
         },
         "cpp": {
             "a null pointer: say absence with std::optional or a named case": (
-                "api pure",
+                "lint", "api pure",
                 ["  const Clip* clip = nullptr;", "  if (clip == NULL) return;"],
                 ["  std::optional<Clip> clip;", "  bool operator==(std::nullptr_t) const;", "  int size = 0;  // never nullptr", " * Returns NULL on error"],
             ),
             "a raw pointer in an API: take a reference, a value or gsl::not_null": (
-                "api",
+                "lint", "api",
                 ["  void play(const Clip* clip, int pad);", "  void play(const Clip *clip);", "Clip* find(int id);", "  void fill(float*, int count);"],
                 ["  void play(const Clip& clip);", "  void play(gsl::not_null<Clip*> clip);", "  return width * height;", "  Clip clip() const { return *clip_; }",
                  " * The Clip* of the caller", "  int area = width*height;"],
             ),
             "a mutable static is hidden state: keep it in the object that owns it": (
-                "api pure app",
+                "lint", "api pure app",
                 ["  static int count = 0;", "  static std::vector<int> cache;", "    static Player player{1};", "  inline static int count = 0;"],
                 ["  static const int kCount = 3;", "  static constexpr int kCount = 3;", "  static Player create(int rate);", "  static_assert(kCount == 3);",
                  "  static bool valid(int id) {", "  // static int count = 0;"],
             ),
             "a feature behind #if: let the wiring pick the implementation": (
-                "api pure app",
+                "text", "api pure app",
                 ["#if FEATURE_ECHO", "#ifdef ECHO_ENABLED", "#elif defined(USE_ECHO)", "#  ifndef DISABLE_ECHO"],
                 ["#if defined(__aarch64__)", "#ifdef NDEBUG", "#ifndef FEATURE_FLAGS_H_", "#if defined(HOUSE_RULES)", "#endif  // FEATURE_ECHO"],
             ),
             "an own header in angle brackets is not checked: include it in quotes": (
-                "api pure app",
+                "text", "api pure app",
                 ["#include <features/beta/api/beta.h>", "#include <core/core.h>"],
                 ['#include "features/beta/api/beta.h"', "#include <vector>", "#include <vendor/core/core.h>"],
             ),
             "the structure check does not see this include: write `#include`, a space, then the path in quotes or brackets": (
-                "api pure app",
+                "text", "api pure app",
                 ['#include"core/core.h"', '#  include "core/core.h"', "#include CORE_HEADER", "#include \\"],
                 ['#include "core/core.h"', "#include <vector>", "  #include <vector>", "#pragma once"],
             ),
             "a virtual function outside an API: call the type or function directly, or make it a port in api/": (
-                "app",
+                "text", "app",
                 ["  virtual void play() = 0;", "  virtual ~Player() = default;"],
                 ["  void play() override;", "class Player : public virtual Base {", "  // virtual void play() = 0;"],
             ),
         },
         "typescript": {
             "the structure check does not see this dynamic import: its first argument must be one quoted path": (
-                "api pure app",
+                "text", "api pure app",
                 ["const page = await import(name);", "const page = await import(`./pages/${name}`);", "import(/* chunk */ './page');",
                  "const page = await import('./pages/' + name);"],
                 ["const page = await import('./page');", "const data = await import('./data.json', { with: { type: 'json' } });", "const page = await import(", "  import(file: File): Promise<void>;", "  async import(file: File) {",
@@ -2417,17 +2532,25 @@ class ShippedProfileTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 config_path = self._project(root, name, core_pure=True)
-                text = "".join(f"{line}\n" for _, hits, misses in rows.values() for line in hits + misses)
+                text = "".join(f"{line}\n" for _, _, hits, misses in rows.values() for line in hits + misses)
                 for rel in files.values():
                     write(root / "code" / rel, text)
-                rc, data, err = run_cli(config_path, "text")
-                self.assertEqual(rc, 1, msg=err)
-            found = {(v["file"], v["detail"].rpartition(" (matched /")[0]) for v in data["violations"]}
-            for message, (scope, hits, misses) in rows.items():
+                found = set()
+                for mode in ("text", "lint"):
+                    _, data, err = run_cli(config_path, mode)
+                    found |= {(mode, v["file"], v["detail"].rpartition(" (matched /")[0]) for v in data["violations"]}
+            for message, (mode, scope, hits, misses) in rows.items():
                 for place, rel in files.items():
                     with self.subTest(language=name, rule=message, file=rel):
-                        reported = [line for line in hits + misses if (rel, f"{message}: '{line.strip()}'") in found]
+                        reported = [line for line in hits + misses if (mode, rel, f"{message}: '{line.strip()}'") in found]
                         self.assertEqual(reported, hits if place in scope.split() else [])
+
+    def test_every_shipped_pattern_is_marked_as_structure_or_convention(self) -> None:
+        for name, rows in self.PATTERN_LINES.items():
+            shipped = json.loads(self._shipped(name, "language.json"))["forbidden_patterns"] + self._kind_patterns(name)
+            for rule in shipped:
+                with self.subTest(language=name, rule=rule["message"]):
+                    self.assertEqual("lint" if rule.get("lint", False) else "text", rows[rule["message"]][0])
 
     def test_every_shipped_regex_reads_a_long_line_in_linear_time(self) -> None:
         # A line that starts like a match and never ends as one: quadratic or worse backtracking takes over 0.1 s of CPU
