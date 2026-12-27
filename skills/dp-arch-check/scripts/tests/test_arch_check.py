@@ -842,5 +842,165 @@ class ArchCheckFixtureTests(unittest.TestCase):
         })
 
 
+class PathResolverFixtureTests(unittest.TestCase):
+    """A TypeScript-style tree: imports name files by path (relative, aliased, index files)."""
+
+    CLEAN_FILES = {
+        "src/shared/util.ts": "export const util = 1;\n",
+        "src/features/alpha/api/index.ts": "export const alpha = 1;\n",
+        "src/features/alpha/impl/run.ts": "import { beta } from '../../beta/api';\nexport const run = beta;\n",
+        "src/features/beta/api/index.ts": "export const beta = 1;\n",
+        "src/features/beta/impl/store.ts": "export const store = 1;\n",
+        "src/app/main.ts": "import { alpha } from '../features/alpha/api';\nimport { util } from '@/shared/util';\nexport const app = [alpha, util];\n",
+    }
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.code = self.root / "code"
+        self.config_path = self.root / "arch-check.json"
+        for rel, text in self.CLEAN_FILES.items():
+            write(self.code / rel, text)
+        self._write_config(self._ts_config())
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _write_config(self, config: dict) -> None:
+        write(self.config_path, json.dumps(config, indent=2))
+
+    def _ts_config(self) -> dict:
+        return {
+            "config_version": 1,
+            "repos": {"code": "code"},
+            "languages": {
+                "typescript": {
+                    "extensions": [".ts"],
+                    "exclude_globs": ["**/node_modules/**"],
+                    "resolver": "path",
+                    "aliases": {"@/": "src/"},
+                    "index_names": ["index"],
+                    "import_regexes": [
+                        r"^\s*import\s+[^'\"\n]*?\s+from\s+['\"]([^'\"\n]+)['\"]",
+                        r"^\s*export\s+[^'\"\n]*?\s+from\s+['\"]([^'\"\n]+)['\"]",
+                        r"^\s*import\s+['\"]([^'\"\n]+)['\"]",
+                        r"\brequire\(\s*['\"]([^'\"\n]+)['\"]\s*\)",
+                        r"\bimport\(\s*['\"]([^'\"\n]+)['\"]\s*\)",
+                    ],
+                },
+            },
+            "kinds": [
+                {
+                    "name": "feature_api",
+                    "repo": "code",
+                    "language": "typescript",
+                    "globs": ["src/features/*/api/**"],
+                    "block_regex": r"src/features/(?P<block>[^/]+)/",
+                    "has_api_dir": True,
+                    "is_api": True,
+                    "may_import_kinds": ["feature_api", "shared"],
+                },
+                {
+                    "name": "feature_impl",
+                    "repo": "code",
+                    "language": "typescript",
+                    "globs": ["src/features/*/**"],
+                    "block_regex": r"src/features/(?P<block>[^/]+)/",
+                    "has_api_dir": True,
+                    "is_api": False,
+                    "may_import_kinds": ["feature_api"],
+                },
+                {
+                    "name": "shared",
+                    "repo": "code",
+                    "language": "typescript",
+                    "globs": ["src/shared/**"],
+                    "may_import_kinds": [],
+                    "forbidden_imports": [r"^node:"],
+                },
+                {
+                    "name": "app",
+                    "repo": "code",
+                    "language": "typescript",
+                    "globs": ["src/app/**"],
+                    "may_import_kinds": ["feature_api", "shared"],
+                },
+            ],
+        }
+
+    def _deps(self) -> list[dict]:
+        rc, data, err = run_cli(self.config_path, "deps")
+        self.assertIn(rc, (0, 1), msg=err)
+        return data["violations"]
+
+    def _edges(self) -> dict[str, list[str]]:
+        rc, data, err = run_cli(self.config_path, "map")
+        self.assertEqual(rc, 0, msg=err)
+        return {b["block"]: b["imports"] for b in data["blocks"]}
+
+    def test_relative_import_into_another_features_impl_fails_api_boundary(self) -> None:
+        write(self.code / "src/features/alpha/impl/run.ts", "import { store } from '../../beta/impl/store';\nexport const run = store;\n")
+        found = self._deps()
+        self.assertEqual([(v["rule"], v["file"]) for v in found], [("api-boundary", "src/features/alpha/impl/run.ts")])
+        self.assertIn("'beta'", found[0]["detail"])
+
+    def test_import_of_another_features_api_through_its_index_passes_and_maps_an_edge(self) -> None:
+        # The clean run.ts imports '../../beta/api': only the index.ts of that dir can match
+        self.assertEqual(self._deps(), [])
+        self.assertEqual(self._edges()["alpha"], ["beta"])
+
+    def test_alias_import_resolves_to_the_shared_block(self) -> None:
+        self.assertEqual(self._edges()["app"], ["alpha", "shared"])
+
+    def test_feature_impl_importing_shared_by_alias_fails_direction(self) -> None:
+        write(self.code / "src/features/alpha/impl/run.ts", "import { util } from '@/shared/util';\nexport const run = util;\n")
+        found = self._deps()
+        self.assertEqual([(v["rule"], v["file"]) for v in found], [("direction", "src/features/alpha/impl/run.ts")])
+        self.assertIn("kind 'shared' (shared)", found[0]["detail"])
+
+    def test_import_with_and_without_extension_resolve_to_the_same_block(self) -> None:
+        # Both imports reach alpha's impl from the API dir, which the api-imports-impl rule flags
+        write(self.code / "src/features/alpha/impl/helper.ts", "export const helper = 1;\n")
+        write(self.code / "src/features/alpha/api/withExt.ts", "import { helper } from '../impl/helper.ts';\nexport const a = helper;\n")
+        write(self.code / "src/features/alpha/api/noExt.ts", "import { helper } from '../impl/helper';\nexport const b = helper;\n")
+        found = self._deps()
+        self.assertEqual(sorted(v["file"] for v in found), [
+            "src/features/alpha/api/noExt.ts",
+            "src/features/alpha/api/withExt.ts",
+        ])
+        self.assertEqual({v["rule"] for v in found}, {"api-imports-impl"})
+        self.assertTrue(all("kind 'feature_impl'" in v["detail"] for v in found))
+
+    def test_external_import_creates_no_edge_and_fails_only_forbidden_imports(self) -> None:
+        write(self.code / "src/app/external.ts", "import React from 'react';\nimport fs from 'node:fs';\nexport const view = [React, fs];\n")
+        write(self.code / "src/shared/io.ts", "import fs from 'node:fs';\nimport React from 'react';\nexport const io = [fs, React];\n")
+        found = self._deps()
+        self.assertEqual([(v["rule"], v["file"]) for v in found], [("forbidden-import", "src/shared/io.ts")])
+        self.assertIn("'node:fs'", found[0]["detail"])
+        self.assertEqual(self._edges()["app"], ["alpha", "shared"])
+        self.assertEqual(self._edges()["shared"], [])
+
+    def test_import_out_of_the_repo_root_and_import_of_a_missing_file_create_no_edge(self) -> None:
+        # From impl/, five ".." leave the root; a resolver that dropped them would reach src/shared/util
+        write(self.code / "src/features/alpha/impl/escape.ts", "import { util } from '../../../../../src/shared/util';\nexport const e = util;\n")
+        write(self.code / "src/app/missing.ts", "import { gamma } from '../features/gamma/api';\nexport const m = gamma;\n")
+        self.assertEqual(self._deps(), [])
+        self.assertEqual(self._edges()["alpha"], ["beta"])
+        self.assertEqual(self._edges()["app"], ["alpha", "shared"])
+
+    def test_longest_alias_prefix_wins(self) -> None:
+        cfg = self._ts_config()
+        cfg["languages"]["typescript"]["aliases"]["@/shared/"] = "src/features/beta/impl/"
+        self._write_config(cfg)
+        # Under the narrower alias '@/shared/store' names beta's store.ts, not src/shared/store
+        write(self.code / "src/app/alias.ts", "import { store } from '@/shared/store';\nexport const s = store;\n")
+        found = self._deps()
+        self.assertEqual([(v["rule"], v["file"]) for v in found], [("api-boundary", "src/app/alias.ts")])
+        self.assertIn("'beta'", found[0]["detail"])
+        self.assertIn("kind 'feature_impl'", found[0]["detail"])
+        # '@/shared/util' now maps to src/features/beta/impl/util, which does not exist
+        self.assertEqual(self._edges()["app"], ["alpha", "beta"])
+
+
 if __name__ == "__main__":
     unittest.main()

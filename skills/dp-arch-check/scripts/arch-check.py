@@ -10,11 +10,13 @@ Config format (JSON, versioned):
       "<lang>": {
         "extensions": [".ext", ...],
         "exclude_globs": ["**/build/**", ...],
-        "resolver": "package" | "include",
+        "resolver": "package" | "include" | "path",
         "package_regex": "^package\\s+([\\w.]+)",       // for package resolver
         "root_package": "com.example.app",              // optional prefix filter
         "import_regexes": ["^import\\s+([\\w.*]+)"],    // group 1 = raw import/include
         "include_roots": ["native"],                    // for include resolver
+        "aliases": {"@/": "src/"},                      // for path resolver: import prefix -> dir relative to repo root
+        "index_names": ["index"],                       // for path resolver: dir import tries <dir>/<name> + each extension
         "virtual_packages": {                           // optional generated packages
           "com.example.gen": {"block": "gen", "kind": "foundation", "is_api": true}
         }
@@ -79,6 +81,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -525,6 +528,36 @@ def _find_cycles(graph: dict[str, set[str]]) -> list[list[str]]:
     return cycles
 
 
+def _resolve_path_import(
+    raw_imp: str,
+    importer_rel: str,
+    lcfg: dict[str, Any],
+    ridx: dict[str, TargetInfo],
+) -> TargetInfo | None:
+    """Return the covered file that a file-path import names, or None when it is external or names none."""
+    if raw_imp in (".", "..") or raw_imp.startswith(("./", "../")):
+        base = posixpath.join(posixpath.dirname(importer_rel), raw_imp)
+    else:
+        aliases: dict[str, str] = lcfg.get("aliases", {})
+        # Longest prefix wins, so a narrower alias overrides a broader one it sits inside
+        prefixes = [p for p in aliases if raw_imp.startswith(p)]
+        if not prefixes:
+            return None
+        prefix = max(prefixes, key=len)
+        base = posixpath.join(aliases[prefix], raw_imp[len(prefix):])
+    base = posixpath.normpath(base)
+    if base == ".." or base.startswith(("../", "/")):
+        return None
+    exts: list[str] = lcfg.get("extensions", [])
+    candidates = [base] + [base + ext for ext in exts]
+    for name in lcfg.get("index_names", []):
+        candidates += [posixpath.join(base, name) + ext for ext in exts]
+    for cand in candidates:
+        if cand in ridx:
+            return ridx[cand]
+    return None
+
+
 def resolve_imports(
     config: dict[str, Any],
     files: list[SourceFile],
@@ -620,6 +653,10 @@ def resolve_imports(
                         if norm in ridx:
                             targets = {ridx[norm]}
                             break
+            elif resolver == "path":
+                hit = _resolve_path_import(raw_imp, sf.rel_path, lcfg, path_index.get(sf.repo, {}))
+                if hit is not None:
+                    targets = {hit}
             resolved.append((sf, raw_imp, targets))
     return resolved, block_has_api
 
