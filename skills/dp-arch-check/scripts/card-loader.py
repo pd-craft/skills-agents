@@ -5,9 +5,11 @@ The first time a session (main or subagent) reads or edits a file that a card's 
 globs match, the card's text is added to the session as context. The cards are the
 `cards.card_globs` files of the docs repo in the project's check config (`docs/architecture/
 arch-check.json` unless `--config`, `DP_ARCHITECTURE_CONFIG` or `CLAUDE_PROJECT_DIR` says
-otherwise). A file matches when its git repository has the code repo's git common dir, so every
-worktree matches and docs and code may be one repo; when the code repo is no git repository, a
-file under its directory matches. Any other file gets nothing.
+otherwise), plus the profile cards of its `profiles` list (`profiles/<name>/cards/*.md` of this
+skill); a project card of the same file name replaces a profile card. A file matches when its git
+repository has the code repo's git common dir, so every worktree matches and docs and code may be
+one repo; when the code repo is no git repository, a file under its directory matches. Any other
+file gets nothing.
 
 Per session and agent the injected cards are kept in a state dir, which SessionStart and
 PreCompact clear. A failure is one stderr line and no output: a hook never breaks a tool call.
@@ -31,7 +33,7 @@ from typing import Any
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
-from arch_common import compile_glob, match_any_glob, parse_frontmatter
+from arch_common import DEFAULT_PROFILES_DIR, compile_glob, match_any_glob, parse_frontmatter, profile_cards
 
 CONFIG_ENV = "DP_ARCHITECTURE_CONFIG"
 STATE_DIR_ENV = "DP_ARCHITECTURE_STATE_DIR"
@@ -52,6 +54,7 @@ class Setup:
     docs_root: Path
     code_root: Path
     card_globs: tuple[str, ...]
+    profiles: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -85,7 +88,12 @@ def load_setup(config: Path) -> Setup | None:
     if not (cards.get("repo") and cards.get("code_repo") and globs):
         return None
     repos = {alias: (config.parent / rel).resolve() for alias, rel in (raw.get("repos") or {}).items()}
-    return Setup(docs_root=repos[cards["repo"]], code_root=repos[cards["code_repo"]], card_globs=globs)
+    return Setup(
+        docs_root=repos[cards["repo"]],
+        code_root=repos[cards["code_repo"]],
+        card_globs=globs,
+        profiles=tuple(raw.get("profiles") or ()),
+    )
 
 
 def _walk_files(base: Path) -> list[Path]:
@@ -109,7 +117,17 @@ def _literal_base(docs_root: Path, glob: str) -> Path:
     return docs_root.joinpath(*parts)
 
 
-def load_cards(setup: Setup) -> list[Card]:
+def _make_card(card_id: str, text: str) -> Card | None:
+    """The card, or None when it names no paths: such a card is never injected by path."""
+    raw_paths = parse_frontmatter(text).get("paths")
+    if not raw_paths:
+        return None
+    if isinstance(raw_paths, str):
+        raw_paths = [raw_paths]
+    return Card(card_id, [compile_glob(g) for g in raw_paths], text)
+
+
+def load_cards(setup: Setup, profiles_dir: Path) -> list[Card]:
     patterns = [compile_glob(g) for g in setup.card_globs]
     card_ids: set[str] = set()
     for base in {_literal_base(setup.docs_root, g) for g in setup.card_globs}:
@@ -119,13 +137,18 @@ def load_cards(setup: Setup) -> list[Card]:
                 card_ids.add(rel)
     cards: list[Card] = []
     for card_id in sorted(card_ids):
-        text = (setup.docs_root / card_id).read_text(encoding="utf-8")
-        raw_paths = parse_frontmatter(text).get("paths")
-        if not raw_paths:
+        card = _make_card(card_id, (setup.docs_root / card_id).read_text(encoding="utf-8"))
+        if card is not None:
+            cards.append(card)
+    # A project card of the same file name replaces a profile card; of two profiles, the first in the list wins.
+    taken = {Path(card_id).name for card_id in card_ids}
+    for card_id, path in profile_cards(profiles_dir, setup.profiles):
+        if path.name in taken:
             continue
-        if isinstance(raw_paths, str):
-            raw_paths = [raw_paths]
-        cards.append(Card(card_id, [compile_glob(g) for g in raw_paths], text))
+        taken.add(path.name)
+        card = _make_card(card_id, path.read_text(encoding="utf-8"))
+        if card is not None:
+            cards.append(card)
     return cards
 
 
@@ -246,6 +269,7 @@ def handle_payload(
     config_option: str | None,
     state_dir: Path,
     log_path: Path | None,
+    profiles_dir: Path,
     event_override: str | None = None,
 ) -> dict[str, Any] | None:
     event = event_override or str(payload.get("hook_event_name") or "PreToolUse")
@@ -288,7 +312,7 @@ def handle_payload(
     repo_rel = repo_rel_path(path.resolve(strict=False), setup.code_root)
     if repo_rel is None:
         return None
-    matched = [card for card in load_cards(setup) if match_any_glob(repo_rel, card.patterns)]
+    matched = [card for card in load_cards(setup, profiles_dir) if match_any_glob(repo_rel, card.patterns)]
     if not matched:
         return None
 
@@ -334,6 +358,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--state-dir", default=None)
     parser.add_argument("--log", default=None)
     parser.add_argument("--event", default=None)
+    parser.add_argument("--profiles-dir", default=None, help="the skill's profiles dir (default: profiles/ beside scripts/)")
     args = parser.parse_args(argv)
     try:
         raw = sys.stdin.read().strip()
@@ -343,6 +368,7 @@ def main(argv: list[str] | None = None) -> int:
             config_option=args.config,
             state_dir=resolve_state_dir(args.state_dir),
             log_path=resolve_log(args.log),
+            profiles_dir=Path(args.profiles_dir).resolve() if args.profiles_dir else DEFAULT_PROFILES_DIR,
             event_override=args.event,
         )
         if out is not None:

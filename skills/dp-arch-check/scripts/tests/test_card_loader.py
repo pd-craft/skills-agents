@@ -94,6 +94,7 @@ class CardLoaderTests(unittest.TestCase):
         self.home.mkdir()
         self.state_dir = self.tmp / "state"
         self.log_path = self.tmp / "loads.jsonl"
+        self.profiles = self.tmp / "profiles"
 
         # Docs repo with the cards and the check config; the config names the docs repo and the code repo.
         self.docs = self.tmp / "docs-repo"
@@ -139,6 +140,17 @@ class CardLoaderTests(unittest.TestCase):
         self.assertEqual(proc.stderr, "")
         out = proc.stdout.strip()
         return json.loads(out) if out else None
+
+    def _profile_args(self) -> list[str]:
+        return [*self._args(), "--profiles-dir", str(self.profiles)]
+
+    def _profile_card(self, profile: str, file_name: str, label: str, globs: list[str]) -> None:
+        _write(self.profiles / profile / "cards" / file_name, card_text(label, globs))
+
+    def _set_profiles(self, *names: str) -> None:
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        config["profiles"] = list(names)
+        _write(self.config, json.dumps(config, indent=2) + "\n")
 
     def _read(self, session: str, path: Path, *, tool: str = "Read", agent: str | None = None) -> dict:
         payload = {
@@ -326,6 +338,63 @@ class CardLoaderTests(unittest.TestCase):
         # No env: the payload's cwd is the project dir
         via_cwd = self._hook(self._read("sess-cfg-cwd", self.code / REDUCE), args=state_args)
         self.assertEqual(_card_ids(via_cwd), expected)
+
+    def test_profile_card_loads_beside_a_matching_project_card(self) -> None:
+        ts = self.code / "web/src/app/main.ts"
+        _write(ts, "// stub\n")
+        _write(self.docs / CARD_DIR / "web.md", card_text("web.md", ["**/*.ts"]))
+        self._profile_card("ts", "typescript.md", "typescript", ["**/*.ts"])
+        self._set_profiles("ts")
+
+        res = self._hook(self._read("sess-prof", ts), args=self._profile_args())
+        self.assertEqual(_card_ids(res), [card_id("web.md"), "profile:ts/typescript.md"])
+        self.assertIn("Fixture rule of typescript.", res["hookSpecificOutput"]["additionalContext"])
+        # The profile card's dedup id is its own id: a second read of the file injects nothing
+        self.assertIsNone(self._hook(self._read("sess-prof", ts), args=self._profile_args()))
+        # A Kotlin file matches no TypeScript card
+        kt = self._hook(self._read("sess-prof", self.code / REDUCE), args=self._profile_args())
+        self.assertEqual(_card_ids(kt), [card_id("kotlin.md"), card_id("state.md")])
+
+    def test_same_named_project_card_replaces_the_profile_card(self) -> None:
+        ts = self.code / "web/src/app/main.ts"
+        _write(ts, "// stub\n")
+        _write(self.docs / CARD_DIR / "web.md", card_text("web.md", ["**/*.ts"]))
+        self._profile_card("ts", "web.md", "profile-web", ["**/*.ts"])
+        self._set_profiles("ts")
+
+        res = self._hook(self._read("sess-repl", ts), args=self._profile_args())
+        self.assertEqual(_card_ids(res), [card_id("web.md")])
+        ctx = res["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Fixture rule of web.md.", ctx)
+        self.assertNotIn("profile-web", ctx)
+
+    def test_no_profiles_key_loads_only_project_cards(self) -> None:
+        self._profile_card("kt", "style.md", "style", ["**/*.kt"])
+        res = self._hook(self._read("sess-nokey", self.code / REDUCE), args=self._profile_args())
+        self.assertEqual(_card_ids(res), [card_id("kotlin.md"), card_id("state.md")])
+
+    def test_named_profile_without_a_dir_or_cards_dir_is_ignored(self) -> None:
+        (self.profiles / "bare").mkdir(parents=True)  # a profile dir with no cards/ dir
+        self._set_profiles("missing", "bare")
+        # _hook asserts exit 0 and an empty stderr: the missing and the bare profile are silent
+        res = self._hook(self._read("sess-nodir", self.code / REDUCE), args=self._profile_args())
+        self.assertEqual(_card_ids(res), [card_id("kotlin.md"), card_id("state.md")])
+
+    def test_first_profile_wins_a_shared_card_file_name(self) -> None:
+        self._profile_card("first", "lang.md", "first-lang", ["**/*.kt"])
+        self._profile_card("second", "lang.md", "second-lang", ["**/*.kt"])
+        self._profile_card("second", "other.md", "second-other", ["**/*.kt"])
+        self._set_profiles("first", "second")
+
+        res = self._hook(self._read("sess-first", self.code / REDUCE), args=self._profile_args())
+        # Project cards first, then the profiles in list order, each by file name
+        self.assertEqual(
+            _card_ids(res),
+            [card_id("kotlin.md"), card_id("state.md"), "profile:first/lang.md", "profile:second/other.md"],
+        )
+        ctx = res["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Fixture rule of first-lang.", ctx)
+        self.assertNotIn("second-lang", ctx)
 
 
 if __name__ == "__main__":

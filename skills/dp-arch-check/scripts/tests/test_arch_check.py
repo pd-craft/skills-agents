@@ -425,6 +425,55 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rules = {v["rule"] for v in data["violations"]}
         self.assertEqual(rules, {"overlapping-cards", "empty-card", "size-cap", "dangling-symlink"})
 
+    def _profiles(self, names: list[str]) -> Path:
+        """Names the profiles in the config; returns the profiles dir the tests pass with --profiles-dir."""
+        cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
+        cfg["profiles"] = names
+        write(self.config_path, json.dumps(cfg))
+        return self.root / "profiles"
+
+    def test_profile_card_matching_no_file_fails_empty_card(self) -> None:
+        profiles = self._profiles(["ts"])
+        write(profiles / "ts/cards/typescript.md", "---\npaths:\n  - \"**/*.ts\"\n---\n# TypeScript\n")
+
+        rc, data, _ = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(profiles)))
+        self.assertEqual(rc, 1)
+        self.assertEqual(
+            [(v["rule"], v["file"]) for v in data["violations"]],
+            [("empty-card", "profile:ts/typescript.md")],
+        )
+
+    def test_profile_card_overlapping_a_project_card_is_no_overlap_finding(self) -> None:
+        # ui.md (a project card) and this profile card both match every file under ui/
+        profiles = self._profiles(["ui"])
+        write(profiles / "ui/cards/layout.md", "---\npaths:\n  - \"ui/**\"\n---\n# Layout\n")
+
+        rc, data, _ = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(profiles)))
+        self.assertEqual(rc, 0, msg=f"data={data}")
+        self.assertEqual(data["violations"], [])
+
+    def test_unknown_profile_name_fails(self) -> None:
+        profiles = self._profiles(["nope"])
+        profiles.mkdir()  # the profiles dir exists, the named profile's dir does not
+
+        rc, data, _ = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(profiles)))
+        self.assertEqual(rc, 1)
+        self.assertEqual(
+            [(v["rule"], v["file"], v["detail"]) for v in data["violations"]],
+            [("unknown-profile", "nope", f"profile dir not found: {profiles.resolve() / 'nope'}")],
+        )
+
+    def test_project_card_replaces_a_profile_card_which_is_not_checked(self) -> None:
+        write(self.code / "web/app.ts", "export const app = 1;\n")
+        write(self.docs / "docs/architecture/cards/web.md", "---\npaths:\n  - \"**/*.ts\"\n---\n# Web\n")
+        # Matches no file: a checked profile card would fail empty-card
+        profiles = self._profiles(["ts"])
+        write(profiles / "ts/cards/web.md", "---\npaths:\n  - \"**/*.nothing\"\n---\n# Web profile\n")
+
+        rc, data, _ = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(profiles)))
+        self.assertEqual(rc, 0, msg=f"data={data}")
+        self.assertEqual(data["violations"], [])
+
     def test_stale_watch_diff_reports_and_exits_zero(self) -> None:
         env = {**os.environ, "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "t@e"}
         subprocess.run(["git", "-C", str(self.code), "init", "-q"], check=True, env=env)

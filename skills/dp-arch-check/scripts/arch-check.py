@@ -61,6 +61,7 @@ Config format (JSON, versioned):
       "size_caps": { "docs/architecture/digest.md": 1024 },
       "watched_globs": ["docs/architecture/system.md", "docs/architecture/flows/*.md"]
     },
+    "profiles": ["<name>", ...],                        // optional: this skill's language profiles (profiles/<name>/cards/*.md) whose cards are checked too; a project card of the same file name replaces one
     "baseline_file": null                               // optional path to JSON list of known findings still to fix; never a rule; shrinks only
   }
 
@@ -97,11 +98,13 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 from arch_common import (
+    DEFAULT_PROFILES_DIR,
     _expand_braces,
     _single_glob_to_regex,
     compile_glob,
     match_any_glob,
     parse_frontmatter,
+    profile_cards,
 )
 
 SUPPORTED_CONFIG_VERSION = 1
@@ -742,7 +745,7 @@ def _list_repo_files(repo_root: Path, exclude_globs: list[re.Pattern[str]]) -> l
     return out
 
 
-def run_cards(config: dict[str, Any], repos: dict[str, Path]) -> list[Violation]:
+def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path) -> list[Violation]:
     violations: list[Violation] = []
     ccfg = config.get("cards", {})
     if not ccfg:
@@ -840,6 +843,41 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path]) -> list[Violation]
                 detail=f"overlap on {len(sample_files)} file(s), e.g. {sample_files[0]}",
             )
         )
+
+    # 4. Profile cards: a project card of the same file name replaces one, of two profiles the first wins.
+    # They take no part in the overlap check or the size caps.
+    profiles = config.get("profiles", [])
+    for name in profiles:
+        if not (profiles_dir / name).is_dir():
+            violations.append(
+                Violation(
+                    mode="cards",
+                    rule="unknown-profile",
+                    file=name,
+                    detail=f"profile dir not found: {profiles_dir / name}",
+                )
+            )
+    taken = {Path(rel).name for rel in docs_files if match_any_glob(rel, card_globs)}
+    for card_id, path in profile_cards(profiles_dir, profiles):
+        if path.name in taken:
+            continue
+        taken.add(path.name)
+        fm = parse_frontmatter(path.read_text(encoding="utf-8", errors="replace"))
+        paths = fm.get("paths")
+        if not paths:
+            continue
+        if isinstance(paths, str):
+            paths = [paths]
+        pats = [compile_glob(p) for p in paths]
+        if not any(match_any_glob(cf, pats) for cf in code_files):
+            violations.append(
+                Violation(
+                    mode="cards",
+                    rule="empty-card",
+                    file=card_id,
+                    detail=f"paths {paths} match no files in repo '{ccfg['code_repo']}'",
+                )
+            )
 
     return violations
 
@@ -962,6 +1000,7 @@ def run_checks(
     files: list[SourceFile],
     baseline: set[str],
     modes: list[str],
+    profiles_dir: Path,
 ) -> tuple[list[Violation], list[Violation]]:
     """Findings of the check modes in `modes`, split by the baseline into (active, suppressed).
 
@@ -973,7 +1012,7 @@ def run_checks(
     if "deps" in modes:
         violations.extend(run_deps(config, files, kinds))
     if "cards" in modes:
-        violations.extend(run_cards(config, repos))
+        violations.extend(run_cards(config, repos, profiles_dir))
 
     # Filter baseline (Stage 2 brownfield support; empty set when baseline_file is null)
     active = [v for v in violations if v.key() not in baseline]
@@ -1111,8 +1150,9 @@ def run_status(
     kinds: list[KindSpec],
     files: list[SourceFile],
     baseline: set[str],
+    profiles_dir: Path,
 ) -> dict[str, Any]:
-    active, suppressed = run_checks(config, repos, kinds, files, baseline, STATUS_MODES)
+    active, suppressed = run_checks(config, repos, kinds, files, baseline, STATUS_MODES, profiles_dir)
     modes = {
         m: {
             "new": sum(1 for v in active if v.mode == m),
@@ -1154,6 +1194,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("docs", nargs="*", metavar="doc", help="With mode stamp: the watched docs to stamp (paths against the working directory).")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON.")
     parser.add_argument("--add", action="store_true", help="With mode baseline: also add the new findings to the known list.")
+    parser.add_argument("--profiles-dir", default=None, help="The skill's profiles dir (default: profiles/ beside scripts/).")
     args = parser.parse_args(argv)
 
     if args.mode == "stamp" and not args.docs:
@@ -1166,6 +1207,7 @@ def main(argv: list[str] | None = None) -> int:
     config_path = Path(args.config).resolve()
     config, repos = load_config(config_path)
     kinds = parse_kinds(config.get("kinds", []))
+    profiles_dir = Path(args.profiles_dir).resolve() if args.profiles_dir else DEFAULT_PROFILES_DIR
     if args.mode == "stamp":
         return run_stamp(config, repos, args.docs)
     if args.mode == "baseline":
@@ -1173,7 +1215,7 @@ def main(argv: list[str] | None = None) -> int:
             print("error: mode baseline needs baseline_file in the config", file=sys.stderr)
             return 2
         files = discover_files(config, repos, kinds)
-        violations = run_cover(files) + run_deps(config, files, kinds) + run_cards(config, repos)
+        violations = run_cover(files) + run_deps(config, files, kinds) + run_cards(config, repos, profiles_dir)
         return run_baseline(config, config_path, violations, args.add)
     baseline = load_baseline(config, config_path)
 
@@ -1195,7 +1237,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.mode == "status":
-        status = run_status(config, repos, kinds, files, baseline)
+        status = run_status(config, repos, kinds, files, baseline, profiles_dir)
         if args.as_json:
             print(json.dumps(status, indent=2))
         else:
@@ -1203,7 +1245,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     stale_reports = run_stale(config, repos) if "stale" in modes else []
-    active_violations, suppressed_violations = run_checks(config, repos, kinds, files, baseline, modes)
+    active_violations, suppressed_violations = run_checks(config, repos, kinds, files, baseline, modes, profiles_dir)
     suppressed = len(suppressed_violations)
 
     if args.as_json:

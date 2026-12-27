@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
+from pathlib import Path
 from typing import Any
 
 
@@ -85,6 +87,27 @@ def compile_glob(pattern: str) -> re.Pattern[str]:
 
 def match_any_glob(rel_path: str, patterns: list[re.Pattern[str]]) -> bool:
     return any(p.match(rel_path) for p in patterns)
+
+
+# ---------------------------------------------------------------------------
+# Language profiles: profiles/<name>/cards/*.md of this skill, named by a config's `profiles` list
+# ---------------------------------------------------------------------------
+
+# The parent of this scripts dir (real path), so a symlinked start still finds the skill's profiles.
+DEFAULT_PROFILES_DIR = Path(__file__).resolve().parent.parent / "profiles"
+
+
+def profile_cards(profiles_dir: Path, names: Iterable[str]) -> list[tuple[str, Path]]:
+    """(card id, path) of each named profile's cards, in profile order and then by file name; a missing dir yields none."""
+    found: list[tuple[str, Path]] = []
+    for name in names:
+        cards_dir = profiles_dir / name / "cards"
+        if not cards_dir.is_dir():
+            continue
+        for path in sorted(cards_dir.glob("*.md"), key=lambda p: p.name):
+            if path.is_file():
+                found.append((f"profile:{name}/{path.name}", path))
+    return found
 
 
 # ---------------------------------------------------------------------------
