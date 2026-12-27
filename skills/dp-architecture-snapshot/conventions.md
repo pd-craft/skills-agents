@@ -42,9 +42,9 @@ A project's own rule or recorded exception wins over a rule here. The bracket af
 - **A kind**: only when the import rules of no existing kind fit, and with the project owner's yes. Its dir, import rules and placing rule are recorded in the same change as its first file.
 
 ## 5. Code
-1. **Functional core.** Logic is pure functions over immutable data; every changing input is a parameter, time and random values too. Side effects live only in the kinds made for them. [structure check: pure kind, text gate]
+1. **Functional core.** Logic is pure functions over immutable data; every changing input is a parameter, time and random values too. Side effects live only in the kinds made for them. [structure check: pure kind, text gate; compiler or linter]
 2. **One-way data flow.** Event, pure transition, new state, then views and effects. Views and effects never change state; an effect's result comes back as a new event. An app with state keeps it in a store; a request–response service has the same shape per request and needs no store; code without state or effects needs only rule 1.
-3. **No null or undefined in own code, own data types first.** [compiler or linter; for APIs the text gate]
+3. **No null or undefined in own code, own data types first.** [compiler or linter; for API and pure files also the text gate]
    - Own data types, state and API signatures hold no nullable type.
    - Absence and failure are named cases of a type.
    - No sentinel value stands in for null, except a named one on a hot path where a wrapper would allocate.
@@ -56,7 +56,7 @@ A project's own rule or recorded exception wins over a rule here. The bracket af
    - Integration is tested only at the composition root or in a rig.
 
 ## 6. Across all blocks
-1. **User-visible text** comes only from resources, by key; code and data carry keys. Log, trace and developer text is not user-visible. Skipped in a project without UI. [compiler or linter]
+1. **User-visible text** comes only from resources, by key; code and data carry keys. Log, trace and developer text is not user-visible. Skipped in a project without UI. [compiler or linter, or the text gate]
 2. **Every feature is removable**: it has its own block or blocks, is wired in one place, and is gone when its files and that wiring are deleted.
    - A runtime switch exists only for a named reason: staged release, kill switch, experiment, edition or device ability.
    - It is listed in the central config place with that reason and an end date or `permanent`, read once at wiring, never per event, and tested on and off.
