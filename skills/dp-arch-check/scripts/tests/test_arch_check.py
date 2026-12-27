@@ -329,6 +329,64 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertIn("native/dsp/kernel.h", files)
         self.assertIn("core/src/commonMain/kotlin/com/example/domain/math/Mode.kt", files)
 
+    def _api_imports_impl(self) -> list[dict]:
+        _, data, _ = run_cli(self.config_path, "deps")
+        return [v for v in data["violations"] if v["rule"] == "api-imports-impl"]
+
+    def test_api_file_importing_its_own_impl_fails(self) -> None:
+        write(
+            self.code / "core/src/commonMain/kotlin/com/example/services/alpha/api/AlphaApi.kt",
+            "package com.example.services.alpha.api\nimport com.example.services.alpha.impl.AlphaImpl\ninterface AlphaApi\n",
+        )
+        found = self._api_imports_impl()
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["file"], "core/src/commonMain/kotlin/com/example/services/alpha/api/AlphaApi.kt")
+        self.assertIn("kind 'service_impl'", found[0]["detail"])
+
+    def test_impl_importing_its_own_api_passes(self) -> None:
+        write(
+            self.code / "core/src/commonMain/kotlin/com/example/services/alpha/impl/AlphaImpl.kt",
+            "package com.example.services.alpha.impl\nimport com.example.services.alpha.api.AlphaApi\nclass AlphaImpl : AlphaApi\n",
+        )
+        self.assertEqual(self._api_imports_impl(), [])
+
+    def test_api_file_importing_its_own_api_passes(self) -> None:
+        write(
+            self.code / "core/src/commonMain/kotlin/com/example/services/alpha/api/AlphaExtra.kt",
+            "package com.example.services.alpha.api\ninterface AlphaExtra\n",
+        )
+        write(
+            self.code / "core/src/commonMain/kotlin/com/example/services/alpha/api/AlphaApi.kt",
+            "package com.example.services.alpha.api\nimport com.example.services.alpha.api.AlphaExtra\ninterface AlphaApi\n",
+        )
+        self.assertEqual(self._api_imports_impl(), [])
+
+    def test_same_block_import_inside_a_non_api_kind_passes(self) -> None:
+        write(
+            self.code / "core/src/commonMain/kotlin/com/example/services/alpha/impl/AlphaHelper.kt",
+            "package com.example.services.alpha.impl\nclass AlphaHelper\n",
+        )
+        write(
+            self.code / "core/src/commonMain/kotlin/com/example/services/alpha/impl/AlphaImpl.kt",
+            "package com.example.services.alpha.impl\nimport com.example.services.alpha.api.AlphaApi\nimport com.example.services.alpha.impl.AlphaHelper\nclass AlphaImpl : AlphaApi\n",
+        )
+        self.assertEqual(self._api_imports_impl(), [])
+
+    def test_api_file_matched_by_a_wiring_exemption_passes(self) -> None:
+        # The fixture's wiring exemption matches this name; without it the file would be flagged
+        write(
+            self.code / "core/src/commonMain/kotlin/com/example/services/alpha/api/AllocRigTests.kt",
+            "package com.example.services.alpha.api\nimport com.example.services.alpha.impl.AlphaImpl\nclass AllocRigTests\n",
+        )
+        self.assertEqual(self._api_imports_impl(), [])
+
+    def test_cpp_api_header_including_its_own_internal_header_fails(self) -> None:
+        write(self.code / "native/api/native.h", '#pragma once\n#include "dsp/kernel.h"\n')
+        found = self._api_imports_impl()
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["file"], "native/api/native.h")
+        self.assertIn("kind 'native_dsp'", found[0]["detail"])
+
     def test_uncovered_file_fails_cover(self) -> None:
         write(self.code / "core/src/commonMain/kotlin/com/example/orphan/Orphan.kt", "package com.example.orphan\nclass Orphan\n")
         # Importing an uncovered package must not falsely resolve to root_package shell.

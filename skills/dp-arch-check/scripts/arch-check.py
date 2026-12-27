@@ -28,7 +28,7 @@ Config format (JSON, versioned):
         "globs": ["src/core/**"],
         "block_regex": "src/(?P<block>core/[^/]+)/",    // named group 'block' or group 1; optional (defaults to kind name)
         "has_api_dir": false,                           // if true, cross-block callers without can_wire_impl may only import is_api targets
-        "is_api": false,                                // marks files of this kind as the public api/ face of their block
+        "is_api": false,                                // marks files of this kind as the public api/ face of their block; deps rule api-imports-impl: they may not import the block's own non-API files
         "may_import_kinds": ["domain", "*"],            // allowed target kinds for cross-block imports (same block always allowed)
         "may_import_same_kind_other_block": true,       // false forbids peer-block imports of the same kind
         "can_wire_impl": false,                         // true allows importing non-api targets of has_api_dir blocks
@@ -653,9 +653,21 @@ def run_deps(
         if not targets:
             continue
 
+        reported_own_kinds: set[str] = set()
         for tgt in sorted(targets, key=lambda t: (t.block, t.kind_name, t.is_api)):
             if tgt.block == sf.block:
-                # Same block: always allowed unless forbidden_imports already caught it
+                # Same block: allowed, except an API file reaching the block's own internals
+                # (one finding per target kind: a resolver may return several targets for one import)
+                if k.is_api and not tgt.is_api and not sf.can_wire_impl and tgt.kind_name not in reported_own_kinds:
+                    reported_own_kinds.add(tgt.kind_name)
+                    violations.append(
+                        Violation(
+                            mode="deps",
+                            rule="api-imports-impl",
+                            file=sf.rel_path,
+                            detail=f"API file of '{sf.block}' imports its own non-API internals (kind '{tgt.kind_name}') via '{raw_imp}'",
+                        )
+                    )
                 continue
 
             # Record cross-block edge for cycle detection (unless this file is an exemption rig)
