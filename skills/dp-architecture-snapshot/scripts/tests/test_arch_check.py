@@ -2230,10 +2230,11 @@ class ShippedProfileTests(unittest.TestCase):
             ),
         },
         "typescript": {
-            "the structure check does not see this dynamic import: put a quoted path right after the parenthesis": (
+            "the structure check does not see this dynamic import: its first argument must be one quoted path": (
                 "api pure app",
-                ["const page = await import(name);", "const page = await import(`./pages/${name}`);", "import(/* chunk */ './page');"],
-                ["const page = await import('./page');", "const page = await import(", "  import(file: File): Promise<void>;", "  async import(file: File) {",
+                ["const page = await import(name);", "const page = await import(`./pages/${name}`);", "import(/* chunk */ './page');",
+                 "const page = await import('./pages/' + name);"],
+                ["const page = await import('./page');", "const data = await import('./data.json', { with: { type: 'json' } });", "const page = await import(", "  import(file: File): Promise<void>;", "  async import(file: File) {",
                  "store.import(file);", "// import(name)", " * Use import(name)", "import { a } from './a';"],
             ),
         },
@@ -2293,7 +2294,7 @@ class ShippedProfileTests(unittest.TestCase):
                     msg=err,
                 )
 
-    def test_a_typescript_import_split_over_lines_resolves_and_ordinary_lines_do_not(self) -> None:
+    def test_each_form_of_a_typescript_import_is_seen_once_and_ordinary_lines_are_not(self) -> None:
         source = "'@/features/alpha/api/alpha'"
         seen = {
             "import": f"import {{\n  a,\n  b, // it's b\n}} from {source};\n",
@@ -2303,10 +2304,26 @@ class ShippedProfileTests(unittest.TestCase):
             "export": f"export {{\n  a,\n  b,\n}} from {source};\n",
             "one_line_import": f"import {{ a }} from {source};\n",
             "one_line_export": f"export * from {source};\n",
+            "from_on_the_next_line": f"import * as alpha\n  from {source};\n",
+            "names_on_a_line_of_their_own": f"import alpha,\n  {{ a }} from {source};\n",
+            "no_spaces": f"import{{a}}from{source};\n",
+            "no_spaces_export": f"export*from{source};\n",
+            "side_effect": f"import {source};\n",
+            "side_effect_no_space": f"import{source};\n",
+            "require": f"const alpha = require({source});\n",
+            "import_require": f"import alpha = require({source});\n",
+            "dynamic": f"const alpha = await import({source});\n",
+            "dynamic_split": f"const alpha = await import(\n  {source},\n);\n",
+            "dynamic_with_options": f"const alpha = await import({source}, {{ with: {{ type: 'json' }} }});\n",
         }
         unseen = {
             "string": f"const text = \"}} from {source}\";\n",
             "comment": f"// }} from {source}\n/**\n * }} from {source}\n */\n",
+            "commented_import": f"// import {{ a }} from {source};\n",
+            "trailing_comment": f"export const a = 1; // moved from {source}\n",
+            "default_string": f"export default {source};\n",
+            "constant_named_from": f"export const from = {source};\n",
+            "method_named_from": f"export const list = Array.from({source});\n",
             "object_literal": f"const query = {{\n  range: {{ size: 1 }}, from: {source},\n}};\n",
         }
         with tempfile.TemporaryDirectory() as tmp:

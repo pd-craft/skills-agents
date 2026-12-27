@@ -5,12 +5,11 @@
   "aliases": {"<alias prefix>": "<alias dir>"},
   "index_names": ["index"],
   "import_regexes": [
-    "^\\s*import\\s+[^'\\\"\\n]*?\\s+from\\s+['\\\"]([^'\\\"\\n]+)['\\\"]",
-    "^\\s*export\\s+[^'\\\"\\n]*?\\s+from\\s+['\\\"]([^'\\\"\\n]+)['\\\"]",
-    "^[\\w$ \\t,]*\\}\\s*from\\s*['\\\"]([^'\\\"\\n]+)['\\\"]",
-    "^\\s*import\\s+['\\\"]([^'\\\"\\n]+)['\\\"]",
+    "^[ \\t]*(?:import|export)\\b(?:(?!//)[^'\\\"\\n])*?(?:\\n\\s*)?\\bfrom\\s*['\\\"]([^'\\\"\\n]+)['\\\"]",
+    "^(?![ \\t]*(?:import|export)\\b)[\\w$ \\t,{]*\\}\\s*from\\s*['\\\"]([^'\\\"\\n]+)['\\\"]",
+    "^[ \\t]*import\\s*['\\\"]([^'\\\"\\n]+)['\\\"]",
     "\\brequire\\(\\s*['\\\"]([^'\\\"\\n]+)['\\\"]\\s*\\)",
-    "\\bimport\\(\\s*['\\\"]([^'\\\"\\n]+)['\\\"]\\s*\\)"
+    "\\bimport\\(\\s*['\\\"]([^'\\\"\\n]+)['\\\"]\\s*[,)]"
   ],
   "import_extension_map": {".js": [".ts", ".tsx"], ".mjs": [".mts"], ".cjs": [".cts"], ".jsx": [".tsx"]},
   "impure_imports": [
@@ -19,8 +18,8 @@
   ],
   "forbidden_patterns": [
     {
-      "pattern": "^(?!\\s*/?\\*)(?:(?!//).)*?(?<![.\\w$])import\\(\\s*(?!['\\\"\\s]|$)(?![^()]*\\)\\s*[:{])",
-      "message": "the structure check does not see this dynamic import: put a quoted path right after the parenthesis",
+      "pattern": "^(?!\\s*/?\\*)(?:(?!//).)*?(?<![.\\w$])import\\(\\s*(?!\\s|$|(['\\\"])[^'\\\"]*\\1\\s*(?:[,)]|$))(?![^()]*\\)\\s*[:{])",
+      "message": "the structure check does not see this dynamic import: its first argument must be one quoted path",
       "in": "all"
     }
   ]
