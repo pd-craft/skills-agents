@@ -1,0 +1,50 @@
+# Reference: the check's config, the card loader, profiles, files
+
+Read from `SKILL.md` § 8 when one of these is edited or does not work. `<S>` is `${CLAUDE_SKILL_DIR}/scripts`; `<check>` as in `SKILL.md`.
+
+## The check
+The header of `<S>/arch-check.py` is the one home of the config keys, their syntax and the exact exit codes; read it before editing a config. What the key groups are for:
+
+| Keys | Purpose |
+|---|---|
+| `repos`, `languages` | Where code and docs are; how files and imports of a language are recognised; what counts as impure |
+| `kinds` | The structure rules, one entry per kind |
+| `exemptions` | Intended exceptions by file, with reasons |
+| `cards` | Where cards are, which docs are watched, size caps |
+| `profiles` | The language profiles in force |
+| `gates` | The project's own commands for the gate: compile, lint, tests |
+| `baseline_file` | Where the known list is |
+
+- Outside a session (a git hook, CI, a project tool) the plugin's `bin/` is not on PATH: there the name `arch-check.py` comes from the link that the install script makes (`README.md` § Install of the common repo, which holds this plugin).
+- A gate command started from a git hook inherits `GIT_DIR` and `GIT_INDEX_FILE`: a command that runs git in another repo must unset them or set its own.
+
+## Card loader
+
+`<S>/card-loader.py` is a Claude Code hook. The plugin's `hooks/hooks.json` runs it on the three events below; a project's settings only enable the plugin, and a loader hook of their own would send every card twice. Its docstring says how it finds the config; without `card_globs` in the `cards` section it sends no card.
+
+| Event | Does |
+|---|---|
+| `PreToolUse` on `Read`, `Edit`, `Write` | Adds the cards whose `paths:` match the file, each once per session and agent |
+| `SessionStart` | Forgets what was sent; adds the status line when the snapshot is not clean |
+| `PreCompact` | Forgets what was sent |
+
+- Order: project cards, then profile cards. A project card replaces a profile card of the same file name.
+- One hook call sends at most `HOOK_CONTEXT_LIMIT_CHARS` characters (`<S>/arch_common.py`). Cards that do not fit go out with the next matching call; a card longer than the limit is never sent, and `cards` reports it. So keep a card well under the limit, and split a long one by path.
+- A hook failure is one line on stderr and no card: after an expected card did not come, read it by hand.
+- No card and no status line in any session: the plugin is not loaded, and Claude Code does not say so. Either the host does not know the marketplace (`claude plugin marketplace list --json` lacks `dp-skills`: `README.md` § Install of the common repo), or the session did not start in the dir whose settings enable the plugin.
+- What was sent is kept in the plugin's data dir, one small file per session and agent; files of old sessions stay and may be deleted.
+
+## Languages and profiles
+- The check and the loader know no language. A language is a `languages` entry in the config, plus the cards of the profiles the config names.
+- A profile (`profiles/<name>/`; shipped: `kotlin`, `cpp`, `typescript`) is the place for the language's config entry (`language.json`), `layout.md` (how a block and its API are written, known traps, the language server and the command that proves it answers), a rule card, and compiler and linter presets.
+- A profile's card holds the language form of the code rules of `conventions.md` § 5 and § 6, and nothing else. Any other language rule enters a profile only when it names no project noun, has a recorded reason, a second project has used it, and the owner said yes to it.
+
+## Files of this skill
+
+| Path | Holds |
+|---|---|
+| `conventions.md` | The generic structure and code rules |
+| `scripts/` | The check, the card loader, what they share, and their tests (`python3 -m unittest discover -s <S>/tests`) |
+| `templates/` | Skeletons of the snapshot files (`templates/README.md`) |
+| `profiles/<name>/` | § Languages and profiles |
+| `commands/init.md` of the plugin | The init command `/dp-architecture-snapshot:init`: sets a project up, or checks one that is set up |

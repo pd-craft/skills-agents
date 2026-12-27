@@ -1,6 +1,6 @@
 # C++: layout, config place, traps, language server
 
-Read at set-up and when planning. Rules for writing the code: `cards/cpp.md`.
+Read at set-up and before editing the check config. Patterns for writing the code: `cards/cpp.md`.
 
 ## Block and API
 - A block is a dir. Its API is the headers in `api/`; its implementation is all of `impl/`, headers included.

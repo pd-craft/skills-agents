@@ -1,20 +1,20 @@
-# Profile kotlin: the linter rules (detekt) of the rule card and of layout.md.
+# Profile kotlin: the linter rules (detekt) of the profile.
 # Status: run on detekt 2.0.0-alpha.8; the rules, their sets and options checked against the docs of 1.23.8 too.
 # Adopt: save as config/detekt/detekt.yml, name it in `detekt { config.setFrom(…) }`, leave `buildUponDefaultConfig` off.
-# Every setting below names the rule it holds ("card": cards/kotlin.md). A rule that is not listed here is off.
+# Every setting below states the rule it holds; the pattern to write instead: cards/kotlin.md. A rule that is not listed here is off.
 # Every finding fails the build: that is detekt's default, so no setting for it. Run the tasks with type resolution
 # (`detektMain`, `detektTest`, …): the plain `detekt` task skips six of these rules without a word.
 
 coroutines:
-  # Card, Functional core: a class that starts coroutines takes its dispatcher as a parameter.
+  # A class that starts coroutines takes its dispatcher as a parameter.
   InjectDispatcher:
     active: true
-  # Card, Functional core: it takes its CoroutineScope too; no GlobalScope.
+  # It takes its CoroutineScope too; no GlobalScope.
   GlobalCoroutineUsage:
     active: true
 
 exceptions:
-  # Card, Failure: the edge catches the narrowest type.
+  # The edge catches the narrowest type.
   TooGenericExceptionCaught:
     active: true
     excludes: &tests ['**/src/*{test,Test}*/**']
@@ -25,7 +25,7 @@ naming:
     active: true
 
 potential-bugs:
-  # Card, Data and absence: a lookup that returns null becomes a case; never `!!`.
+  # A lookup that returns null becomes a case; never `!!`.
   UnsafeCallOnNullableType:
     active: true
     excludes: *tests
@@ -33,22 +33,22 @@ potential-bugs:
   CastNullableToNonNullableType:
     active: true
     excludes: *tests
-  # Card, Data and absence: the type of a value from Java is written out.
+  # The type of a value from Java is written out.
   HasPlatformType:
     active: true
-  # Card, Data and absence: no `lateinit`.
+  # No `lateinit`.
   LateinitUsage:
     active: true
     excludes: *tests
-  # Card, Data and absence: `when` over a sealed type or enum has no `else`.
+  # `when` over a sealed type or enum has no `else`.
   ElseCaseInsteadOfExhaustiveWhen:
     active: true
 
 style:
-  # Card, Data and absence: data has only `val`s.
+  # Data has only `val`s.
   DataClassShouldBeImmutable:
     active: true
-  # Card, Failure (runCatching) and Functional core (the calls that need no import). It holds for every file: the one
+  # No `runCatching`, and none of the clock, sleep and print calls that need no import. It holds for every file: the one
   # implementation that may make such a call carries `@Suppress("ForbiddenMethodCall")` with its reason.
   ForbiddenMethodCall:
     active: true
@@ -65,7 +65,7 @@ style:
         reason: 'Waiting is a side effect; a coroutine uses delay.'
       - value: 'kotlin.io.println'
         reason: 'Output is a side effect.'
-  # Card, Across blocks: a constant has a name. A number that a property or local variable already names passes; 1.x
+  # A constant has a name. A number that a property or local variable already names passes; 1.x
   # and 2.x have different defaults for that, so both are written out.
   MagicNumber:
     active: true

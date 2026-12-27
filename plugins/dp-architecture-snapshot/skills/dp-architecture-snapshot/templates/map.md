@@ -19,27 +19,13 @@ watch:
 |---|---|
 | <thing> | <kind>, `<dir>/` |
 
-## How to add a file
-<!-- fill: the project's steps to add a file: the kind and block that take it, and what else changes; generic rule: conventions.md § 4; delete this line -->
-
-## How to add a block
-<!-- fill: the project's steps for a new block: its dir, its API, the wiring place, its tests; generic rule: conventions.md § 4; delete this line -->
-
-## How to add a kind
-<!-- fill: the steps for a new kind after the owner's yes: the config entry, the digest row, the row of the table above; generic rule: conventions.md § 4; delete this line -->
-
-## How to add a flow doc
-<!-- fill: the steps to add a flow doc from the flow template into the flows dir, and the pointers that name it; delete this line -->
+## Adding
+<!-- fill: only what this project needs beyond conventions.md § 4 to add a file, a block, a kind (after the owner's yes: the config entry, the digest row, the row of the table above) or a flow doc (from the flow template, into the flows dir); delete this section when nothing is needed -->
 
 ## State and thread ownership
 <!-- fill: a table at directory level: each state and thread, its owner dir and what others may do; delete this section when the project has one thread and one state owner -->
 | State or thread | Owner dir | Others may |
 |---|---|---|
-
-## Budgets per flow
-<!-- fill: one row per flow that has a budget: the latency, CPU and memory numbers its measuring points are judged by, with units; delete this line -->
-| Flow | Latency | CPU | Memory |
-|---|---|---|---|
 
 ## Pointers
 <!-- fill: the paths of the flow docs, the rule cards and the decisions doc; delete this line -->

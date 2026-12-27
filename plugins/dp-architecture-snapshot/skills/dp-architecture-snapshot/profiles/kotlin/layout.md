@@ -1,6 +1,6 @@
 # Kotlin: layout, config place, traps, language server
 
-Read at set-up and when planning. Rules for writing the code: `cards/kotlin.md`.
+Read at set-up and before editing the check config. Patterns for writing the code: `cards/kotlin.md`.
 
 ## Block and API
 - A block is a package below `<root package>`; its path is its dir (`services.player` is `services/player/`). The API is the sub-package `api`, the implementation the sub-package `impl`.

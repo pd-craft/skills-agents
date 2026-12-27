@@ -1,6 +1,6 @@
 # TypeScript: layout, config place, traps, language server
 
-Read at set-up and when planning. Rules for writing the code: `cards/typescript.md`.
+Read at set-up and before editing the check config. Patterns for writing the code: `cards/typescript.md`.
 
 ## Block and API
 - A block is a dir. Its API is the dir `api/` with the entry `api/index.ts`; its implementation is `impl/`.
@@ -66,7 +66,7 @@ const player: Player = createPlayer(tunables.player, clock);                    
 | `.js`, `.jsx`, `.vue` and `.svelte` files are not listed | Own code in the extensions of `language.json` |
 
 ## Language server
-Run with `typescript-language-server` 6.1.0 and `typescript` 6.0.3 and 7.1.2, installed in a project; what was not run says `unverified`.
+Run 2026-12-27 with `typescript-language-server` 6.1.0 and `typescript` 6.0.3 and 7.1.2, installed in a project; what was not run says `unverified`.
 - `typescript-language-server` drives the `tsserver` of a TypeScript up to 6. It refuses a project whose package `typescript` is 7 or the package `@typescript/typescript6`. It needs Node 22.22.2 or later.
 - Install: `npm install -g typescript-language-server typescript@6`. `npm prefix -g` must name a user dir first; else `npm config set prefix ~/.local`. Never with root rights. `unverified`: the global form was not run.
 - typescript-eslint loads the package `typescript` and needs it below 6.1. A project that compiles with 7 installs both, `typescript@npm:@typescript/typescript6` and `typescript-7@npm:typescript@7`; `npx tsc` is then 6, and 7 is `node node_modules/typescript-7/bin/tsc`.

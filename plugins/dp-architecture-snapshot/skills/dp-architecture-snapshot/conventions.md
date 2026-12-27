@@ -1,6 +1,6 @@
 # Conventions: structure and code rules for every language
 
-A project's own rule or recorded exception wins over a rule here. The bracket after a rule names its gate, which holds it once the project has turned it on: a part of the structure check, or "compiler or linter", whose setting the language card names. A rule without a bracket is held by review.
+Read when planning, when placing something a plan did not, and at review; while coding, the language card gives the form of § 5 and § 6. A project's own rule or recorded exception wins over a rule here. The bracket after a rule names its gate, which holds it once the project has turned it on: a part of the structure check, or "compiler or linter", whose setting is in the language profile's presets. A rule without a bracket is held by review.
 
 - **Block**: the files of one concern, in one dir. **Kind**: the role a block or a part of it plays, with its import rules.
 - **API**: the public part of a block, in a dir and kind of its own; the rest is its **implementation**. **Port**: an API in front of IO, the platform or another system.
@@ -71,7 +71,7 @@ A project's own rule or recorded exception wins over a rule here. The bracket af
    - A tunable is read at wiring or passed as a parameter, never fetched per event on a hot path.
    - A value used across languages or by the build is generated from one source.
 4. **Measuring and tracing are part of the design.**
-   - The project's map holds the budget of each flow that has one.
+   - A flow with a budget names it in its flow doc.
    - Trace and measure points sit at boundaries (event in, state transition, effect start and end, port call), never inside pure code, and cost nothing on a hot path when off.
    - Each end records the values that cross it, so a defect is placed in one layer: a wrong value in, the caller; a right value in and a wrong value out, this pure code, reproduced by a test with the recorded input; a right value out and a wrong effect, the end.
    - A plan step that touches a flow with a budget names its measurement before code.

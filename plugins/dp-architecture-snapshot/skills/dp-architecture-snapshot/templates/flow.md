@@ -17,5 +17,8 @@ Trigger: <trigger>.
 - <hop number>: <failure, and what happens next>.
 
 ## Measuring points
-<!-- fill: the measuring points by hop (event in, state transition, effect start and end, port call), and the row of the map's budget table this flow is judged by; delete this line -->
+<!-- fill: the measuring points by hop (event in, state transition, effect start and end, port call); delete this line -->
 - <hop number>: <measuring point>.
+
+## Budget
+<!-- fill: the latency, CPU and memory numbers the measuring points are judged by, with units, or the pointer to them where the project keeps its values in a decisions doc; delete this section when the flow has no budget -->

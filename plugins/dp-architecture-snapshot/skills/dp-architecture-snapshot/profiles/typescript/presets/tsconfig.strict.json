@@ -1,13 +1,13 @@
-// Profile typescript: the compiler settings of the rule card.
+// Profile typescript: the compiler settings of the profile.
 // Status: run on TypeScript 5.8.3 and 6.0.3.
 // Adopt: save beside tsconfig.json and put `"extends": "./tsconfig.strict.json"` in it. An option that tsconfig.json
 // sets itself wins over this file, so remove its own line for each option below.
-// Every setting below names the rule it holds ("card": cards/typescript.md).
+// Every setting below states the rule it holds; the pattern to write instead: cards/typescript.md.
 {
   "compilerOptions": {
-    // Card, Data and absence: null shows in the types (by name, since it is off by default before TypeScript 6.0).
+    // Null shows in the types (by name, since it is off by default before TypeScript 6.0).
     "strict": true,
-    // Card, Data and absence: `items[0]` and `record[key]` may be undefined. `strict` does not turn this on.
+    // `items[0]` and `record[key]` may be undefined. `strict` does not turn this on.
     "noUncheckedIndexedAccess": true
   }
 }

@@ -23,7 +23,7 @@ Stop the run when: this host does not know the marketplace (Phase 1, first row; 
 - `<check> <mode>`: `arch-check.py --config <config> <mode>`, by bare name: the plugin's `bin/` is on the Bash tool's PATH.
 - Common repo: the repo that holds this plugin; its `README.md` § Install sets a host up.
 
-Read before Phase 1: `<skill>/SKILL.md`, `conventions.md`, `templates/README.md`, and the docstring of `scripts/arch-check.py` (config keys). Before Phase 3: `layout.md` and `presets/README.md` of each profile in question.
+Read before Phase 1: `<skill>/SKILL.md`, `conventions.md`, `reference.md`, `templates/README.md`, and the docstring of `scripts/arch-check.py` (config keys). Before Phase 3: `layout.md` and `presets/README.md` of each profile in question.
 
 ## Phase 1: Look
 Trigger: always. Writes nothing.
@@ -63,7 +63,7 @@ Trigger: Phase 2 done. Writes only a draft in a scratch dir.
 Trigger: a proposal. One numbered batch, each with a recommended answer; wait.
 
 1. Kinds: names, dirs, `may_import_kinds`, which are `pure`, which wire implementations.
-2. Exemptions, each with its reason; `required_globs` (tests and fakes per block); `cards.conventions`: false only when always-loaded rules already hold `conventions.md`.
+2. Exemptions, each with its reason; `required_globs` (tests and fakes per block).
 3. Presets to adopt now, each with the way existing code adopts it (`presets/README.md`).
 4. `gates`: the project's compile, lint and test commands, in that order.
 5. Where the gate runs: commit hook, CI, or both. CI: how the runner gets the common repo.
@@ -90,8 +90,6 @@ Trigger: the answers. Create only `missing` items, in this order; copy with `cp 
 - `kinds`: greenfield: lay each object of `layout.md` over the template kind of the same name; a kind that the template lacks also needs `repo` and `language`. Brownfield: the agreed draft. Add the exemptions, forbidden imports and per-kind patterns that `layout.md` asks for.
 - Placeholders inside a profile's `language.json`: values in `layout.md` § Block and API and from the project.
 - `profiles`, `gates` (`name`, `command` as a list, `cwd` a repo alias): set.
-
-**2.** Create it before any `baseline` run: without the file, `baseline` records every finding unasked.
 
 **3–5.** Fill in only what was decided. A section without a decision keeps its `<!-- fill: … -->` line and goes into the report. Map `watch:`: the dirs of the API and wiring kinds. No card for a block without a decided contract or trap.
 
@@ -130,7 +128,7 @@ Trigger: Phase 5 done, or a config found in Phase 1. In the second case first co
    D=$(mktemp -d); F=<file>
    while out=$(printf '{"session_id":"init","hook_event_name":"PreToolUse","tool_name":"Read","cwd":"%s","tool_input":{"file_path":"%s"}}' "$PWD" "$(realpath "$F")" | CLAUDE_PROJECT_DIR="$PWD" python3 -I <skill>/scripts/card-loader.py --state-dir "$D"); [ -n "$out" ]; do echo call; printf '%s\n' "$out" | grep -o '<!-- card: [^>]*-->'; done
    ```
-   Expected: the project cards that match, the profile card, `conventions.md` unless turned off; several calls are normal (`SKILL.md` § 8). Config elsewhere (item 9): set `DP_ARCHITECTURE_SNAPSHOT_CONFIG` for the call too. This proves the script, not the plugin: test item 9 again, and the owner sees in `/hooks` of a new session that the plugin's loader is there; until then `unverified`.
+   Expected: the project cards that match and the profile card; a second call only when they pass the hook limit (`reference.md` § Card loader). Config elsewhere (item 9): set `DP_ARCHITECTURE_SNAPSHOT_CONFIG` for the call too. This proves the script, not the plugin: test item 9 again, and the owner sees in `/hooks` of a new session that the plugin's loader is there; until then `unverified`.
 4. Commit hook, without the plugin's `bin/` on PATH, as it runs outside a session. It exits as `gate` does; `arch-check.py: not found`: the link is missing (§ Install of the common repo):
    ```sh
    PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF '${CLAUDE_PLUGIN_ROOT}/bin' | paste -sd:) git hook run pre-commit

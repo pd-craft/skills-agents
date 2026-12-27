@@ -74,7 +74,7 @@ Turn the plugin on in a project: add to its `.claude/settings.json`
 
 Then run `/dp-architecture-snapshot:init` in a new project, or `/dp-architecture-snapshot:init check`
 in one that is set up. If the project has its own card-loader hook, remove it in the same commit:
-two loaders send every card twice (§ 8 of the plugin's SKILL.md, whose dir is in the plugin table above).
+two loaders send every card twice (§ Card loader of `reference.md` beside the plugin's SKILL.md, whose dir is in the plugin table above).
 
 CI and other tools: check out this repo and put `plugins/dp-architecture-snapshot/bin` on `PATH`;
 then `arch-check.py --config <config> gate` is the commit-gate entry point (SKILL.md § 7).
@@ -95,17 +95,17 @@ Only `dp-*` dirs are linked by `install.sh`.
 
 ### Add a language profile to the architecture plugin
 
-1. Create `plugins/dp-architecture-snapshot/skills/dp-architecture-snapshot/profiles/<name>/` with the parts that SKILL.md § 9 names; `profiles/kotlin/` is a model. The promotion rule for profile rules is in SKILL.md § 9.
+1. Create `plugins/dp-architecture-snapshot/skills/dp-architecture-snapshot/profiles/<name>/` with the parts that `reference.md` § Languages and profiles names (beside the plugin's SKILL.md); `profiles/kotlin/` is a model. The promotion rule for profile rules is there too.
 2. A project names the profile in its check config (`profiles`; the config keys are in the docstring of `scripts/arch-check.py`).
 3. Test: the unit tests (below), then `arch-check.py --config <config> cards` on a project that names it.
-4. This README: nothing. The profile list is in SKILL.md § 10.
+4. This README: nothing. The profile list is in `reference.md` § Languages and profiles.
 
 ### Add or change a hook of the plugin
 
 1. Edit `plugins/dp-architecture-snapshot/hooks/hooks.json`. Commands use `${CLAUDE_PLUGIN_ROOT}`, never an absolute path.
-2. Loader code: `plugins/dp-architecture-snapshot/skills/dp-architecture-snapshot/scripts/card-loader.py`. What each event does is in SKILL.md § 8.
+2. Loader code: `plugins/dp-architecture-snapshot/skills/dp-architecture-snapshot/scripts/card-loader.py`. What each event does is in `reference.md` § Card loader.
 3. Test: the unit tests (below), `test_card_loader.py` included.
-4. Update SKILL.md § 8 (the event table). This README: nothing.
+4. Update `reference.md` § Card loader (the event table). This README: nothing.
 
 ### Add a plugin
 
@@ -134,7 +134,7 @@ How a change reaches the projects:
 
 What a change must not break:
 
-- A card as sent stays under the hook limit `HOOK_CONTEXT_LIMIT_CHARS` (SKILL.md § 8).
+- A card as sent stays under the hook limit `HOOK_CONTEXT_LIMIT_CHARS` (`reference.md` § Card loader).
 - Known-findings keys stay stable: a changed key turns a project's known findings into new ones and stale entries (SKILL.md § 5; mode `baseline` in § 7).
 - Both test commands above pass before a commit.
 
