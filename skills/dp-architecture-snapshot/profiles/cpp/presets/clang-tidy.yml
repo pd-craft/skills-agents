@@ -1,0 +1,30 @@
+# Profile cpp: the linter rules (clang-tidy) of the rule card and of layout.md. Status: run on clang-tidy 23.1.7 and 21.0.0.
+# Adopt: save as `.clang-tidy` in the dir above all sources; configure CMake with `-DCMAKE_CXX_CLANG_TIDY=clang-tidy`.
+# Every setting below names the rule it holds ("card": cards/cpp.md). A check that is not listed here is off.
+#
+# Card, Data and absence:
+#   cppcoreguidelines-avoid-const-or-ref-data-members    members are not const or references
+#   misc-const-correctness                               the objects are const instead, locals too
+#   bugprone-unchecked-optional-access                   an optional is tested before it is read
+#   cppcoreguidelines-owning-memory                      nothing owns through a raw pointer
+# Card, Functional core and flow:
+#   cppcoreguidelines-avoid-non-const-global-variables   no mutable global
+#   cppcoreguidelines-pro-type-const-cast                const is never cast away
+# Card, Across blocks:
+#   cppcoreguidelines-avoid-magic-numbers                a constant has a name (its alias readability-magic-numbers stays off)
+# Layout, Traps:
+#   misc-include-cleaner                                 each file includes what it uses
+Checks: >
+  -*,
+  cppcoreguidelines-avoid-const-or-ref-data-members,
+  misc-const-correctness,
+  bugprone-unchecked-optional-access,
+  cppcoreguidelines-owning-memory,
+  cppcoreguidelines-avoid-non-const-global-variables,
+  cppcoreguidelines-pro-type-const-cast,
+  cppcoreguidelines-avoid-magic-numbers,
+  misc-include-cleaner
+# For all of them: a finding fails the build.
+WarningsAsErrors: '*'
+# For all of them: own headers are checked too (older versions skip headers by default); system headers never are.
+HeaderFilterRegex: '.*'
