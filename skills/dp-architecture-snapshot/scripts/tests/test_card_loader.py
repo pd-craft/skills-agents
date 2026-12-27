@@ -390,6 +390,26 @@ class CardLoaderTests(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].startswith("card-loader: "))
 
+    def test_an_unwritable_log_costs_no_card_and_no_session_line(self) -> None:
+        self._setup_snapshot()
+        self._write_kotlin(REDUCE, "com.example.app.services.state.impl", "android.os.Bundle")
+        args = ["--config", str(self.config), "--state-dir", str(self.state_dir), "--log", str(self.tmp)]  # a dir
+        for payload in (self._read("sess-log", self.code / JNI), self._session_start()):
+            with self.subTest(payload["hook_event_name"]):
+                proc = self._run(json.dumps(payload), args=args)
+                self.assertEqual(proc.returncode, 0)
+                self.assertIn("additionalContext", json.loads(proc.stdout)["hookSpecificOutput"])
+                self.assertEqual(len(proc.stderr.splitlines()), 1)
+
+    def test_payload_and_output_do_not_depend_on_the_callers_encoding(self) -> None:
+        _write(self.docs / CARD_DIR / "accents.md", card_text("a \u2192 b", ["\u00e9/**"]))
+        payload = json.dumps(self._read("sess-enc", self.code / "\u00e9/x.txt"), ensure_ascii=False).encode("utf-8")
+        env = {**{k: v for k, v in ENV.items() if k not in LOADER_ENV}, "HOME": str(self.home), "PYTHONIOENCODING": "latin-1"}
+        # Without -I: isolated mode ignores PYTHONIOENCODING, which stands here for a locale that is not UTF-8
+        proc = subprocess.run([sys.executable, "-B", str(SCRIPT), *self._args()], input=payload, capture_output=True, env=env)
+        self.assertEqual((proc.returncode, proc.stderr), (0, b""))
+        self.assertIn("a \u2192 b", json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"])
+
     def test_unknown_option_exits_zero_because_two_would_block_the_tool_call(self) -> None:
         proc = self._run(json.dumps(self._read("sess-opt", self.code / REDUCE)), args=[*self._args(), "--no-such-option"])
         self.assertEqual((proc.returncode, proc.stdout), (0, ""))

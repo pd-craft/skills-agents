@@ -271,9 +271,13 @@ def reset_seen(state_dir: Path, session_id: str, agent_id: str | None) -> None:
 
 
 def append_log(log_path: Path, record: dict[str, Any]) -> None:
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    with log_path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    """A log that cannot be written is one stderr line: the card is already marked as injected and must go out."""
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record) + "\n")
+    except OSError as exc:
+        print(f"card-loader: log not written: {type(exc).__name__}: {exc}", file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -427,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit:  # argparse has printed the reason; its exit code 2 would block the tool call
         return 0
     try:
-        raw = sys.stdin.read().strip()
+        raw = sys.stdin.buffer.read().strip()  # bytes: JSON is UTF-8 whatever the locale
         payload = json.loads(raw) if raw else {}
         profiles_option = Path(args.profiles_dir).resolve() if args.profiles_dir else None
         out = handle_payload(
@@ -440,7 +444,7 @@ def main(argv: list[str] | None = None) -> int:
             event_override=args.event,
         )
         if out is not None:
-            sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
+            sys.stdout.write(json.dumps(out) + "\n")  # ASCII, so any locale can print it
     except Exception as exc:  # a hook never breaks a tool call: one line, no output, exit 0
         print(f"card-loader: {type(exc).__name__}: {exc}".replace("\n", " "), file=sys.stderr)
     return 0
