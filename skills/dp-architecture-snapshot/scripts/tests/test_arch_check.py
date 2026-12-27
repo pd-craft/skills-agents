@@ -26,11 +26,12 @@ def run_cli(
     as_json: bool = True,
     extra: tuple[str, ...] = (),
     cwd: Path | None = None,
+    env: dict[str, str] | None = None,
 ) -> tuple[int, dict | str, str]:
     cmd = [sys.executable, str(SCRIPT), "--config", str(config), mode, *extra]
     if as_json:
         cmd.append("--json")
-    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=ENV)
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env={**ENV, **(env or {})})
     if as_json and proc.stdout.strip():
         try:
             return proc.returncode, json.loads(proc.stdout), proc.stderr
@@ -588,6 +589,20 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rc, data, err = run_cli(self.config_path, "stale")
         self.assertEqual(rc, 0, msg=err)
         self.assertEqual([r["changed"] for r in data["stale"]], [["native/api/n\u00e9v.h"]])
+
+    def test_a_git_dir_of_a_calling_git_hook_does_not_stand_in_for_the_code_repo(self) -> None:
+        # Mode gate is what a commit hook runs, and git names the committing repo in the hook's environment
+        self._configure(["docs/architecture/system.md"])
+        base = self._git_commit_code("base")
+        self._git_commit_code("docs", repo=self.docs)
+        hook_env = {"GIT_DIR": str(self.docs / ".git")}
+        doc = self.docs / "docs/architecture/system.md"
+        self._write_watched_doc("docs/architecture/system.md", base)
+        rc, data, err = run_cli(self.config_path, "stale", env=hook_env)
+        self.assertEqual((rc, data["stale"]), (0, []), msg=err)
+        self._write_watched_doc("docs/architecture/system.md", "0000000")
+        rc, out, err = run_cli(self.config_path, "stamp", as_json=False, extra=(str(doc),), env=hook_env)
+        self.assertEqual((rc, out), (0, f"stamped docs/architecture/system.md: 0000000 -> {base}\n"), msg=err)
 
     def test_checked_value_is_never_read_as_a_git_option(self) -> None:
         self._configure(["docs/architecture/system.md"])

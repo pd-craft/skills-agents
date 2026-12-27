@@ -45,6 +45,7 @@ from arch_common import (
     DEFAULT_PROFILES_DIR,
     HOOK_CONTEXT_LIMIT_CHARS,
     card_portion,
+    child_env,
     compile_glob,
     front_matter_list,
     match_any_glob,
@@ -62,7 +63,6 @@ DEFAULT_STATE_REL = Path(".local/state/dp-architecture-snapshot/card-loader-stat
 TOOLS = ("Read", "Edit", "Write")
 RESET_EVENTS = ("SessionStart", "PreCompact", "session-start", "pre-compact")
 SESSION_START_EVENTS = ("SessionStart", "session-start")
-GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")
 GIT_TIMEOUT_S = 5
 STATUS_TIMEOUT_S = 10
 # format_status of arch-check.py starts its status line with this; the context line leaves it out.
@@ -170,11 +170,6 @@ def load_cards(setup: Setup, profiles_dir: Path) -> list[Card]:
 # File to code-repo path
 # ---------------------------------------------------------------------------
 
-def _child_env() -> dict[str, str]:
-    """The environment without the repo a calling git hook names: it would stand in for every repo asked about."""
-    return {name: value for name, value in os.environ.items() if name not in GIT_LOCATION_ENV}
-
-
 def _rev_parse(directory: Path, *flags: str) -> list[str] | None:
     """One output line per flag; None when the directory is in no git repository (or, for its top, in no checkout)."""
     proc = subprocess.run(
@@ -182,7 +177,7 @@ def _rev_parse(directory: Path, *flags: str) -> list[str] | None:
         capture_output=True,
         encoding="utf-8",
         errors="surrogateescape",
-        env=_child_env(),
+        env=child_env(),
         timeout=GIT_TIMEOUT_S,
     )
     return proc.stdout.split("\n") if proc.returncode == 0 else None
@@ -321,7 +316,7 @@ def session_start_context(config: Path, profiles_dir: Path) -> str | None:
         "--config", str(config), "--profiles-dir", str(profiles_dir), "status", "--json",
     ]
     try:
-        proc = subprocess.run(cmd, capture_output=True, encoding="utf-8", env=_child_env(), timeout=STATUS_TIMEOUT_S)
+        proc = subprocess.run(cmd, capture_output=True, encoding="utf-8", env=child_env(), timeout=STATUS_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"card-loader: arch status check failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return None

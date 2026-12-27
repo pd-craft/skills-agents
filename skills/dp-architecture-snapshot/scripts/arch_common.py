@@ -1,7 +1,8 @@
-"""Glob, front-matter and card-format helpers that both scripts of this skill import (arch-check.py, card-loader.py)."""
+"""Glob, front-matter, card-format and git-environment helpers that both scripts of this skill import (arch-check.py, card-loader.py)."""
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -194,6 +195,18 @@ def front_matter_list(fm: dict[str, Any], key: str) -> list[str]:
     """The values of a key that takes one value or a list; empty when it is missing."""
     value = fm.get(key) or []
     return [value] if isinstance(value, str) else value
+
+
+# ---------------------------------------------------------------------------
+# Environment of child processes that ask git about a named repo
+# ---------------------------------------------------------------------------
+
+GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")
+
+
+def child_env() -> dict[str, str]:
+    """The environment without the repo a calling git hook names: it would stand in for every repo asked about."""
+    return {name: value for name, value in os.environ.items() if name not in GIT_LOCATION_ENV}
 
 
 # ---------------------------------------------------------------------------

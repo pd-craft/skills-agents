@@ -126,6 +126,7 @@ from arch_common import (
     DEFAULT_PROFILES_DIR,
     HOOK_CONTEXT_LIMIT_CHARS,
     card_portion,
+    child_env,
     compile_glob,
     front_matter_list,
     match_any_glob,
@@ -1189,6 +1190,7 @@ def run_stale(config: dict[str, Any], repos: dict[str, Path]) -> list[dict[str, 
              "--end-of-options", f"{checked}..HEAD"],
             capture_output=True,
             text=True,
+            env=child_env(),
         )
         if proc.returncode != 0:
             reports.append({
@@ -1472,6 +1474,7 @@ def run_stamp(config: dict[str, Any], repos: dict[str, Path], docs: list[str], a
                 ["git", "-C", str(target_repo), "rev-parse", "--short", "HEAD"],
                 capture_output=True,
                 text=True,
+                env=child_env(),
             )
         except OSError as exc:
             errors.append(f"error: {rel}: git rev-parse failed in {target_repo}: {exc}")
