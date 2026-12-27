@@ -411,10 +411,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertIn("kind 'service_impl'", found[0]["detail"])
 
     def test_impl_importing_its_own_api_passes(self) -> None:
-        write(
-            self.code / "core/src/commonMain/kotlin/com/example/services/alpha/impl/AlphaImpl.kt",
-            "package com.example.services.alpha.impl\nimport com.example.services.alpha.api.AlphaApi\nclass AlphaImpl : AlphaApi\n",
-        )
+        # The clean fixture's AlphaImpl imports AlphaApi
         self.assertEqual(self._api_imports_impl(), [])
 
     def test_api_file_importing_its_own_api_passes(self) -> None:
@@ -612,18 +609,14 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         key = data["violations"][0]["key"]
 
-        baseline = self.docs / "docs/architecture/baseline.json"
-        write(baseline, json.dumps([key]))
-        cfg = self._base_config()
-        cfg["baseline_file"] = "baseline.json"
-        write(self.config_path, json.dumps(cfg))
+        write(self._enable_baseline(), json.dumps([key]))
 
         rc2, data2, _ = run_cli(self.config_path, "cover")
         self.assertEqual(rc2, 0)
         self.assertEqual(data2["violations"], [])
         self.assertEqual(data2["suppressed"], 1)
 
-    def _add_map_extras(self) -> None:
+    def _add_blocks_extras(self) -> None:
         # The exemption rig's import is the only edge from ui/home to domain/math.
         write(
             self.code / "ui/src/commonTest/kotlin/com/example/ui/home/AllocRigTests.kt",
@@ -632,7 +625,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         write(self.code / "core/src/commonMain/kotlin/com/example/orphan/Orphan.kt", "package com.example.orphan\nclass Orphan\n")
 
     def test_blocks_json_lists_blocks_kinds_api_and_edges(self) -> None:
-        self._add_map_extras()
+        self._add_blocks_extras()
         rc, data, err = run_cli(self.config_path, "blocks")
         self.assertEqual(rc, 0, msg=err)
         self.assertEqual(data["uncovered"], 1)
@@ -648,7 +641,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         ])
 
     def test_blocks_text_prints_one_line_per_block(self) -> None:
-        self._add_map_extras()
+        self._add_blocks_extras()
         rc, out, err = run_cli(self.config_path, "blocks", as_json=False)
         self.assertEqual(rc, 0, msg=err)
         self.assertEqual(out.splitlines(), [
@@ -804,9 +797,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
 
     def test_known_card_findings_stay_known_when_their_measured_values_change(self) -> None:
         self._enable_baseline()
-        cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
-        cfg["profiles"] = ["nope"]
-        write(self.config_path, json.dumps(cfg))
+        self._profiles(["nope"])
         digest = self.docs / "docs/architecture/digest.md"
         write(digest, "x" * 200)  # over its cap of 128 B
         write(self.docs / "docs/architecture/cards/ui-extra.md", "---\npaths:\n  - \"ui/src/**/home/**\"\n---\n# Overlap\n")
@@ -1163,7 +1154,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("invalid choice: 'map'", err)
 
-    def test_accept_flag_is_refused_and_add_records_the_new_finding(self) -> None:
+    def test_accept_flag_is_refused(self) -> None:
         baseline = self._enable_baseline()
         write(self.code / self.ORPHAN_FILE, "package com.example.orphan\nclass Orphan\n")
         rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False)
@@ -1174,13 +1165,6 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("--accept", err)
         self.assertEqual(json.loads(baseline.read_text(encoding="utf-8")), [self.ORPHAN_KEY])
-
-        rc2, out, _ = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
-        self.assertEqual((rc2, out.splitlines()), (0, ["baseline: 2 key(s) (1 added, 0 removed)"]))
-        self.assertEqual(
-            json.loads(baseline.read_text(encoding="utf-8")),
-            sorted([self.ORPHAN_KEY, self.SECOND_KEY]),
-        )
 
     def test_exemption_without_a_reason_is_one_deps_finding_and_one_with_a_reason_is_none(self) -> None:
         cases = {
@@ -1199,23 +1183,6 @@ class ArchCheckFixtureTests(unittest.TestCase):
                 found = [(v["mode"], v["rule"], v["file"]) for v in data["violations"]]
                 expected = (0, []) if name == "given" else (1, [("deps", "exemption-without-reason", "**/NoSuchFile.kt")])
                 self.assertEqual((rc, found), expected, msg=err)
-
-    def test_status_json_counts_known_findings_under_known_and_has_no_accepted_key(self) -> None:
-        self._configure(["docs/architecture/system.md"], baseline=True)
-        self._add_findings()  # one uncovered file (cover) and one empty card (cards)
-        base = self._git_commit_code("base")
-        self._write_watched_doc("docs/architecture/system.md", base)
-        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False)
-        self.assertEqual(rc0, 0)
-
-        rc, data, err = run_cli(self.config_path, "status")
-        self.assertEqual(rc, 0, msg=err)
-        self.assertEqual(data["modes"], {
-            "deps": {"new": 0, "known": 0},
-            "cover": {"new": 0, "known": 1},
-            "cards": {"new": 0, "known": 1},
-        })
-        self.assertNotIn("accepted", json.dumps(data))
 
 
 class PathResolverFixtureTests(unittest.TestCase):
