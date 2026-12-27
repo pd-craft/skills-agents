@@ -57,7 +57,7 @@ Check it worked:
 
 ```sh
 arch-check.py --help
-claude plugin marketplace list
+claude plugin marketplace list --json
 ```
 
 The list must hold `dp-skills` with this repo dir as its `installLocation`.
@@ -74,7 +74,7 @@ Turn the plugin on in a project: add to its `.claude/settings.json`
 
 Then run `/dp-architecture-snapshot:init` in a new project, or `/dp-architecture-snapshot:init check`
 in one that is set up. If the project has its own card-loader hook, remove it in the same commit:
-two loaders send every card twice (`skills/dp-architecture-snapshot/SKILL.md` § 8).
+two loaders send every card twice (§ 8 of the plugin's SKILL.md, whose dir is in the plugin table above).
 
 CI and other tools: check out this repo and put `plugins/dp-architecture-snapshot/bin` on `PATH`;
 then `arch-check.py --config <config> gate` is the commit-gate entry point (SKILL.md § 7).
