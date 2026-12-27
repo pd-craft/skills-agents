@@ -114,6 +114,28 @@ def profile_cards(profiles_dir: Path, names: Iterable[str]) -> list[tuple[str, P
 # Frontmatter parser (stdlib-only, handles scalars and lists)
 # ---------------------------------------------------------------------------
 
+def _split_inline_list(inner: str) -> list[str]:
+    """Items of a `[a, b]` list; a comma inside a quoted item or a {a,b} glob does not split."""
+    items = [""]
+    quote = ""
+    depth = 0
+    for ch in inner:
+        if ch == "," and not quote and depth == 0:
+            items.append("")
+            continue
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif ch in "'\"" and not items[-1].strip():
+            quote = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}" and depth:
+            depth -= 1
+        items[-1] += ch
+    return items
+
+
 def parse_frontmatter(text: str) -> dict[str, Any]:
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
@@ -150,7 +172,7 @@ def parse_frontmatter(text: str) -> dict[str, Any]:
                 inner = val[1:-1].strip()
                 items = []
                 if inner:
-                    for item in inner.split(","):
+                    for item in _split_inline_list(inner):
                         s = item.strip()
                         if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
                             s = s[1:-1]

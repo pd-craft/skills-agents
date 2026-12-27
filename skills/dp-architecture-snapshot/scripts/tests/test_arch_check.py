@@ -425,6 +425,13 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rules = {v["rule"] for v in data["violations"]}
         self.assertEqual(rules, {"overlapping-cards", "empty-card", "size-cap", "dangling-symlink"})
 
+    def test_inline_paths_list_keeps_a_comma_inside_braces_or_quotes(self) -> None:
+        for value in ('["ui/{theme,src}/**"]', "[ui/{theme,src}/**]", '["no/file,here", "ui/{theme,src}/**"]', "[no/file, 'ui/**']"):
+            with self.subTest(paths=value):
+                write(self.docs / "docs/architecture/cards/ui.md", f"---\npaths: {value}\n---\n# UI rules\n")
+                rc, data, err = run_cli(self.config_path, "cards")
+                self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+
     def _profiles(self, names: list[str]) -> Path:
         """Names the profiles in the config; returns the profiles dir the tests pass with --profiles-dir."""
         cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
