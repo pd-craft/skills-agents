@@ -33,9 +33,9 @@ CODE_FILES = [
 ]
 REDUCE, STATE_API, UI_FILE, MIXER, JNI = CODE_FILES
 LOADER_ENV = (
-    "DP_ARCHITECTURE_CONFIG",
-    "DP_ARCHITECTURE_STATE_DIR",
-    "DP_ARCHITECTURE_LOADER_LOG",
+    "DP_ARCHITECTURE_SNAPSHOT_CONFIG",
+    "DP_ARCHITECTURE_SNAPSHOT_STATE_DIR",
+    "DP_ARCHITECTURE_SNAPSHOT_LOADER_LOG",
     "CLAUDE_PLUGIN_DATA",
     "CLAUDE_PROJECT_DIR",
 )
@@ -273,11 +273,11 @@ class CardLoaderTests(unittest.TestCase):
             "option": option_dir,
             "env": env_dir,
             "plugin data": plugin_dir / "card-loader-state",
-            "home default": home_dir / ".local/state/dp-architecture/card-loader-state",
+            "home default": home_dir / ".local/state/dp-architecture-snapshot/card-loader-state",
         }
         cases = [
-            ("option", [*config_args, "--state-dir", str(option_dir)], {"DP_ARCHITECTURE_STATE_DIR": str(env_dir), "CLAUDE_PLUGIN_DATA": str(plugin_dir)}),
-            ("env", config_args, {"DP_ARCHITECTURE_STATE_DIR": str(env_dir), "CLAUDE_PLUGIN_DATA": str(plugin_dir)}),
+            ("option", [*config_args, "--state-dir", str(option_dir)], {"DP_ARCHITECTURE_SNAPSHOT_STATE_DIR": str(env_dir), "CLAUDE_PLUGIN_DATA": str(plugin_dir)}),
+            ("env", config_args, {"DP_ARCHITECTURE_SNAPSHOT_STATE_DIR": str(env_dir), "CLAUDE_PLUGIN_DATA": str(plugin_dir)}),
             ("plugin data", config_args, {"CLAUDE_PLUGIN_DATA": str(plugin_dir)}),
             ("home default", config_args, {"HOME": str(home_dir)}),
         ]
@@ -326,7 +326,7 @@ class CardLoaderTests(unittest.TestCase):
         via_env = self._hook(
             self._read("sess-cfg-env", self.code / REDUCE),
             args=state_args,
-            env={"DP_ARCHITECTURE_CONFIG": str(self.config)},
+            env={"DP_ARCHITECTURE_SNAPSHOT_CONFIG": str(self.config)},
         )
         self.assertEqual(_card_ids(via_env), expected)
         via_project = self._hook(

@@ -4,7 +4,7 @@
 The first time a session (main or subagent) reads or edits a file that a card's `paths:`
 globs match, the card's text is added to the session as context. The cards are the
 `cards.card_globs` files of the docs repo in the project's check config (`docs/architecture/
-arch-check.json` unless `--config`, `DP_ARCHITECTURE_CONFIG` or `CLAUDE_PROJECT_DIR` says
+arch-check.json` unless `--config`, `DP_ARCHITECTURE_SNAPSHOT_CONFIG` or `CLAUDE_PROJECT_DIR` says
 otherwise), plus the profile cards of its `profiles` list (`profiles/<name>/cards/*.md` of this
 skill); a project card of the same file name replaces a profile card. A file matches when its git
 repository has the code repo's git common dir, so every worktree matches and docs and code may be
@@ -35,13 +35,13 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 from arch_common import DEFAULT_PROFILES_DIR, compile_glob, match_any_glob, parse_frontmatter, profile_cards
 
-CONFIG_ENV = "DP_ARCHITECTURE_CONFIG"
-STATE_DIR_ENV = "DP_ARCHITECTURE_STATE_DIR"
-LOG_ENV = "DP_ARCHITECTURE_LOADER_LOG"
+CONFIG_ENV = "DP_ARCHITECTURE_SNAPSHOT_CONFIG"
+STATE_DIR_ENV = "DP_ARCHITECTURE_SNAPSHOT_STATE_DIR"
+LOG_ENV = "DP_ARCHITECTURE_SNAPSHOT_LOADER_LOG"
 PLUGIN_DATA_ENV = "CLAUDE_PLUGIN_DATA"
 PROJECT_DIR_ENV = "CLAUDE_PROJECT_DIR"
 DEFAULT_CONFIG_REL = Path("docs/architecture/arch-check.json")
-DEFAULT_STATE_REL = Path(".local/state/dp-architecture/card-loader-state")
+DEFAULT_STATE_REL = Path(".local/state/dp-architecture-snapshot/card-loader-state")
 TOOLS = ("Read", "Edit", "Write")
 RESET_EVENTS = ("SessionStart", "PreCompact", "session-start", "pre-compact")
 GLOB_META = "*?[{"

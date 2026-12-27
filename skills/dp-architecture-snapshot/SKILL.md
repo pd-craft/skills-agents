@@ -1,10 +1,10 @@
 ---
-name: dp-arch-check
+name: dp-architecture-snapshot
 description: Topology-agnostic architecture boundary, coverage, rule-card, and staleness check script (`scripts/arch-check.py`).
 allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/arch-check.py:*)
 ---
 
-# Architecture check (`dp-arch-check`)
+# Architecture check (`dp-architecture-snapshot`)
 
 `S=${CLAUDE_SKILL_DIR}/scripts`
 
