@@ -17,7 +17,7 @@ src/
   domain/<topic>/<type>.h, <type>.cpp  pure logic
   services/<name>/api/<name>.h         abstract class and its types
   services/<name>/impl/default_<name>.h, default_<name>.cpp
-tests/                                 each file only where `code-rules.md` rule 4 asks for it
+tests/                                 only what `code-rules.md` rule 4 asks for
   domain/<topic>/<type>_test.cpp
   services/<name>/api/fake/fake_<name>.h
   services/<name>/api/<name>_contract.h        the suite, given a factory

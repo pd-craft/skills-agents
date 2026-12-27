@@ -1,11 +1,11 @@
 # Code rules for every language
 
-A language card brings these to whoever writes the code and gives their form in that language; planning and review read them too. A project's own rule or recorded exception wins over a rule here. The bracket after a rule names its gate, which reports a break by itself once the project has turned it on: a part of the structure check; "compiler" or "linter", whose setting is in the language profile's presets; or "lint", a pattern that mode `lint` of the check runs. A gate sees only a part of a rule: review checks every rule, with or without a bracket.
+A language card brings these to whoever writes the code and gives their form in that language; planning and review read them too. A project's own rule or recorded exception wins over a rule here. The bracket after a rule names its gate, which reports a break by itself once the project has turned it on: a part of the structure check; "compiler" or "linter", whose setting is in the language profile's presets; or "lint", a pattern that mode `lint` of the check runs. A plain ban stands only in its setting or pattern, not in a card.
 
 An **end** of a flow is where input enters (the boundary) or output leaves (rendering, a port: an API in front of IO, the platform or another system). The **wiring** is the one place that builds implementations and hands them out.
 
 ## Design rules
-Planning decides these and review checks them; a gate sees only a part.
+Planning decides these; review checks every one, with or without a bracket.
 
 1. **Functional core.** Logic is pure functions over immutable data; every changing input is a parameter, time and random values too. Side effects live only in the kinds made for them. [structure check: pure kind, text gate; compiler, linter or lint]
    - Side effects sit only at the two ends of a flow. Between the ends there are values only.
@@ -27,7 +27,7 @@ Planning decides these and review checks them; a gate sees only a part.
 8. **Trace and measure points** sit at boundaries (event in, state transition, effect start and end, port call), never inside pure code, and cost nothing on a hot path when off.
 
 ## Code conventions
-How a line or a type is written; held by their gates, never by review.
+Their gates hold these, never review; one without a gate only guides.
 
 3. **No null or undefined in own code, own data types first.** [compiler, linter or lint]
    - Own data types, state and API signatures hold no nullable type.
@@ -36,4 +36,4 @@ How a line or a type is written; held by their gates, never by review.
    - A nullable value from a platform or library is converted to a named case where it enters.
    - A UI component may mirror its framework's optional slot or callback parameter.
 5. **User-visible text** comes only from resources, by key; code and data carry keys. Log, trace and developer text is not user-visible. Skipped in a project without UI. [linter or lint]
-6. **No literal with a meaning in logic.** An implementation constant is named in the file of its only user; a tunable comes from outside (rule 7). [compiler or linter]
+6. **No literal with a meaning in logic.** An implementation constant is named in the file of its only user; a tunable: rule 7. [compiler or linter]

@@ -95,7 +95,7 @@ Trigger: the answers. Create only `missing` items, in this order; copy with `cp 
 
 **4–6.** Fill in only what was decided. Map § Naming and § Where a thing goes: from the tree of `layout.md` § Greenfield layout. A section without a decision keeps its `<!-- fill: … -->` line and goes into the report. Map `watch:`: the dirs of the API and wiring kinds. No card for a block without a decided contract or trap.
 
-**7.** Fill the placeholders from the kinds. Existing code adopts a preset as its `README.md` says, never through the known list.
+**7.** Fill the placeholders from the kinds. Existing code adopts a preset as its `README.md` says (`SKILL.md` § 5).
 
 **8.** The template's `@` line stays on a line of its own and without backticks: only that import makes the digest always loaded.
 
@@ -139,4 +139,4 @@ Trigger: Phase 5 done, or a config found in Phase 1. In the second case first co
 1. One table, the language servers and the ten items of Phase 5: item → `ok` | `created` | `differs (left as is)` | `missing (owner said no)` | `unverified: <why>`.
 2. Open fill markers: `grep -rn 'fill:' <snapshot dir>`, and every `<…>` left in the config and presets. What stays by design: `templates/README.md`.
 3. Known list: structure count by rule, lint count apart (each key starts with its mode), or empty.
-4. By hand: the sections to fill, a new session for plugins, the hook in each clone, § Install of the common repo on each other host, unverified presets (`presets/README.md`, column Verified), the card lines whose preset was not adopted (only review holds them until then: `SKILL.md` § 6), commits and stamps left open.
+4. By hand: the sections to fill, a new session for plugins, the hook in each clone, § Install of the common repo on each other host, unverified presets (`presets/README.md`, column Verified), the card lines whose preset was not adopted (until then review alone holds a design rule, nothing a code convention), commits and stamps left open.

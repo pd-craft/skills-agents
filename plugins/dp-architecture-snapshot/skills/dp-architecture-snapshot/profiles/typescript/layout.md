@@ -17,7 +17,7 @@ src/
   domain/<topic>/<name>.ts             pure logic
   services/<name>/api/index.ts         the port and its types
   services/<name>/impl/<name>.ts       the factory
-test/                                  each file only where `code-rules.md` rule 4 asks for it
+test/                                  only what `code-rules.md` rule 4 asks for
   domain/<topic>/<name>.test.ts
   services/<name>/api/fake/fake<Name>.ts
   services/<name>/api/<name>.contract.ts     the suite, given a factory

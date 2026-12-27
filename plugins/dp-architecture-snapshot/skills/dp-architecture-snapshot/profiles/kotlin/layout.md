@@ -17,7 +17,7 @@ src/main/kotlin/<root path>/
   domain/<topic>/<Type>.kt             pure logic
   services/<name>/api/<Name>.kt        interface and its types
   services/<name>/impl/Default<Name>.kt
-src/test/kotlin/<root path>/           each file only where `code-rules.md` rule 4 asks for it
+src/test/kotlin/<root path>/           only what `code-rules.md` rule 4 asks for
   domain/<topic>/<Type>Test.kt
   services/<name>/api/fake/Fake<Name>.kt
   services/<name>/api/<Name>ContractTest.kt    abstract

@@ -1,6 +1,6 @@
 # Conventions: structure rules for every language
 
-Read when planning, when placing something a plan did not, and at review; never sent while coding: the plan carries what a step needs of them. The rules for the code itself are `code-rules.md`, which a language card brings to the coder. A project's own rule or recorded exception wins over a rule here. The bracket after a rule names its gate, which reports a break by itself once the project has turned it on: a part of the structure check. A gate sees only a part of a rule: review checks every rule, with or without a bracket.
+Read when planning, when placing something a plan did not, and at review; never sent while coding: the plan carries what a step needs of them. The rules for the code itself are `code-rules.md`, which a language card brings to the coder. A project's own rule or recorded exception wins over a rule here. The bracket after a rule names its gate, a part of the structure check; review checks every rule of this file, with or without a bracket.
 
 - **Block**: the files of one concern, in one dir. **Kind**: the role a block or a part of it plays, with its import rules.
 - **API**: the public part of a block, in a dir and kind of its own; the rest is its **implementation**. **Port**: an API in front of IO, the platform or another system.
@@ -54,4 +54,4 @@ Read when planning, when placing something a plan did not, and at review; never 
    - A plan step that touches a flow with a budget names its measurement before code.
 
 ## 6. Gates
-One rule has one gate, the strongest that can hold it: compiler setting, then linter rule, or a lint pattern of the check where the language has no such rule, then structure check, then boundary test. A code convention has only the first two. No rule is enforced twice.
+One rule has one gate, the strongest that can hold it: compiler setting, then linter rule, or a lint pattern of the check where the language has no such rule, then structure check, then boundary test. A code convention has only the first two.
