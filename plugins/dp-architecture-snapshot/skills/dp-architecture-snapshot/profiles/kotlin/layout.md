@@ -45,7 +45,7 @@ Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for
 ```
 - A fake or a mock set-up lives beside the API it replaces, in `api/fake/`.
 - Fakes lie in the API kind, so its text rules would hit them: add the exemption `{"glob": "**/src/*{test,Test}*/**", "reason": "test code", "allow_patterns": true}`.
-- Add the project's own IO libraries (HTTP client, database) to `impure_imports`.
+- Add the project's own IO libraries (HTTP client, database, a logger other than SLF4J) to `impure_imports`.
 
 ## Patterns a project adds per kind
 The language entry reaches only pure, API or all kinds. Each kind that renders (screens, components, notifications) gets this as its `forbidden_patterns`:

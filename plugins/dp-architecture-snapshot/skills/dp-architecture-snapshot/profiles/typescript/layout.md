@@ -43,7 +43,7 @@ Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for
 ```
 - A fake or a mock set-up lives beside the API it replaces, in `api/fake/`.
 - Test code gets the exemption `{"glob": "test/**", "reason": "test code", "allow_patterns": true, "allow_impure": true}`: fakes lie in the API kind, and the runner `node:test` is an impure import.
-- Add the project's own IO packages (HTTP client, database) to `impure_imports`.
+- Add the project's own IO packages (HTTP client, database) and its logger and i18n packages to `impure_imports`.
 
 ## Central config place
 `app/config/tunables.ts` is the only file that holds tunables. No other kind may import `app`, so a block gets its values only through its config type.
