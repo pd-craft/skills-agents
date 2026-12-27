@@ -2161,5 +2161,45 @@ print("loaded")
         self.assertTrue(proc.stdout.startswith("[cards:empty-card] profile:ts/ts.md: "), msg=proc.stdout)
 
 
+class ShippedTemplateTests(unittest.TestCase):
+    """The shipped config template is valid JSON and checks clean in an empty repo once filled with the minimum."""
+
+    TEMPLATE = SCRIPT.parent.parent / "templates" / "arch-check.json"
+    # The minimum fill that templates/README.md names for each placeholder of the template
+    MINIMUM_FILL = {
+        "<language>": "text",
+        "<extension with its dot>": ".txt",
+        "<resolver>": "path",
+        "<cards dir>": "cards",
+        "<flows dir>": "flows",
+        "<map file>": "map.md",
+        "<digest file>": "digest.md",
+        "<known-findings file>": "known.json",
+    }
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_shipped_config_is_valid_json_and_passes_cards_and_cover_once_filled_minimally(self) -> None:
+        shipped = self.TEMPLATE.read_text(encoding="utf-8")
+        json.loads(shipped)
+        filled = shipped
+        for placeholder, value in self.MINIMUM_FILL.items():
+            filled = filled.replace(placeholder, value)
+        # A placeholder is a whole JSON string; a regex's named group `(?P<block>` is not
+        self.assertNotIn('"<', filled)
+        config = self.root / "arch-check.json"
+        write(config, filled)
+        write(self.root / "known.json", "[]\n")
+        for mode in ("cards", "cover"):
+            with self.subTest(mode=mode):
+                rc, data, err = run_cli(config, mode)
+                self.assertEqual((rc, data["violations"], err), (0, [], ""), msg=mode)
+
+
 if __name__ == "__main__":
     unittest.main()
