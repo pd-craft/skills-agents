@@ -23,6 +23,8 @@ The C++ form of `conventions.md` § 5 and § 6.
 - No mutable global. Gate: linter rule, clang-tidy `cppcoreguidelines-avoid-non-const-global-variables`
 - No singleton and no mutable `static` inside a function, which that linter rule misses. Gate: text gate: an indented `static` variable without `const` or `constexpr`
 - A pure function takes time and random values as arguments. A pure kind may not include `<chrono>`: a duration is an own type or an integer with its unit in the name. Gate: structure check: pure kind
+- Pure code takes no service: no port (`Clock&`) or logger as a parameter or member. Gate: structure check: import direction, pure kind
+- A `std::function` or template callback that reads the outside is a service too: call it at the end and pass its result. Gate: none
 - The transition is `State reduce(State state, const Event& event)` with a variant `Event`; move the old state in to save a copy. Gate: none
 - Views and effects get `const State&` and never cast it away. Gate: linter rule, clang-tidy `cppcoreguidelines-pro-type-const-cast`
 - Hot-path functions, which the project lists with their bans (allocation, lock, log, throw), are `noexcept` and `[[clang::nonblocking]]`. Gate: compiler setting `-Werror=function-effects`, with `-Werror=perf-constraint-implies-noexcept` for the `noexcept` (clang 20 or later)
@@ -30,7 +32,8 @@ The C++ form of `conventions.md` § 5 and § 6.
 **Boundary**
 - An abstract class exists only as a port's API; elsewhere call the function or type directly. Gate: text gate: `virtual` outside API files
 - An expected failure never leaves an API as an exception. Gate: none
-- A fake is a plain class that implements the port in memory; no mocking library. Gate: structure check: forbidden import
+- A test replaces only an API or a port at an end, by a plain class that implements it in memory or a mock of it from the project's one mocking library (`MOCK_METHOD`); never a pure function or a type of `impl/`. Gate: none
+- A second definition at link time, `-Wl,--wrap` and a macro that renames a call reach any code: only on an API or on the C functions behind a port at an end. Gate: none
 - A port's contract tests are one suite parameterised by a factory, run for the fake and the real implementation. Gate: boundary test
 
 **Across blocks**

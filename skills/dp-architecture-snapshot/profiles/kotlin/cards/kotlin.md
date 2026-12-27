@@ -22,7 +22,8 @@ The Kotlin form of `conventions.md` § 5 and § 6.
 - `CancellationException` is an `IllegalStateException`: rethrow it before catching that. Gate: none
 
 **Functional core and flow**
-- A pure function takes values (`now: Instant`, `roll: Int`), not a `Clock`, `Random` or `Flow`; a class with effects takes those in its constructor. Gate: structure check: pure kind
+- Pure code takes values (`now: Instant`, `roll: Int`): no `Clock`, `Random`, `Flow`, `Context`, logger or own service as a parameter or property; a class with effects takes those in its constructor. Gate: structure check: pure kind, import direction
+- A lambda that reads the outside (`now: () -> Instant`, `text: (Key) -> String`) is a service too. Pure code returns the text key and its arguments; rendering resolves them. Gate: none
 - The pure-kind check does not see `kotlin.time.Clock.System.now()` written in full, nor calls that need no import: `System.nanoTime()`, `System.currentTimeMillis()`, `Thread.sleep()`, `println()`. Gate: linter rule, detekt `ForbiddenMethodCall`
 - The transition is a top-level `fun reduce(state: State, event: Event): State` over a sealed `Event`. `MutableStateFlow.update { }` may run its lambda twice: call only `reduce` in it. Gate: none
 - A class that starts coroutines takes its dispatcher as a parameter. Gate: linter rule, detekt `InjectDispatcher`
@@ -31,7 +32,8 @@ The Kotlin form of `conventions.md` § 5 and § 6.
 **Boundary**
 - In a module that others depend on, `public` is written out. Gate: compiler setting `explicitApi()` in Gradle, `-Xexplicit-api=strict` elsewhere
 - An implementation is `internal`. Gate: none
-- A fake is a plain class `Fake<Api>` that implements the API in memory; no mocking library. Gate: structure check: forbidden import
+- A test replaces only an API or a port at an end, by a plain class `Fake<Api>` or the project's one mocking library (`mockk<Player>()`); never a pure function, an `internal` type or a class in the middle. Gate: none
+- `mockkStatic`, `mockkObject`, `mockkConstructor` and Mockito's `mockStatic` and `mockConstruction` reach any code: only on an API or a port at an end. Gate: none
 - A port's contract tests are an abstract class with `abstract fun create()`, and one subclass each for the fake and the real implementation; coroutines run in `runTest`. Gate: boundary test
 
 **Across blocks**

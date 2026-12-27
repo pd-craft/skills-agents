@@ -85,12 +85,6 @@ export default defineConfig(
       '@typescript-eslint/no-floating-promises': ['error', { ignoreVoid: false }],
       // Card, Functional core: a function never writes to its argument.
       'no-param-reassign': ['error', { props: true }],
-      // Card, Boundary: no module mock.
-      'no-restricted-properties': [
-        'error',
-        { object: 'vi', property: 'mock', message: 'Pass a fake to the factory.' },
-        { object: 'jest', property: 'mock', message: 'Pass a fake to the factory.' },
-      ],
     },
   },
   {

@@ -42,9 +42,9 @@ Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for
    "can_wire_impl": true, "may_import_kinds": ["*"]}
 ]
 ```
+- A fake or a mock set-up lives beside the API it replaces, in `api/fake/`.
 - Fakes lie in the API kind, so its text rules would hit them: add the exemption `{"glob": "tests/**", "reason": "test code", "allow_patterns": true}`.
 - Add the headers of the project's own IO libraries to `impure_imports`.
-- Every kind gets `"forbidden_imports": ["^[<\"](?:gmock|fakeit|trompeloeil)"]`, the gate of "no mocking library" on the card; add any other mocking library the project could reach.
 
 ## Patterns a project adds per kind
 The language entry reaches only pure, API or all kinds. Each kind without `is_api` gets this as its `forbidden_patterns`:
