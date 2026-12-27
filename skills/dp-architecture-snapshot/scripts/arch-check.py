@@ -187,6 +187,15 @@ def load_config(config_path: Path) -> tuple[dict[str, Any], dict[str, Path]]:
     return raw, repos
 
 
+def require_repo(repos: dict[str, Path], alias: str | None) -> Path:
+    """Root of a configured repo; an unknown alias or a missing dir is a config error (exit 2)."""
+    root = repos.get(alias)
+    if root is None or not root.exists():
+        print(f"error: repo {alias!r} does not exist: {root}", file=sys.stderr)
+        sys.exit(2)
+    return root
+
+
 def parse_kinds(raw_kinds: list[dict[str, Any]]) -> list[KindSpec]:
     specs: list[KindSpec] = []
     for k in raw_kinds:
@@ -267,11 +276,7 @@ def discover_files(
 
     discovered: list[SourceFile] = []
     for repo_alias, active_langs in repo_langs.items():
-        repo_root = repos.get(repo_alias)
-        if repo_root is None or not repo_root.exists():
-            print(f"error: repo {repo_alias!r} does not exist: {repo_root}", file=sys.stderr)
-            sys.exit(2)
-
+        repo_root = require_repo(repos, repo_alias)
         for dirpath, dirnames, filenames in os.walk(repo_root):
             # Prune hidden git dir and common build dirs early when excluded
             dirnames[:] = sorted(d for d in dirnames if d != ".git")
@@ -507,6 +512,9 @@ def resolve_imports(
             continue
         lcfg = languages[sf.language]
         resolver = lcfg.get("resolver", "package")
+        if resolver not in ("package", "include", "path"):
+            print(f"error: language {sf.language!r}: unknown resolver {resolver!r}", file=sys.stderr)
+            sys.exit(2)
         for raw_imp in sf.raw_imports:
             targets: set[TargetInfo] = set()
             if resolver == "package":
@@ -753,8 +761,8 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
     if not ccfg:
         return violations
 
-    docs_repo = repos[ccfg["repo"]]
-    code_repo = repos[ccfg["code_repo"]]
+    docs_repo = require_repo(repos, ccfg.get("repo"))
+    code_repo = require_repo(repos, ccfg.get("code_repo"))
 
     # Collect language exclude globs so cards don't match build output
     all_excludes: list[re.Pattern[str]] = []
@@ -906,7 +914,7 @@ def watched_docs(config: dict[str, Any], repos: dict[str, Path]) -> list[tuple[s
     ccfg = config.get("cards", {})
     if not ccfg:
         return []
-    docs_repo = repos[ccfg["repo"]]
+    docs_repo = require_repo(repos, ccfg.get("repo"))
     watched_globs = [compile_glob(g) for g in ccfg.get("watched_globs", [])]
     found: list[tuple[str, dict[str, Any]]] = []
     for rel in _list_repo_files(docs_repo, []):
@@ -916,9 +924,14 @@ def watched_docs(config: dict[str, Any], repos: dict[str, Path]) -> list[tuple[s
     return found
 
 
-def doc_target_repo(fm: dict[str, Any], config: dict[str, Any], repos: dict[str, Path]) -> Path:
-    """Repo that a watched doc's checked commit belongs to: its `repo:` alias, else cards.code_repo."""
-    return repos[fm.get("repo", config["cards"]["code_repo"])]
+def doc_target_repo(fm: dict[str, Any], config: dict[str, Any], repos: dict[str, Path]) -> Path | None:
+    """Repo that a watched doc's checked commit belongs to: its `repo:` alias (None when unknown), else cards.code_repo."""
+    if "repo" not in fm:
+        return require_repo(repos, config["cards"].get("code_repo"))
+    return repos.get(fm["repo"]) if isinstance(fm["repo"], str) else None
+
+
+UNKNOWN_DOC_REPO = "`repo:` names no configured repo"
 
 
 # ---------------------------------------------------------------------------
@@ -933,6 +946,9 @@ def run_stale(config: dict[str, Any], repos: dict[str, Path]) -> list[dict[str, 
         if isinstance(watch, str):
             watch = [watch]
         target_repo = doc_target_repo(fm, config, repos)
+        if target_repo is None:
+            reports.append({"card": rel, "checked": checked, "status": "error", "detail": UNKNOWN_DOC_REPO, "changed": []})
+            continue
         proc = subprocess.run(
             ["git", "-C", str(target_repo), "diff", "--name-only", f"{checked}..HEAD"],
             capture_output=True,
@@ -1099,7 +1115,7 @@ def run_stamp(config: dict[str, Any], repos: dict[str, Path], docs: list[str], a
     if not ccfg:
         print("error: mode stamp needs a cards section in the config", file=sys.stderr)
         return 2
-    docs_repo = repos[ccfg["repo"]]
+    docs_repo = require_repo(repos, ccfg.get("repo"))
     watched_globs = [compile_glob(g) for g in ccfg.get("watched_globs", [])]
 
     # Every doc is validated before the first write: one bad doc leaves all files as they are.
@@ -1116,10 +1132,9 @@ def run_stamp(config: dict[str, Any], repos: dict[str, Path], docs: list[str], a
         if fm is None:
             errors.append(f"error: {rel}: not a watched doc (path in cards.watched_globs, with checked: and watch:)")
             continue
-        try:
-            target_repo = doc_target_repo(fm, config, repos)
-        except (KeyError, TypeError):
-            errors.append(f"error: {rel}: `repo:` names no configured repo")
+        target_repo = doc_target_repo(fm, config, repos)
+        if target_repo is None:
+            errors.append(f"error: {rel}: {UNKNOWN_DOC_REPO}")
             continue
         try:
             proc = subprocess.run(

@@ -946,6 +946,59 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertIn("error: cannot write", err)
         self.assertNotIn("Traceback", err)
 
+    def test_unknown_or_missing_repo_of_the_cards_section_exits_two(self) -> None:
+        for key in ("repo", "code_repo"):
+            for name, alias in (("unknown alias", "nope"), ("missing dir", "gone")):
+                with self.subTest(key=key, case=name):
+                    cfg = self._base_config()
+                    cfg["repos"]["gone"] = "../../../gone"
+                    cfg["cards"][key] = alias
+                    write(self.config_path, json.dumps(cfg))
+                    rc, out, err = run_cli(self.config_path, "cards", as_json=False)
+                    self.assertEqual((rc, out), (2, ""), msg=err)
+                    self.assertIn(f"repo '{alias}'", err)
+                    self.assertNotIn("Traceback", err)
+
+    def test_watched_doc_naming_an_unknown_repo_is_a_stale_error_not_a_crash(self) -> None:
+        self._configure(["docs/architecture/system.md"])
+        write(
+            self.docs / "docs/architecture/system.md",
+            "---\nchecked: abc1234\nrepo: nope\nwatch:\n  - \"native/api/**\"\n---\n# System\n",
+        )
+        rc, data, err = run_cli(self.config_path, "stale")
+        self.assertEqual(rc, 0, msg=err)
+        self.assertEqual(
+            [(r["card"], r["status"], r["detail"]) for r in data["stale"]],
+            [("docs/architecture/system.md", "error", "`repo:` names no configured repo")],
+        )
+        rc2, status, err2 = run_cli(self.config_path, "status")
+        self.assertEqual((rc2, status["stale"], status["watched"]), (0, 1, 1), msg=err2)
+        rc3, _, err3 = run_cli(self.config_path, "stamp", as_json=False, extra=("docs/architecture/system.md",), cwd=self.docs)
+        self.assertEqual(rc3, 2)
+        self.assertIn("`repo:` names no configured repo", err3)
+
+    def test_unknown_resolver_exits_two(self) -> None:
+        cfg = self._base_config()
+        cfg["languages"]["cpp"]["resolver"] = "includes"
+        write(self.config_path, json.dumps(cfg))
+        rc, out, err = run_cli(self.config_path, "deps", as_json=False)
+        self.assertEqual((rc, out), (2, ""))
+        self.assertIn("'includes'", err)
+
+    def test_modes_without_a_cards_section(self) -> None:
+        cfg = self._base_config()
+        del cfg["cards"]
+        cfg["baseline_file"] = "baseline.json"
+        write(self.config_path, json.dumps(cfg))
+        write(self.code / self.ORPHAN_FILE, "package com.example.orphan\nclass Orphan\n")
+        rc, out, err = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual((rc, out.splitlines()), (0, ["baseline: 1 key(s) (1 added, 0 removed)"]), msg=err)
+        rc2, out2, err2 = run_cli(self.config_path, "status", as_json=False)
+        self.assertEqual((rc2, out2.splitlines()), (0, ["arch: clean (deps 0, cover 0, cards 0, stale 0 of 0) · 1 known"]), msg=err2)
+        rc3, out3, err3 = run_cli(self.config_path, "stamp", as_json=False, extra=("x.md",))
+        self.assertEqual((rc3, out3), (2, ""))
+        self.assertIn("cards section", err3)
+
     def test_map_is_refused_as_a_mode(self) -> None:
         rc, _, err = run_cli(self.config_path, "map", as_json=False)
         self.assertEqual(rc, 2)
