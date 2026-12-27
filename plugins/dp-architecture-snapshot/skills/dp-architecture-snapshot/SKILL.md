@@ -1,13 +1,13 @@
 ---
 name: dp-architecture-snapshot
 description: Keeps a project's architecture snapshot true (block map printed from the code, structure rules checked at a commit gate, digest, map, flows and rule cards that say when they were last checked). Load before planning or designing against the architecture; before a step that adds, moves or removes a file, block, kind or boundary; when a commit gate or `arch-check.py` reports a finding; when a session starts with "Architecture snapshot not clean" or a snapshot doc is stale; before editing a snapshot doc, a rule card or the check config; and when setting a project up with a snapshot.
-allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/arch-check.py:*)
+allowed-tools: Bash(arch-check.py:*)
 ---
 
 # Architecture snapshot
 
-`<S>` is `${CLAUDE_SKILL_DIR}/scripts`, written out in full in a command (a shell variable does not match this skill's permission rule).
-`<check> <mode>` below is `<S>/arch-check.py --config <config> <mode>`; `<config>` is the project's check config, by default `docs/architecture/arch-check.json`.
+`<S>` is `${CLAUDE_SKILL_DIR}/scripts`.
+`<check> <mode>` below is `arch-check.py --config <config> <mode>`; `<config>` is the project's check config, by default `docs/architecture/arch-check.json`. Call the script by bare name, the form this skill's permission rule matches: in a session the plugin's `bin/` is on the Bash tool's PATH. A git hook, CI or a project tool does not get that PATH; there the name comes from the link that the install script makes (`README.md` § Install of the common repo, which holds this plugin).
 
 The project's CLAUDE.md wins. This skill holds the method, the generic rules, the check and the card loader; everything about one project stays in that project.
 
@@ -100,7 +100,7 @@ A gate command started from a git hook inherits `GIT_DIR` and `GIT_INDEX_FILE`: 
 
 ## 8. The card loader
 
-`<S>/card-loader.py` is a Claude Code hook; a project's settings run `python3 -I <S>/card-loader.py` on the three events below. Its docstring says how it finds the config; without `card_globs` in the `cards` section it sends no card.
+`<S>/card-loader.py` is a Claude Code hook. The plugin's `hooks/hooks.json` runs it on the three events below; a project's settings only enable the plugin, and a loader hook of their own would send every card twice. Its docstring says how it finds the config; without `card_globs` in the `cards` section it sends no card.
 
 | Event | Does |
 |---|---|
@@ -112,6 +112,8 @@ A gate command started from a git hook inherits `GIT_DIR` and `GIT_INDEX_FILE`: 
 - `conventions.md` goes out with the first file that a project or profile card matches. A project whose always-loaded rules already hold its content sets `cards.conventions` to false.
 - One hook call sends at most `HOOK_CONTEXT_LIMIT_CHARS` characters (`<S>/arch_common.py`). Cards that do not fit go out with the next matching call; a card longer than the limit is never sent, and `cards` reports it. So keep a card well under the limit, and split a long one by path.
 - A hook failure is one line on stderr and no card: after an expected card did not come, read it by hand.
+- No card and no status line in any session: the plugin is not loaded, and Claude Code does not say so. Either the host does not know the marketplace (`claude plugin marketplace list --json` lacks `dp-skills`: `README.md` § Install of the common repo), or the session did not start in the dir whose settings enable the plugin.
+- What was sent is kept in the plugin's data dir, one small file per session and agent; files of old sessions stay and may be deleted.
 
 ## 9. Languages and profiles
 - The check and the loader know no language. A language is a `languages` entry in the config, plus the cards of the profiles the config names.
@@ -126,4 +128,4 @@ A gate command started from a git hook inherits `GIT_DIR` and `GIT_INDEX_FILE`: 
 | `scripts/` | The check, the card loader, what they share, and their tests (`python3 -m unittest discover -s <S>/tests`) |
 | `templates/` | Skeletons of the snapshot files |
 | `profiles/<name>/` | § 9; `kotlin`, `cpp`, `typescript` |
-| `commands/dp/architecture-snapshot-init.md`, in the repo that holds this skill | The init command: sets a project up, or checks one that is set up |
+| `commands/init.md` of the plugin | The init command `/dp-architecture-snapshot:init`: sets a project up, or checks one that is set up |
