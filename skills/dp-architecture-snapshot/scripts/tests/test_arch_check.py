@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -1690,6 +1691,25 @@ class ArchCheckFixtureTests(unittest.TestCase):
             (1, ["gate structure: ok", *[f"line {i}" for i in range(total - tail, total)], "gate long: failed (exit 1)"]),
             msg=err,
         )
+
+    def test_a_process_a_gate_leaves_running_does_not_hold_the_gate(self) -> None:
+        # A build tool's daemon keeps the output it inherited open after the tool has ended
+        self._gates_config([
+            self._py_gate("daemon", "import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', 'import time; time.sleep(8)'])"),
+        ])
+        start = time.monotonic()
+        rc, out, err = run_cli(self.config_path, "gate", as_json=False)
+        self.assertEqual((rc, out.splitlines()), (0, ["gate structure: ok", "gate daemon: ok", "gate: ok (1 gates)"]), msg=err)
+        self.assertLess(time.monotonic() - start, 6)
+
+    def test_a_gate_reads_no_input_and_its_long_output_and_a_signal_end_it_with_one(self) -> None:
+        self._gates_config([
+            self._py_gate("reads", "import sys\nsys.exit(len(sys.stdin.read()))"),
+            self._py_gate("killed", "import os, signal\nprint('x' * 1_000_000 + '\\nlast', flush=True)\nos.kill(os.getpid(), signal.SIGKILL)"),
+        ])
+        rc, out, err = run_cli(self.config_path, "gate", as_json=False)
+        self.assertEqual((rc, out.splitlines()[-2:]), (1, ["last", "gate killed: failed (exit -9)"]), msg=err)
+        self.assertEqual(out.splitlines()[:2], ["gate structure: ok", "gate reads: ok"])
 
     def test_a_gate_program_that_does_not_exist_fails_with_127(self) -> None:
         self._gates_config([{"name": "absent", "command": ["no-such-program-for-the-gate"], "cwd": "code"}])

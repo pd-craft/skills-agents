@@ -113,6 +113,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
@@ -1351,25 +1353,26 @@ def parse_gates(config: dict[str, Any], repos: dict[str, Path]) -> list[GateSpec
 
 def run_gate_command(gate: GateSpec) -> int:
     """Runs one gate and prints its line; 0 when it passed, else the exit code the gate mode stops with."""
-    try:
-        proc = subprocess.run(
-            gate.command,
-            cwd=str(gate.root),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
-        )
-    except OSError:
-        print(f"gate {gate.name}: failed (cannot start: {gate.command[0]})")
-        return 127
-    if proc.returncode == 0:
-        print(f"gate {gate.name}: ok")
-        return 0
-    lines = proc.stdout.splitlines()
-    for line in lines[max(0, len(lines) - GATE_TAIL_LINES):]:
-        print(line)
+    # A file, not a pipe: a daemon the gate leaves running keeps a pipe open, and the gate would wait for it
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as output:
+        try:
+            proc = subprocess.run(
+                gate.command,
+                cwd=str(gate.root),
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
+        except OSError:
+            print(f"gate {gate.name}: failed (cannot start: {gate.command[0]})")
+            return 127
+        if proc.returncode == 0:
+            print(f"gate {gate.name}: ok")
+            return 0
+        output.seek(0)
+        tail = deque(output, maxlen=GATE_TAIL_LINES)
+    for line in tail:
+        print(line.rstrip("\n"))
     print(f"gate {gate.name}: failed (exit {proc.returncode})")
     # A signal gives a negative code, which is no exit code of the script
     return proc.returncode if 1 <= proc.returncode <= 255 else 1
