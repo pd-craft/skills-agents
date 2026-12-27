@@ -10,12 +10,12 @@ Config format (JSON, versioned):
       "<lang>": {
         "extensions": [".ext", ...],
         "exclude_globs": ["**/build/**", ...],
-        "resolver": "package" | "include" | "path",
+        "resolver": "package" | "include" | "path",     // default "package"
         "package_regex": "^package\\s+([\\w.]+)",       // for package resolver
         "root_package": "com.example.app",              // optional prefix filter
         "import_regexes": ["^import\\s+([\\w.*]+)"],    // group 1 = raw import/include
         "include_roots": ["native"],                    // for include resolver
-        "aliases": {"@/": "src/"},                      // for path resolver: import prefix -> dir relative to repo root
+        "aliases": {"@/": "src/"},                      // for path resolver: import prefix -> dir relative to repo root; the longest matching prefix wins
         "index_names": ["index"],                       // for path resolver: dir import tries <dir>/<name> + each extension
         "virtual_packages": {                           // optional generated packages
           "com.example.gen": {"block": "gen", "kind": "foundation", "is_api": true}
@@ -31,15 +31,16 @@ Config format (JSON, versioned):
         "block_regex": "src/(?P<block>core/[^/]+)/",    // named group 'block' or group 1; optional (defaults to kind name)
         "has_api_dir": false,                           // if true, cross-block callers without can_wire_impl may only import is_api targets
         "is_api": false,                                // marks files of this kind as the public api/ face of their block; deps rule api-imports-impl: they may not import the block's own non-API files
-        "may_import_kinds": ["domain", "*"],            // allowed target kinds for cross-block imports (same block always allowed)
+        "may_import_kinds": ["domain", "*"],            // allowed target kinds for cross-block imports (same block allowed, but see is_api)
         "may_import_same_kind_other_block": true,       // false forbids peer-block imports of the same kind
-        "can_wire_impl": false,                         // true allows importing non-api targets of has_api_dir blocks
+        "can_wire_impl": false,                         // true allows importing non-api targets of has_api_dir blocks and lifts api-imports-impl
         "forbidden_imports": ["^<jni\\.h>$"],           // regexes matched against raw import/include strings
         "forbidden_blocks": ["^services/audio$"],       // regexes matched against target block names
         "file_rules": [                                 // optional per-file restrictions within a kind
           {
-            "when_not_matching": ["*Root.kt", "*Preview.kt", "*Tests.kt"],
-            "forbidden_blocks": ["^services/state$"]
+            "when_not_matching": ["*Root.kt", "*Preview.kt", "*Tests.kt"],  // globs on the file name or the path
+            "forbidden_blocks": ["^services/state$"],
+            "forbidden_kinds": ["service_impl"]
           }
         ]
       }
@@ -49,22 +50,27 @@ Config format (JSON, versioned):
         "glob": "**/IntegrationRig.kt",
         "reason": "test rig wires the impl",                // required, non-empty: why the exception is intended
         "can_wire_impl": true,
-        "may_import_kinds": ["service_impl"]
+        "may_import_kinds": ["service_impl"]            // added to the kind's own list
       }
     ],
-    "cards": {
+    "cards": {                                          // optional: without it `cards` and `stale` find nothing, `stamp` fails
       "repo": "<docs_repo_alias>",
       "code_repo": "<code_repo_alias>",
       "card_globs": ["docs/architecture/cards/*.md"],
-      "disjoint_ignore_cards": ["language.md"],
-      "rules_dir": ".claude/rules",
-      "size_caps": { "docs/architecture/digest.md": 1024 },
+      "disjoint_ignore_cards": ["language.md"],         // cards that may overlap others (file name or path)
+      "rules_dir": ".claude/rules",                     // optional: checked for dangling symlinks
+      "size_caps": { "docs/architecture/digest.md": 1024 },  // glob -> bytes
       "watched_globs": ["docs/architecture/system.md", "docs/architecture/flows/*.md"]
     },
-    "profiles": ["<name>", ...],                        // optional: this skill's language profiles (profiles/<name>/cards/*.md) whose cards are checked too; a project card of the same file name replaces one
+    "profiles": ["<name>", ...],                        // optional: this skill's language profiles (profiles/<name>/cards/*.md) whose cards mode `cards` checks too (needs the cards section); a project card of the same file name replaces one
     "baseline_file": null                               // optional path to JSON list of known findings still to fix; never a rule; shrinks only
   }
 
+Front matter of the docs repo's files: a card has `paths:` (globs in the code repo); a watched doc has `checked:`
+(a commit), `watch:` (globs in its target repo) and optionally `repo:` (that repo's alias, default cards.code_repo).
+
+Modes `deps`, `cover` and `cards` check, `stale` reports watched docs whose `watch:` files changed since `checked:`,
+`blocks` reports the blocks found in the code; `all` runs deps, cover, cards and stale. `--json` works with every mode.
 Mode `baseline` (not in `all`) writes baseline_file from the findings of deps, cover and cards: it creates the
 file when missing, else drops the keys that no longer occur; `--add` also records new findings. A check mode
 fails on a known key of its own mode that no finding has any more (`baseline:fixed`).
@@ -72,10 +78,10 @@ Mode `stamp <doc>...` (not in `all`) sets `checked:` of the named watched docs t
 and changes no other line. Mode `status` (not in `all`) prints the snapshot's state on one line (`--json`: the counts).
 
 Exit codes:
-  0  clean (or a report: `stale`, `blocks`, `status`); `baseline` when it left nothing out; `stamp` when it stamped every doc
+  0  clean; always for a report (`stale`, `blocks`, `status`) that ran; `baseline` when it left nothing out; `stamp` when it stamped every doc
   1  violations found (`deps`, `cover`, `cards`, `baseline:fixed`); `baseline` when it left findings out
   2  usage, config, or unsupported config_version error; `baseline` without baseline_file; `stamp` with no doc,
-     an invalid doc or a failing git call
+     an invalid doc or a failing git call; a file that cannot be written
 """
 
 from __future__ import annotations
