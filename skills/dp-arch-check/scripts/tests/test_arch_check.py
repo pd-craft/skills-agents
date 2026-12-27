@@ -411,6 +411,45 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(data2["violations"], [])
         self.assertEqual(data2["suppressed"], 1)
 
+    def _add_map_extras(self) -> None:
+        # The exemption rig's import is the only edge from ui/home to domain/math.
+        write(
+            self.code / "ui/src/commonTest/kotlin/com/example/ui/home/AllocRigTests.kt",
+            "package com.example.ui.home\nimport com.example.domain.math.Mode\nclass AllocRigTests\n",
+        )
+        write(self.code / "core/src/commonMain/kotlin/com/example/orphan/Orphan.kt", "package com.example.orphan\nclass Orphan\n")
+
+    def test_map_json_lists_blocks_kinds_api_and_edges(self) -> None:
+        self._add_map_extras()
+        rc, data, err = run_cli(self.config_path, "map")
+        self.assertEqual(rc, 0, msg=err)
+        self.assertEqual(data["uncovered"], 1)
+        # ui/resources is a virtual package: an edge target, not a block of the tree
+        self.assertEqual(data["blocks"], [
+            {"block": "app", "kinds": ["shell"], "files": 1, "has_api": False, "imports": ["services/alpha", "ui/home"]},
+            {"block": "domain/math", "kinds": ["domain"], "files": 1, "has_api": False, "imports": []},
+            {"block": "native", "kinds": ["native_api", "native_dsp", "native_impl", "native_jni"], "files": 4, "has_api": True, "imports": []},
+            {"block": "services/alpha", "kinds": ["service_api", "service_impl"], "files": 2, "has_api": True, "imports": ["domain/math"]},
+            {"block": "services/beta", "kinds": ["service_api"], "files": 1, "has_api": True, "imports": ["services/alpha"]},
+            {"block": "ui/home", "kinds": ["ui_screen"], "files": 2, "has_api": False, "imports": ["domain/math", "services/alpha", "ui/resources", "ui/theme"]},
+            {"block": "ui/theme", "kinds": ["ui_foundation"], "files": 1, "has_api": False, "imports": []},
+        ])
+
+    def test_map_text_prints_one_line_per_block(self) -> None:
+        self._add_map_extras()
+        rc, out, err = run_cli(self.config_path, "map", as_json=False)
+        self.assertEqual(rc, 0, msg=err)
+        self.assertEqual(out.splitlines(), [
+            "app  kinds=shell  files=1  api=no  -> services/alpha, ui/home",
+            "domain/math  kinds=domain  files=1  api=no  -> -",
+            "native  kinds=native_api,native_dsp,native_impl,native_jni  files=4  api=yes  -> -",
+            "services/alpha  kinds=service_api,service_impl  files=2  api=yes  -> domain/math",
+            "services/beta  kinds=service_api  files=1  api=yes  -> services/alpha",
+            "ui/home  kinds=ui_screen  files=2  api=no  -> domain/math, services/alpha, ui/resources, ui/theme",
+            "ui/theme  kinds=ui_foundation  files=1  api=no  -> -",
+            "uncovered: 1",
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

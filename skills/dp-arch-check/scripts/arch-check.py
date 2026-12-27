@@ -62,7 +62,7 @@ Config format (JSON, versioned):
   }
 
 Exit codes:
-  0  clean (or `stale`, which is a report)
+  0  clean (or a report: `stale`, `map`)
   1  violations found (`deps`, `cover`, `cards`)
   2  usage, config, or unsupported config_version error
 """
@@ -517,12 +517,17 @@ def _find_cycles(graph: dict[str, set[str]]) -> list[list[str]]:
     return cycles
 
 
-def run_deps(
+def resolve_imports(
     config: dict[str, Any],
     files: list[SourceFile],
     kinds: list[KindSpec],
-) -> list[Violation]:
-    violations: list[Violation] = []
+) -> tuple[list[tuple[SourceFile, str, set[TargetInfo]]], dict[str, bool]]:
+    """Resolve each raw import of the covered files to its internal targets.
+
+    Returns one (file, raw import, targets) row per covered file and raw import,
+    in file order; targets is empty when the import is external. Also returns
+    the blocks that have an api/ dir.
+    """
     languages = config.get("languages", {})
     kind_by_name = {k.name: k for k in kinds}
 
@@ -570,145 +575,155 @@ def run_deps(
             for repo_alias in config.get("repos", {}):
                 pkg_index.setdefault((repo_alias, lname), {}).setdefault(vpkg, set()).add(ti)
 
-    block_graph: dict[str, set[str]] = {}
-
+    resolved: list[tuple[SourceFile, str, set[TargetInfo]]] = []
     for sf in files:
         if sf.kind is None or sf.block is None:
             continue
-        k = sf.kind
         lcfg = languages[sf.language]
         resolver = lcfg.get("resolver", "package")
-        allowed_kinds = k.may_import_kinds | sf.extra_may_import_kinds
-
         for raw_imp in sf.raw_imports:
-            # 1. Forbidden raw import/include patterns
-            for forb in k.forbidden_imports:
-                if forb.search(raw_imp):
-                    violations.append(
-                        Violation(
-                            mode="deps",
-                            rule="forbidden-import",
-                            file=sf.rel_path,
-                            detail=f"kind '{k.name}' forbids import '{raw_imp}' (matched /{forb.pattern}/)",
-                        )
-                    )
-
-            # 2. Resolve internal target(s)
             targets: set[TargetInfo] = set()
             if resolver == "package":
                 root_pkg = lcfg.get("root_package", "")
-                if root_pkg and not (raw_imp == root_pkg or raw_imp.startswith(root_pkg + ".")):
-                    continue
-                pidx = pkg_index.get((sf.repo, sf.language), {})
-                # Strip trailing .* if wildcard import
-                cleaned = raw_imp[:-2] if raw_imp.endswith(".*") else raw_imp
-                parts = cleaned.split(".")
-                # Walk longest prefix matching a known package (handles nested static imports and root-package files)
-                for cut in range(len(parts), 0, -1):
-                    cand = ".".join(parts[:cut])
-                    if cand in pidx:
-                        targets = pidx[cand]
-                        break
+                if not root_pkg or raw_imp == root_pkg or raw_imp.startswith(root_pkg + "."):
+                    pidx = pkg_index.get((sf.repo, sf.language), {})
+                    # Strip trailing .* if wildcard import
+                    cleaned = raw_imp[:-2] if raw_imp.endswith(".*") else raw_imp
+                    parts = cleaned.split(".")
+                    # Walk longest prefix matching a known package (handles nested static imports and root-package files)
+                    for cut in range(len(parts), 0, -1):
+                        cand = ".".join(parts[:cut])
+                        if cand in pidx:
+                            targets = set(pidx[cand])
+                            break
             elif resolver == "include":
-                if not (raw_imp.startswith('"') and raw_imp.endswith('"')):
-                    continue
-                inc_rel = raw_imp[1:-1]
-                ridx = path_index.get(sf.repo, {})
-                candidates: list[str] = []
-                # Relative to current file dir
-                parent_rel = Path(sf.rel_path).parent
-                candidates.append((parent_rel / inc_rel).as_posix())
-                # Relative to configured include_roots
-                for inc_root in lcfg.get("include_roots", []):
-                    candidates.append((Path(inc_root) / inc_rel).as_posix())
-                for cand in candidates:
-                    norm = os.path.normpath(cand).replace("\\", "/")
-                    if norm in ridx:
-                        targets = {ridx[norm]}
-                        break
+                if raw_imp.startswith('"') and raw_imp.endswith('"'):
+                    inc_rel = raw_imp[1:-1]
+                    ridx = path_index.get(sf.repo, {})
+                    candidates: list[str] = []
+                    # Relative to current file dir
+                    parent_rel = Path(sf.rel_path).parent
+                    candidates.append((parent_rel / inc_rel).as_posix())
+                    # Relative to configured include_roots
+                    for inc_root in lcfg.get("include_roots", []):
+                        candidates.append((Path(inc_root) / inc_rel).as_posix())
+                    for cand in candidates:
+                        norm = os.path.normpath(cand).replace("\\", "/")
+                        if norm in ridx:
+                            targets = {ridx[norm]}
+                            break
+            resolved.append((sf, raw_imp, targets))
+    return resolved, block_has_api
 
-            if not targets:
+
+def run_deps(
+    config: dict[str, Any],
+    files: list[SourceFile],
+    kinds: list[KindSpec],
+) -> list[Violation]:
+    violations: list[Violation] = []
+    resolved, _ = resolve_imports(config, files, kinds)
+    block_graph: dict[str, set[str]] = {}
+
+    for sf, raw_imp, targets in resolved:
+        k = sf.kind
+        allowed_kinds = k.may_import_kinds | sf.extra_may_import_kinds
+
+        # 1. Forbidden raw import/include patterns
+        for forb in k.forbidden_imports:
+            if forb.search(raw_imp):
+                violations.append(
+                    Violation(
+                        mode="deps",
+                        rule="forbidden-import",
+                        file=sf.rel_path,
+                        detail=f"kind '{k.name}' forbids import '{raw_imp}' (matched /{forb.pattern}/)",
+                    )
+                )
+
+        # 2. Internal target(s) of the import
+        if not targets:
+            continue
+
+        for tgt in sorted(targets, key=lambda t: (t.block, t.kind_name, t.is_api)):
+            if tgt.block == sf.block:
+                # Same block: always allowed unless forbidden_imports already caught it
                 continue
 
-            for tgt in sorted(targets, key=lambda t: (t.block, t.kind_name, t.is_api)):
-                if tgt.block == sf.block:
-                    # Same block: always allowed unless forbidden_imports already caught it
-                    continue
+            # Record cross-block edge for cycle detection (unless this file is an exemption rig)
+            if not sf.extra_may_import_kinds and not (sf.can_wire_impl and not k.can_wire_impl):
+                block_graph.setdefault(sf.block, set()).add(tgt.block)
 
-                # Record cross-block edge for cycle detection (unless this file is an exemption rig)
-                if not sf.extra_may_import_kinds and not (sf.can_wire_impl and not k.can_wire_impl):
-                    block_graph.setdefault(sf.block, set()).add(tgt.block)
-
-                # Rule: forbidden target blocks for this kind
-                for fb in k.forbidden_blocks:
-                    if fb.search(tgt.block):
-                        violations.append(
-                            Violation(
-                                mode="deps",
-                                rule="forbidden-block",
-                                file=sf.rel_path,
-                                detail=f"kind '{k.name}' ({sf.block}) may not import block '{tgt.block}' via '{raw_imp}'",
-                            )
+            # Rule: forbidden target blocks for this kind
+            for fb in k.forbidden_blocks:
+                if fb.search(tgt.block):
+                    violations.append(
+                        Violation(
+                            mode="deps",
+                            rule="forbidden-block",
+                            file=sf.rel_path,
+                            detail=f"kind '{k.name}' ({sf.block}) may not import block '{tgt.block}' via '{raw_imp}'",
                         )
+                    )
 
-                # Rule: per-file sub-rules within the kind
-                fname = Path(sf.rel_path).name
-                for fr in k.file_rules:
-                    if not match_any_glob(fname, fr["when_not_matching"]) and not match_any_glob(sf.rel_path, fr["when_not_matching"]):
-                        for fb in fr["forbidden_blocks"]:
-                            if fb.search(tgt.block):
-                                violations.append(
-                                    Violation(
-                                        mode="deps",
-                                        rule="file-rule",
-                                        file=sf.rel_path,
-                                        detail=f"file in kind '{k.name}' may not import block '{tgt.block}' via '{raw_imp}'",
-                                    )
-                                )
-                        if tgt.kind_name in fr["forbidden_kinds"]:
+            # Rule: per-file sub-rules within the kind
+            fname = Path(sf.rel_path).name
+            for fr in k.file_rules:
+                if not match_any_glob(fname, fr["when_not_matching"]) and not match_any_glob(sf.rel_path, fr["when_not_matching"]):
+                    for fb in fr["forbidden_blocks"]:
+                        if fb.search(tgt.block):
                             violations.append(
                                 Violation(
                                     mode="deps",
                                     rule="file-rule",
                                     file=sf.rel_path,
-                                    detail=f"file in kind '{k.name}' may not import kind '{tgt.kind_name}' via '{raw_imp}'",
+                                    detail=f"file in kind '{k.name}' may not import block '{tgt.block}' via '{raw_imp}'",
                                 )
                             )
-
-                # Rule: api/ boundary on has_api_dir blocks
-                if tgt.has_api_dir and not tgt.is_api and not sf.can_wire_impl:
-                    violations.append(
-                        Violation(
-                            mode="deps",
-                            rule="api-boundary",
-                            file=sf.rel_path,
-                            detail=f"cross-block import '{raw_imp}' reaches non-API internals of '{tgt.block}' (kind '{tgt.kind_name}')",
+                    if tgt.kind_name in fr["forbidden_kinds"]:
+                        violations.append(
+                            Violation(
+                                mode="deps",
+                                rule="file-rule",
+                                file=sf.rel_path,
+                                detail=f"file in kind '{k.name}' may not import kind '{tgt.kind_name}' via '{raw_imp}'",
+                            )
                         )
-                    )
-                    continue
 
-                # Rule: peer-block same-kind restriction
-                if tgt.kind_name == k.name and not k.may_import_same_kind_other_block and "*" not in allowed_kinds:
-                    violations.append(
-                        Violation(
-                            mode="deps",
-                            rule="direction",
-                            file=sf.rel_path,
-                            detail=f"kind '{k.name}' ({sf.block}) may not import peer block '{tgt.block}' via '{raw_imp}'",
-                        )
+            # Rule: api/ boundary on has_api_dir blocks
+            if tgt.has_api_dir and not tgt.is_api and not sf.can_wire_impl:
+                violations.append(
+                    Violation(
+                        mode="deps",
+                        rule="api-boundary",
+                        file=sf.rel_path,
+                        detail=f"cross-block import '{raw_imp}' reaches non-API internals of '{tgt.block}' (kind '{tgt.kind_name}')",
                     )
-                    continue
+                )
+                continue
 
-                # Rule: kind direction (may_import_kinds)
-                if "*" not in allowed_kinds and tgt.kind_name not in allowed_kinds:
-                    violations.append(
-                        Violation(
-                            mode="deps",
-                            rule="direction",
-                            file=sf.rel_path,
-                            detail=f"kind '{k.name}' ({sf.block}) may not import kind '{tgt.kind_name}' ({tgt.block}) via '{raw_imp}'",
-                        )
+            # Rule: peer-block same-kind restriction
+            if tgt.kind_name == k.name and not k.may_import_same_kind_other_block and "*" not in allowed_kinds:
+                violations.append(
+                    Violation(
+                        mode="deps",
+                        rule="direction",
+                        file=sf.rel_path,
+                        detail=f"kind '{k.name}' ({sf.block}) may not import peer block '{tgt.block}' via '{raw_imp}'",
                     )
+                )
+                continue
+
+            # Rule: kind direction (may_import_kinds)
+            if "*" not in allowed_kinds and tgt.kind_name not in allowed_kinds:
+                violations.append(
+                    Violation(
+                        mode="deps",
+                        rule="direction",
+                        file=sf.rel_path,
+                        detail=f"kind '{k.name}' ({sf.block}) may not import kind '{tgt.kind_name}' ({tgt.block}) via '{raw_imp}'",
+                    )
+                )
 
     # Cycle check across blocks
     for cyc in _find_cycles(block_graph):
@@ -722,6 +737,45 @@ def run_deps(
         )
 
     return violations
+
+
+# ---------------------------------------------------------------------------
+# Mode: map (report only, always exit 0)
+# ---------------------------------------------------------------------------
+
+def run_map(
+    config: dict[str, Any],
+    files: list[SourceFile],
+    kinds: list[KindSpec],
+) -> dict[str, Any]:
+    resolved, block_has_api = resolve_imports(config, files, kinds)
+    blocks: dict[str, dict[str, Any]] = {}
+    uncovered = 0
+    for sf in files:
+        if sf.kind is None or sf.block is None:
+            uncovered += 1
+            continue
+        entry = blocks.setdefault(sf.block, {"kinds": set(), "files": 0, "imports": set()})
+        entry["kinds"].add(sf.kind.name)
+        entry["files"] += 1
+    # Unlike the cycle graph, exemption files count: the map shows every import in the tree
+    for sf, _raw_imp, targets in resolved:
+        for tgt in targets:
+            if tgt.block != sf.block:
+                blocks[sf.block]["imports"].add(tgt.block)
+    return {
+        "blocks": [
+            {
+                "block": name,
+                "kinds": sorted(entry["kinds"]),
+                "files": entry["files"],
+                "has_api": block_has_api.get(name, False),
+                "imports": sorted(entry["imports"]),
+            }
+            for name, entry in sorted(blocks.items())
+        ],
+        "uncovered": uncovered,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -901,7 +955,7 @@ def run_stale(config: dict[str, Any], repos: dict[str, Path]) -> list[dict[str, 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Topology-agnostic architecture boundary and card checker.")
     parser.add_argument("--config", required=True, help="Path to architecture check JSON config.")
-    parser.add_argument("mode", choices=["deps", "cover", "cards", "stale", "all"], help="Check mode to run.")
+    parser.add_argument("mode", choices=["deps", "cover", "cards", "stale", "map", "all"], help="Check mode to run.")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON.")
     args = parser.parse_args(argv)
 
@@ -911,8 +965,21 @@ def main(argv: list[str] | None = None) -> int:
     baseline = load_baseline(config, config_path)
 
     modes = ["deps", "cover", "cards", "stale"] if args.mode == "all" else [args.mode]
-    need_files = any(m in ("deps", "cover") for m in modes)
+    need_files = any(m in ("deps", "cover", "map") for m in modes)
     files = discover_files(config, repos, kinds) if need_files else []
+
+    if args.mode == "map":
+        report = run_map(config, files, kinds)
+        if args.as_json:
+            print(json.dumps(report, indent=2))
+        else:
+            for b in report["blocks"]:
+                api = "yes" if b["has_api"] else "no"
+                imports = ", ".join(b["imports"]) or "-"
+                print(f"{b['block']}  kinds={','.join(b['kinds'])}  files={b['files']}  api={api}  -> {imports}")
+            if report["uncovered"]:
+                print(f"uncovered: {report['uncovered']}")
+        return 0
 
     violations: list[Violation] = []
     stale_reports: list[dict[str, Any]] = []
