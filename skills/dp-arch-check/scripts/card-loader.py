@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""Path-scoped rule card loader: a Claude Code hook for Read, Edit and Write.
+
+The first time a session (main or subagent) reads or edits a file that a card's `paths:`
+globs match, the card's text is added to the session as context. The cards are the
+`cards.card_globs` files of the docs repo in the project's check config (`docs/architecture/
+arch-check.json` unless `--config`, `DP_ARCHITECTURE_CONFIG` or `CLAUDE_PROJECT_DIR` says
+otherwise). A file matches when its git repository has the code repo's git common dir, so every
+worktree matches and docs and code may be one repo; when the code repo is no git repository, a
+file under its directory matches. Any other file gets nothing.
+
+Per session and agent the injected cards are kept in a state dir, which SessionStart and
+PreCompact clear. A failure is one stderr line and no output: a hook never breaks a tool call.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+# Isolated mode (-I) and a load by file path do not put this dir on sys.path; resolve() makes
+# a symlinked start import arch_common from the real dir.
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from arch_common import compile_glob, match_any_glob, parse_frontmatter
+
+CONFIG_ENV = "DP_ARCHITECTURE_CONFIG"
+STATE_DIR_ENV = "DP_ARCHITECTURE_STATE_DIR"
+LOG_ENV = "DP_ARCHITECTURE_LOADER_LOG"
+PLUGIN_DATA_ENV = "CLAUDE_PLUGIN_DATA"
+PROJECT_DIR_ENV = "CLAUDE_PROJECT_DIR"
+DEFAULT_CONFIG_REL = Path("docs/architecture/arch-check.json")
+DEFAULT_STATE_REL = Path(".local/state/dp-architecture/card-loader-state")
+TOOLS = ("Read", "Edit", "Write")
+RESET_EVENTS = ("SessionStart", "PreCompact", "session-start", "pre-compact")
+GLOB_META = "*?[{"
+
+
+@dataclass(frozen=True)
+class Setup:
+    """The cards part of a project's check config."""
+
+    docs_root: Path
+    code_root: Path
+    card_globs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Card:
+    card_id: str  # docs-repo-relative path, the key for the dedup state and the context header
+    patterns: list[re.Pattern[str]]
+    text: str
+
+
+# ---------------------------------------------------------------------------
+# Config and card discovery
+# ---------------------------------------------------------------------------
+
+def resolve_config_path(option: str | None, payload_cwd: Path) -> Path:
+    if option:
+        return Path(option).resolve()
+    env = os.environ.get(CONFIG_ENV)
+    if env:
+        return Path(env).resolve()
+    project = os.environ.get(PROJECT_DIR_ENV) or str(payload_cwd)
+    return (Path(project) / DEFAULT_CONFIG_REL).resolve()
+
+
+def load_setup(config: Path) -> Setup | None:
+    """None when there is no config or it names no cards: a project without a snapshot."""
+    if not config.is_file():
+        return None
+    raw = json.loads(config.read_text(encoding="utf-8"))
+    cards = raw.get("cards") or {}
+    globs = tuple(cards.get("card_globs") or ())
+    if not (cards.get("repo") and cards.get("code_repo") and globs):
+        return None
+    repos = {alias: (config.parent / rel).resolve() for alias, rel in (raw.get("repos") or {}).items()}
+    return Setup(docs_root=repos[cards["repo"]], code_root=repos[cards["code_repo"]], card_globs=globs)
+
+
+def _walk_files(base: Path) -> list[Path]:
+    if base.is_file():
+        return [base]
+    files: list[Path] = []
+    if base.is_dir():
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = [d for d in dirnames if d != ".git"]
+            files.extend(Path(dirpath, name) for name in filenames)
+    return files
+
+
+def _literal_base(docs_root: Path, glob: str) -> Path:
+    """The leading part of a glob without wildcards: the only dir a walk for its files needs."""
+    parts: list[str] = []
+    for part in glob.split("/"):
+        if any(ch in GLOB_META for ch in part):
+            break
+        parts.append(part)
+    return docs_root.joinpath(*parts)
+
+
+def load_cards(setup: Setup) -> list[Card]:
+    patterns = [compile_glob(g) for g in setup.card_globs]
+    card_ids: set[str] = set()
+    for base in {_literal_base(setup.docs_root, g) for g in setup.card_globs}:
+        for path in _walk_files(base):
+            rel = path.relative_to(setup.docs_root).as_posix()
+            if match_any_glob(rel, patterns):
+                card_ids.add(rel)
+    cards: list[Card] = []
+    for card_id in sorted(card_ids):
+        text = (setup.docs_root / card_id).read_text(encoding="utf-8")
+        raw_paths = parse_frontmatter(text).get("paths")
+        if not raw_paths:
+            continue
+        if isinstance(raw_paths, str):
+            raw_paths = [raw_paths]
+        cards.append(Card(card_id, [compile_glob(g) for g in raw_paths], text))
+    return cards
+
+
+# ---------------------------------------------------------------------------
+# File to code-repo path
+# ---------------------------------------------------------------------------
+
+def _git(directory: Path, *args: str) -> str | None:
+    proc = subprocess.run(["git", "-C", str(directory), *args], capture_output=True, text=True)
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def _existing_dir(path: Path) -> Path | None:
+    """The path's directory, or the nearest existing ancestor of a file not written yet."""
+    anchor = path if path.is_dir() else path.parent
+    while not anchor.exists() and anchor != anchor.parent:
+        anchor = anchor.parent
+    return anchor if anchor.is_dir() else None
+
+
+def _relative(path: Path, root: Path) -> str | None:
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return None
+
+
+def repo_rel_path(path: Path, code_root: Path) -> str | None:
+    """The path relative to the top of the code repo, or None when the path is not in it."""
+    code_common = _git(code_root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if code_common is None:
+        return _relative(path, code_root)
+    anchor = _existing_dir(path)
+    if anchor is None:
+        return None
+    common = _git(anchor, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if common is None or Path(common).resolve() != Path(code_common).resolve():
+        return None
+    top = _git(anchor, "rev-parse", "--show-toplevel")
+    return _relative(path, Path(top).resolve()) if top else None
+
+
+# ---------------------------------------------------------------------------
+# State (per session_id + agent_id) and log
+# ---------------------------------------------------------------------------
+
+def resolve_state_dir(option: str | None) -> Path:
+    if option:
+        return Path(option).resolve()
+    env = os.environ.get(STATE_DIR_ENV)
+    if env:
+        return Path(env).resolve()
+    plugin_data = os.environ.get(PLUGIN_DATA_ENV)
+    if plugin_data:
+        return Path(plugin_data).resolve() / "card-loader-state"
+    return Path.home() / DEFAULT_STATE_REL
+
+
+def resolve_log(option: str | None) -> Path | None:
+    value = option or os.environ.get(LOG_ENV)
+    return Path(value).resolve() if value else None
+
+
+def _safe_key(value: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]", "_", value or "default")
+
+
+def _state_file(state_dir: Path, session_id: str, agent_id: str) -> Path:
+    return state_dir / f"{_safe_key(session_id)}__{_safe_key(agent_id)}.json"
+
+
+def load_seen(state_dir: Path, session_id: str, agent_id: str) -> set[str]:
+    sf = _state_file(state_dir, session_id, agent_id)
+    if not sf.exists():
+        return set()
+    try:
+        data = json.loads(sf.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return {str(x) for x in data}
+    except (OSError, json.JSONDecodeError):
+        pass
+    return set()
+
+
+def save_seen(state_dir: Path, session_id: str, agent_id: str, seen: set[str]) -> None:
+    state_dir.mkdir(parents=True, exist_ok=True)
+    sf = _state_file(state_dir, session_id, agent_id)
+    tmp = sf.with_suffix(".tmp")
+    tmp.write_text(json.dumps(sorted(seen)), encoding="utf-8")
+    tmp.replace(sf)
+
+
+def reset_seen(state_dir: Path, session_id: str, agent_id: str | None) -> None:
+    if not state_dir.exists():
+        return
+    if agent_id:
+        sf = _state_file(state_dir, session_id, agent_id)
+        if sf.exists():
+            sf.unlink()
+    else:
+        for entry in state_dir.glob(f"{_safe_key(session_id)}__*.json"):
+            entry.unlink()
+
+
+def append_log(log_path: Path, record: dict[str, Any]) -> None:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+# ---------------------------------------------------------------------------
+# Hook handling
+# ---------------------------------------------------------------------------
+
+def handle_payload(
+    payload: dict[str, Any],
+    *,
+    config_option: str | None,
+    state_dir: Path,
+    log_path: Path | None,
+    event_override: str | None = None,
+) -> dict[str, Any] | None:
+    event = event_override or str(payload.get("hook_event_name") or "PreToolUse")
+    session_id = str(payload.get("session_id") or "default")
+    agent_id = str(payload.get("agent_id") or "main")
+
+    if event in RESET_EVENTS:
+        # A fresh session or a compaction: the next read injects its cards again.
+        reset_seen(state_dir, session_id, agent_id if payload.get("agent_id") else None)
+        if log_path is not None:
+            append_log(
+                log_path,
+                {
+                    "ts": round(time.time(), 3),
+                    "event": event,
+                    "session_id": session_id,
+                    "agent_id": agent_id,
+                    "action": "reset",
+                },
+            )
+        return None
+
+    tool_name = str(payload.get("tool_name") or "")
+    if tool_name and tool_name not in TOOLS:
+        return None
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return None
+    file_path = str(tool_input.get("file_path") or "")
+    if not file_path:
+        return None
+    cwd = Path(str(payload.get("cwd") or os.getcwd()))
+
+    setup = load_setup(resolve_config_path(config_option, cwd))
+    if setup is None:
+        return None
+    path = Path(file_path)
+    if not path.is_absolute():
+        path = cwd / path
+    repo_rel = repo_rel_path(path.resolve(strict=False), setup.code_root)
+    if repo_rel is None:
+        return None
+    matched = [card for card in load_cards(setup) if match_any_glob(repo_rel, card.patterns)]
+    if not matched:
+        return None
+
+    seen = load_seen(state_dir, session_id, agent_id)
+    to_inject = [card for card in matched if card.card_id not in seen]
+    injected_ids = [card.card_id for card in to_inject]
+    matched_ids = [card.card_id for card in matched]
+    if injected_ids:
+        seen.update(injected_ids)
+        save_seen(state_dir, session_id, agent_id, seen)
+
+    if log_path is not None:
+        append_log(
+            log_path,
+            {
+                "ts": round(time.time(), 3),
+                "event": event,
+                "session_id": session_id,
+                "agent_id": agent_id,
+                "tool_name": tool_name,
+                "file_path": file_path,
+                "repo_rel": repo_rel,
+                "matched": matched_ids,
+                "injected": injected_ids,
+                "bytes_injected": sum(len(card.text.encode("utf-8")) for card in to_inject),
+            },
+        )
+
+    if not to_inject:
+        return None
+    additional = "\n\n".join(f"<!-- card: {card.card_id} -->\n{card.text.strip()}" for card in to_inject)
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "additionalContext": additional,
+        }
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Path-scoped architecture card loader for Claude Code hooks.")
+    parser.add_argument("--config", default=None, help="the project's arch-check config")
+    parser.add_argument("--state-dir", default=None)
+    parser.add_argument("--log", default=None)
+    parser.add_argument("--event", default=None)
+    args = parser.parse_args(argv)
+    try:
+        raw = sys.stdin.read().strip()
+        payload = json.loads(raw) if raw else {}
+        out = handle_payload(
+            payload,
+            config_option=args.config,
+            state_dir=resolve_state_dir(args.state_dir),
+            log_path=resolve_log(args.log),
+            event_override=args.event,
+        )
+        if out is not None:
+            sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
+    except Exception as exc:  # a hook never breaks a tool call: one line, no output, exit 0
+        print(f"card-loader: {type(exc).__name__}: {exc}".replace("\n", " "), file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
