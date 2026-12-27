@@ -1605,12 +1605,29 @@ class ArchCheckFixtureTests(unittest.TestCase):
         _, status, _ = run_cli(self.config_path, "status")
         self.assertEqual(status["modes"]["cover"], {"new": 1, "known": 0})
 
-    def test_block_name_with_a_glob_character_is_a_config_error_for_an_entry_naming_it(self) -> None:
-        self._required_config(["**/{block}/api/*Fake.kt"])
-        write(self.code / "core/src/commonMain/kotlin/com/example/services/a[1]/api/AOneApi.kt", "package com.example.services.a1.api\ninterface AOneApi\n")
+    def test_a_block_name_with_glob_characters_is_matched_literally(self) -> None:
+        # Route dirs of some web frameworks are named like this
+        self._required_config(["**/{block}/api/*{Fake,Stub}.kt"])
+        services = "core/src/commonMain/kotlin/com/example/services"
+        write(self.code / self.ALPHA_FAKE, "package com.example.services.alpha.api\nclass AlphaApiFake\n")
+        write(self.code / self.BETA_FAKE, "package com.example.services.beta.api\nclass BetaApiFake\n")
+        write(self.code / services / "[id]/api/IdApi.kt", "package com.example.services.id.api\ninterface IdApi\n")
+        # As a glob, [id] would be met by the dir i
+        write(self.code / services / "i/api/IFake.kt", "package com.example.services.i.api\nclass IFake\n")
+        rc, data, err = run_cli(self.config_path, "cover")
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual([(v["file"], v["detail"]) for v in data["violations"]], [
+            ("services/[id]", "block 'services/[id]' of kind 'service_api' has no file matching '**/services/[id]/api/*{Fake,Stub}.kt'"),
+        ])
+        write(self.code / services / "[id]/api/IdStub.kt", "package com.example.services.id.api\nclass IdStub\n")
+        rc, data, err = run_cli(self.config_path, "cover")
+        self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+
+    def test_a_required_glob_that_does_not_name_the_block_exits_two_when_the_kind_has_several(self) -> None:
+        # One block's file would meet it for all of them
+        self._required_config(["**/api/*Fake.kt"])
         rc, out, err = run_cli(self.config_path, "cover", as_json=False)
-        self.assertEqual((rc, out), (2, ""))
-        self.assertEqual(err.strip(), "error: block 'services/a[1]' holds a glob character, so required_globs entry '**/{block}/api/*Fake.kt' cannot name it")
+        self.assertEqual((rc, out, err.strip()), (2, "", "error: kind 'service_api' required_globs entry '**/api/*Fake.kt' has no {block}, but the kind has a block_regex"))
 
     def test_required_globs_that_is_not_a_list_of_glob_strings_exits_two(self) -> None:
         self._required_config("**/{block}/api/*Fake.kt")
