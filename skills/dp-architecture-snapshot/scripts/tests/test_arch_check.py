@@ -292,6 +292,26 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(rc, 0, msg=f"stderr={err}, data={data}")
         self.assertEqual(data["violations"], [])
 
+    def test_all_runs_the_four_modes_and_prints_one_line_per_finding(self) -> None:
+        self._configure(["docs/architecture/system.md"])
+        base = self._git_commit_code("base")
+        self._write_watched_doc("docs/architecture/system.md", base)
+        rc, out, err = run_cli(self.config_path, "all", as_json=False)
+        self.assertEqual((rc, out), (0, "OK (deps, cover, cards, stale)\n"), msg=err)
+
+        self._add_findings()
+        self._add_deps_finding()
+        write(self.code / "native/api/native.h", "#pragma once\n")
+        self._git_commit_code("bump api")
+        rc2, out2, err2 = run_cli(self.config_path, "all", as_json=False)
+        self.assertEqual(rc2, 1, msg=err2)
+        self.assertEqual(sorted(line.split(": ")[0] for line in out2.splitlines()), [
+            "[cards:empty-card] docs/architecture/cards/ghost.md",
+            f"[cover:uncovered-file] {self.ORPHAN_FILE}",
+            "[deps:api-boundary] core/src/commonMain/kotlin/com/example/services/beta/api/BetaApi.kt",
+            f"[stale] docs/architecture/system.md (since {base})",
+        ])
+
     def test_cross_block_import_past_api_dir_fails(self) -> None:
         self._add_deps_finding()
         rc, data, _ = run_cli(self.config_path, "deps")
@@ -328,6 +348,34 @@ class ArchCheckFixtureTests(unittest.TestCase):
             [(v["rule"], v["file"]) for v in data["violations"]],
             [("cycle", "services/alpha -> services/beta -> services/alpha")],
         )
+
+    def test_import_of_an_exempt_file_makes_no_cycle(self) -> None:
+        # services/alpha imports domain/math; the way back exists only in the exempt rig
+        write(
+            self.code / "core/src/commonTest/kotlin/com/example/domain/math/AllocRigTests.kt",
+            "package com.example.domain.math\nimport com.example.services.alpha.impl.AlphaImpl\nclass AllocRigTests\n",
+        )
+        rc, data, err = run_cli(self.config_path, "deps")
+        self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+
+    def test_forbidden_blocks_and_file_rules_fail(self) -> None:
+        cfg = self._base_config()
+        screen = next(k for k in cfg["kinds"] if k["name"] == "ui_screen")
+        screen["forbidden_blocks"] = ["^ui/resources$"]
+        screen["file_rules"] = [{
+            "when_not_matching": ["*Tests.kt"],
+            "forbidden_blocks": ["^ui/theme$"],
+            "forbidden_kinds": ["service_api", "service_impl"],  # the rig imports service_impl but its name matches
+        }]
+        write(self.config_path, json.dumps(cfg))
+        rc, data, _ = run_cli(self.config_path, "deps")
+        self.assertEqual(rc, 1)
+        self.assertEqual({v["file"] for v in data["violations"]}, {"ui/src/commonMain/kotlin/com/example/ui/home/HomeScreen.kt"})
+        self.assertEqual(sorted((v["rule"], v["detail"].split(" via ")[0]) for v in data["violations"]), [
+            ("file-rule", "file in kind 'ui_screen' may not import block 'ui/theme'"),
+            ("file-rule", "file in kind 'ui_screen' may not import kind 'service_api'"),
+            ("forbidden-block", "kind 'ui_screen' (ui/home) may not import block 'ui/resources'"),
+        ])
 
     def test_forbidden_headers_and_imports_fail(self) -> None:
         # <jni.h> outside native/jni/
@@ -400,11 +448,13 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(self._api_imports_impl(), [])
 
     def test_cpp_api_header_including_its_own_internal_header_fails(self) -> None:
-        write(self.code / "native/api/native.h", '#pragma once\n#include "dsp/kernel.h"\n')
-        found = self._api_imports_impl()
-        self.assertEqual(len(found), 1)
-        self.assertEqual(found[0]["file"], "native/api/native.h")
-        self.assertIn("kind 'native_dsp'", found[0]["detail"])
+        for include in ("dsp/kernel.h", "../dsp/kernel.h"):  # from an include root; relative to the including file
+            with self.subTest(include=include):
+                write(self.code / "native/api/native.h", f'#pragma once\n#include "{include}"\n')
+                found = self._api_imports_impl()
+                self.assertEqual(len(found), 1)
+                self.assertEqual(found[0]["file"], "native/api/native.h")
+                self.assertIn("kind 'native_dsp'", found[0]["detail"])
 
     def test_uncovered_file_fails_cover(self) -> None:
         write(self.code / "core/src/commonMain/kotlin/com/example/orphan/Orphan.kt", "package com.example.orphan\nclass Orphan\n")
@@ -721,6 +771,22 @@ class ArchCheckFixtureTests(unittest.TestCase):
                 self.assertIn("baseline_file", err)
                 self.assertFalse(baseline.exists())
 
+    def test_missing_or_malformed_known_list_exits_two(self) -> None:
+        # A mistyped path or a broken file must not read as "nothing is known"
+        baseline = self._enable_baseline()
+        for mode in ("cover", "status"):
+            with self.subTest(case="missing", mode=mode):
+                rc, out, err = run_cli(self.config_path, mode, as_json=False)
+                self.assertEqual((rc, out), (2, ""))
+                self.assertIn("baseline_file not found", err)
+        write(baseline, "{}")
+        for mode in ("cover", "status", "baseline"):
+            with self.subTest(case="not a list", mode=mode):
+                rc, out, err = run_cli(self.config_path, mode, as_json=False)
+                self.assertEqual((rc, out), (2, ""))
+                self.assertIn("invalid baseline_file", err)
+                self.assertEqual(baseline.read_text(encoding="utf-8"), "{}")
+
     def test_one_mode_does_not_report_another_modes_key_as_fixed(self) -> None:
         self._enable_baseline()
         self._add_findings()
@@ -859,6 +925,19 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(system.read_bytes(), before)
         self.assertEqual(sorted(os.listdir(system.parent)), listing)
 
+    def test_stamp_refuses_a_doc_outside_the_docs_repo_or_the_watched_globs(self) -> None:
+        self._configure(["docs/architecture/system.md"])
+        self._git_commit_code("base")
+        cases = {"../outside.md": "not inside the docs repo", "docs/architecture/other.md": "not a watched doc"}
+        for rel, reason in cases.items():
+            with self.subTest(doc=rel):
+                self._write_watched_doc(rel, "abc1234")
+                before = (self.docs / rel).read_bytes()
+                rc, out, err = run_cli(self.config_path, "stamp", as_json=False, extra=(rel,), cwd=self.docs)
+                self.assertEqual((rc, out), (2, ""))
+                self.assertIn(reason, err)
+                self.assertEqual((self.docs / rel).read_bytes(), before)
+
     def test_stamp_refuses_a_checked_value_that_is_a_list(self) -> None:
         self._configure(["docs/architecture/system.md"])
         base = self._git_commit_code("base")
@@ -923,6 +1002,20 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "stale": 1,
             "watched": 2,
         })
+
+    def test_status_is_not_clean_for_a_stale_doc_alone_or_a_new_finding_alone(self) -> None:
+        self._configure(["docs/architecture/system.md"])
+        base = self._git_commit_code("base")
+        self._write_watched_doc("docs/architecture/system.md", base)
+        write(self.code / "native/api/native.h", "#pragma once\n")
+        head = self._git_commit_code("bump api")
+        _, out, err = run_cli(self.config_path, "status", as_json=False)
+        self.assertEqual(out, "arch: deps 0, cover 0, cards 0, fixed 0, stale 1 of 1\n", msg=err)
+
+        self._write_watched_doc("docs/architecture/system.md", head)
+        write(self.code / self.ORPHAN_FILE, "package com.example.orphan\nclass Orphan\n")
+        _, out2, err2 = run_cli(self.config_path, "status", as_json=False)
+        self.assertEqual(out2, "arch: deps 0, cover 1, cards 0, fixed 0, stale 0 of 1\n", msg=err2)
 
     def test_status_of_a_tree_with_everything_known_is_clean_with_the_known_count(self) -> None:
         self._configure(["docs/architecture/system.md"], baseline=True)
@@ -1035,6 +1128,8 @@ class ArchCheckFixtureTests(unittest.TestCase):
             [(r["card"], r["status"], r["detail"]) for r in data["stale"]],
             [("docs/architecture/system.md", "error", "`repo:` names no configured repo")],
         )
+        _, out, _ = run_cli(self.config_path, "stale", as_json=False)
+        self.assertEqual(out, "[stale:error] docs/architecture/system.md: `repo:` names no configured repo\n")
         rc2, status, err2 = run_cli(self.config_path, "status")
         self.assertEqual((rc2, status["stale"], status["watched"]), (0, 1, 1), msg=err2)
         rc3, _, err3 = run_cli(self.config_path, "stamp", as_json=False, extra=("docs/architecture/system.md",), cwd=self.docs)
@@ -1252,6 +1347,11 @@ class PathResolverFixtureTests(unittest.TestCase):
         self.assertEqual({v["rule"] for v in found}, {"api-imports-impl"})
         self.assertTrue(all("kind 'feature_impl'" in v["detail"] for v in found))
 
+    def test_file_is_found_before_the_index_file_of_a_dir_with_the_same_name(self) -> None:
+        # api.ts lies beside api/, so it is no API file; run.ts imports '../../beta/api'
+        write(self.code / "src/features/beta/api.ts", "export const beta = 2;\n")
+        self.assertEqual([(v["rule"], v["file"]) for v in self._deps()], [("api-boundary", "src/features/alpha/impl/run.ts")])
+
     def test_external_import_creates_no_edge_and_fails_only_forbidden_imports(self) -> None:
         write(self.code / "src/app/external.ts", "import React from 'react';\nimport fs from 'node:fs';\nexport const view = [React, fs];\n")
         write(self.code / "src/shared/io.ts", "import fs from 'node:fs';\nimport React from 'react';\nexport const io = [fs, React];\n")
@@ -1315,6 +1415,8 @@ spec.loader.exec_module(module)
 for name in ("load_config", "compile_glob", "match_any_glob", "parse_frontmatter"):
     assert callable(getattr(module, name)), name
 assert module.compile_glob("a/**/b.{x,y}").match("a/c/d/b.y")
+assert module.compile_glob("a/**/b").match("a/b")
+assert not module.compile_glob("a/*").match("a/c/d")
 print("loaded")
 '''
 
@@ -1344,9 +1446,9 @@ print("loaded")
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _cover(self, script: Path) -> subprocess.CompletedProcess[str]:
+    def _run(self, script: Path, mode: str) -> subprocess.CompletedProcess[str]:
         proc = subprocess.run(
-            [sys.executable, "-I", "-B", str(script), "--config", str(self.config), "cover"],
+            [sys.executable, "-I", "-B", str(script), "--config", str(self.config), mode],
             capture_output=True,
             text=True,
             cwd=self.elsewhere,
@@ -1355,11 +1457,11 @@ print("loaded")
         return proc
 
     def _check_cover_exit_codes(self, script: Path) -> None:
-        proc = self._cover(script)
+        proc = self._run(script, "cover")
         self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
         # A file under no kind's glob is uncovered, so cover fails
         write(self.root / "code" / "src" / "other" / "orphan.ts", "export const o = 2;\n")
-        proc = self._cover(script)
+        proc = self._run(script, "cover")
         self.assertEqual(proc.returncode, 1, msg=proc.stdout + proc.stderr)
 
     def test_loaded_by_file_path_from_another_dir_exposes_the_names(self) -> None:
@@ -1380,6 +1482,21 @@ print("loaded")
         link = self.base / "skill-link"
         link.symlink_to(SCRIPT.parent, target_is_directory=True)
         self._check_cover_exit_codes(link / "arch-check.py")
+
+    def test_profiles_dir_defaults_to_the_one_of_the_skill_the_script_lies_in(self) -> None:
+        # A copy of the skill, started through a symlink as an installed skill is
+        skill = self.base / "skill"
+        for name in ("arch-check.py", "arch_common.py"):
+            write(skill / "scripts" / name, (SCRIPT.parent / name).read_text(encoding="utf-8"))
+        write(skill / "profiles/ts/cards/ts.md", "---\npaths:\n  - \"**/*.nothing\"\n---\n# TS\n")
+        link = self.elsewhere / "arch-check.py"
+        link.symlink_to(skill / "scripts/arch-check.py")
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        config.update(profiles=["ts"], cards={"repo": "code", "code_repo": "code"})
+        write(self.config, json.dumps(config))
+        proc = self._run(link, "cards")
+        self.assertEqual(proc.returncode, 1, msg=proc.stdout + proc.stderr)
+        self.assertTrue(proc.stdout.startswith("[cards:empty-card] profile:ts/ts.md: "), msg=proc.stdout)
 
 
 if __name__ == "__main__":
