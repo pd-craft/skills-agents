@@ -1160,8 +1160,8 @@ def run_stamp(config: dict[str, Any], repos: dict[str, Path], docs: list[str], a
             continue
         lines = before.splitlines(keepends=True)
         index = _checked_line_index(lines)
-        if index < 0:
-            errors.append(f"error: {rel}: no checked: line in the front matter")
+        if index < 0 or not isinstance(fm["checked"], str):
+            errors.append(f"error: {rel}: no checked: line with one value in the front matter")
             continue
         lines[index] = _with_checked(lines[index], new)
         plans.append(StampPlan(rel, path, str(fm["checked"]), new, before, "".join(lines)))

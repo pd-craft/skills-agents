@@ -844,6 +844,19 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(system.read_bytes(), before)
         self.assertEqual(sorted(os.listdir(system.parent)), listing)
 
+    def test_stamp_refuses_a_checked_value_that_is_a_list(self) -> None:
+        self._configure(["docs/architecture/system.md"])
+        base = self._git_commit_code("base")
+        system = self.docs / "docs/architecture/system.md"
+        write(system, f"---\nchecked:\n  - {base}\nwatch:\n  - \"native/api/**\"\n---\n# System\n")
+        before = system.read_bytes()
+        rc, out, err = run_cli(
+            self.config_path, "stamp", as_json=False, extra=("docs/architecture/system.md",), cwd=self.docs
+        )
+        self.assertEqual((rc, out), (2, ""))
+        self.assertIn("checked:", err)
+        self.assertEqual(system.read_bytes(), before)
+
     def test_stamp_whose_git_call_fails_exits_two_and_writes_nothing(self) -> None:
         self._configure(["docs/architecture/system.md"])
         system = self.docs / "docs/architecture/system.md"
