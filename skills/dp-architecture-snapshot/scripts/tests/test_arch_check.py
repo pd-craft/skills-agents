@@ -16,7 +16,7 @@ from fixture_env import ENV
 
 SCRIPT = Path(__file__).resolve().parent.parent / "arch-check.py"
 sys.path.insert(0, str(SCRIPT.parent))
-from arch_common import CONVENTIONS_CARD_ID, HOOK_CONTEXT_LIMIT_CHARS, card_portion  # noqa: E402
+from arch_common import CONVENTIONS_CARD_ID, DEFAULT_PROFILES_DIR, HOOK_CONTEXT_LIMIT_CHARS, card_portion  # noqa: E402
 
 LIMIT = HOOK_CONTEXT_LIMIT_CHARS
 
@@ -2095,6 +2095,95 @@ class PathResolverFixtureTests(unittest.TestCase):
                 rc, out, err = run_cli(self.config_path, "deps", as_json=False)
                 self.assertEqual((rc, out), (2, ""))
                 self.assertIn("import_extension_map", err)
+
+
+class ShippedProfileTests(unittest.TestCase):
+    """Each shipped language entry, its placeholders filled in, resolves imports and forbids its impure ones in pure kinds."""
+
+    PLACEHOLDERS = {"<root package>": "example.app", "<source root>": "src", "<alias prefix>": "@/", "<alias dir>": "src/"}
+    # Per language: the file extension, the three files of the fixture, and one impure and one pure import line
+    LANGUAGES = {
+        "kotlin": {
+            "ext": "kt",
+            "alpha": "package example.app.features.alpha.api\nimport example.app.features.beta.api.Beta\nclass Alpha\n",
+            "beta": "package example.app.features.beta.api\nclass Beta\n",
+            "core": "package example.app.core\nimport example.app.features.alpha.api.Alpha\nclass Core\n",
+            "impure": "import java.io.File\n",
+            "pure": "import kotlin.collections.ArrayList\n",
+        },
+        "cpp": {
+            "ext": "h",
+            "alpha": '#include "features/beta/api/beta.h"\n',
+            "beta": "#pragma once\n",
+            "core": '#include "features/alpha/api/alpha.h"\n',
+            "impure": "#include <chrono>\n",
+            "pure": "#include <vector>\n",
+        },
+        "typescript": {
+            "ext": "ts",
+            "alpha": "import { beta } from '@/features/beta/api/beta';\nexport const alpha = beta;\n",
+            "beta": "export const beta = 1;\n",
+            "core": "import { alpha } from '@/features/alpha/api/alpha';\nexport const core = alpha;\n",
+            "impure": "import fs from 'node:fs';\n",
+            "pure": "import path from 'path';\n",
+        },
+    }
+
+    def _project(self, root: Path, name: str, core_pure: bool) -> Path:
+        """Writes a config with the language entry of the shipped profile and returns its path."""
+        text = (DEFAULT_PROFILES_DIR / name / "language.json").read_text(encoding="utf-8")
+        for placeholder, value in self.PLACEHOLDERS.items():
+            text = text.replace(placeholder, value)
+        config = {
+            "config_version": 1,
+            "repos": {"code": "code"},
+            "languages": {name: json.loads(text)},
+            "kinds": [
+                {
+                    "name": "feature_api", "repo": "code", "language": name, "globs": ["src/features/*/api/**"],
+                    "block_regex": r"src/features/(?P<block>[^/]+)/", "has_api_dir": True, "is_api": True,
+                    "may_import_kinds": ["feature_api"],
+                },
+                {
+                    "name": "core", "repo": "code", "language": name, "globs": ["src/core/**"],
+                    "may_import_kinds": [], "pure": core_pure,
+                },
+            ],
+        }
+        config_path = root / "arch-check.json"
+        write(config_path, json.dumps(config, indent=2))
+        return config_path
+
+    def test_a_two_block_fixture_passes_and_a_direction_break_fails(self) -> None:
+        for name, case in self.LANGUAGES.items():
+            with self.subTest(language=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                config_path = self._project(root, name, core_pure=False)
+                write(root / f"code/src/features/alpha/api/alpha.{case['ext']}", case["alpha"])
+                write(root / f"code/src/features/beta/api/beta.{case['ext']}", case["beta"])
+                rc, data, err = run_cli(config_path, "deps")
+                self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+                write(root / f"code/src/core/core.{case['ext']}", case["core"])
+                rc, data, err = run_cli(config_path, "deps")
+                self.assertEqual(
+                    (rc, [(v["rule"], v["file"]) for v in data["violations"]]),
+                    (1, [("direction", f"src/core/core.{case['ext']}")]),
+                    msg=err,
+                )
+
+    def test_a_pure_kind_forbids_the_impure_import_and_allows_the_pure_one(self) -> None:
+        for name, case in self.LANGUAGES.items():
+            with self.subTest(language=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                config_path = self._project(root, name, core_pure=True)
+                write(root / f"code/src/core/impure.{case['ext']}", case["impure"])
+                write(root / f"code/src/core/pure.{case['ext']}", case["pure"])
+                rc, data, err = run_cli(config_path, "deps")
+                self.assertEqual(
+                    (rc, [(v["rule"], v["file"]) for v in data["violations"]]),
+                    (1, [("impure-import", f"src/core/impure.{case['ext']}")]),
+                    msg=err,
+                )
 
 
 class ScriptLoadTests(unittest.TestCase):

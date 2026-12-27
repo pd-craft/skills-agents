@@ -1,0 +1,30 @@
+{
+  "extensions": [".kt"],
+  "exclude_globs": ["**/build/**", "**/.cxx/**", "**/.gradle/**"],
+  "resolver": "package",
+  "package_regex": "^package\\s+([\\w.]+)",
+  "root_package": "<root package>",
+  "import_regexes": ["^import\\s+([\\w.*]+)"],
+  "impure_imports": [
+    "^java\\.io\\.",
+    "^java\\.nio\\.",
+    "^java\\.net\\.",
+    "^okio\\.",
+    "^java\\.time\\.",
+    "^kotlin\\.time\\.TimeSource\\b",
+    "^kotlinx\\.datetime\\.Clock\\b",
+    "^java\\.lang\\.System\\b",
+    "^java\\.util\\.Random\\b",
+    "^kotlin\\.random\\.",
+    "^java\\.security\\.SecureRandom\\b",
+    "^java\\.util\\.concurrent\\.",
+    "^kotlin\\.concurrent\\.",
+    "^kotlinx\\.coroutines\\.",
+    "^android\\.",
+    "^androidx\\.",
+    "^platform\\.",
+    "^android\\.util\\.Log\\b",
+    "^java\\.util\\.logging\\.",
+    "^org\\.slf4j\\."
+  ]
+}

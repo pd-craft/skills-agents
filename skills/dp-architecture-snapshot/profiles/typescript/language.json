@@ -1,0 +1,19 @@
+{
+  "extensions": [".ts", ".tsx", ".mts", ".cts"],
+  "exclude_globs": ["**/node_modules/**", "**/dist/**", "**/build/**", "**/*.d.ts"],
+  "resolver": "path",
+  "aliases": {"<alias prefix>": "<alias dir>"},
+  "index_names": ["index"],
+  "import_regexes": [
+    "^\\s*import\\s+[^'\\\"\\n]*?\\s+from\\s+['\\\"]([^'\\\"\\n]+)['\\\"]",
+    "^\\s*export\\s+[^'\\\"\\n]*?\\s+from\\s+['\\\"]([^'\\\"\\n]+)['\\\"]",
+    "^\\s*import\\s+['\\\"]([^'\\\"\\n]+)['\\\"]",
+    "\\brequire\\(\\s*['\\\"]([^'\\\"\\n]+)['\\\"]\\s*\\)",
+    "\\bimport\\(\\s*['\\\"]([^'\\\"\\n]+)['\\\"]\\s*\\)"
+  ],
+  "import_extension_map": {".js": [".ts", ".tsx"], ".mjs": [".mts"], ".cjs": [".cts"], ".jsx": [".tsx"]},
+  "impure_imports": [
+    "^node:",
+    "^(fs|fs/promises|net|http|https|child_process|worker_threads|os|process|timers|crypto|readline)$"
+  ]
+}

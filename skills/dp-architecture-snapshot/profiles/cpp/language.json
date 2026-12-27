@@ -1,0 +1,25 @@
+{
+  "extensions": [".h", ".hpp", ".c", ".cpp"],
+  "exclude_globs": ["**/build/**", "**/.cxx/**", "**/CMakeFiles/**"],
+  "resolver": "include",
+  "import_regexes": ["^\\s*#include\\s+([<\"][^>\"]+[>\"])"],
+  "include_roots": ["<source root>"],
+  "impure_imports": [
+    "^<chrono>$",
+    "^<ctime>$",
+    "^<random>$",
+    "^<thread>$",
+    "^<mutex>$",
+    "^<condition_variable>$",
+    "^<future>$",
+    "^<atomic>$",
+    "^<fstream>$",
+    "^<iostream>$",
+    "^<cstdio>$",
+    "^<stdio\\.h>$",
+    "^<filesystem>$",
+    "^<unistd\\.h>$",
+    "^<pthread\\.h>$",
+    "^<sys/"
+  ]
+}
