@@ -55,7 +55,7 @@ const player: Player = createPlayer(tunables.player, clock);                    
 ## Traps of the structure check
 | It misses or misreads | Do |
 |---|---|
-| An `import { … } from` or `export { … } from` split over several lines is not seen, and formatters split long ones | In the project's config, change `[^'\\\"\\n]*?` to `[^'\\\";]*?` in the first two `import_regexes` |
+| An `import` or `export` split over several lines is found by its closing line, `} from '…'`; one with a comment before that bracket on the line, or with `{ b } from '…'` on a line of its own, is not seen | One name per line, `} from '…'` alone on the last, as formatters write it |
 | An alias, a `package.json` `imports` entry or a workspace package that is not in `aliases` counts as external and is not checked | Add each to `aliases` in the same change as to `tsconfig.json` or `package.json` |
 | `import type` counts like any import, so types alone can close a cycle | Move the shared type to `domain/` |
 | A barrel file above the blocks (`services/index.ts`) hides which block is used | None above `api/`: such a file belongs to no kind, and mode `cover` reports it |

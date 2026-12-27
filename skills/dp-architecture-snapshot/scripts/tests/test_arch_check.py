@@ -2180,6 +2180,35 @@ class ShippedProfileTests(unittest.TestCase):
                     msg=err,
                 )
 
+    def test_a_typescript_import_split_over_lines_resolves_and_ordinary_lines_do_not(self) -> None:
+        source = "'@/features/alpha/api/alpha'"
+        seen = {
+            "import": f"import {{\n  a,\n  b, // it's b\n}} from {source};\n",
+            "import_type": f"import type {{\n  A,\n}} from {source};\n",
+            "default_and_names": f"import alpha, {{\n  a,\n}} from {source};\n",
+            "last_name_on_the_closing_line": f"import {{ a,\n  b as c }} from {source};\n",
+            "export": f"export {{\n  a,\n  b,\n}} from {source};\n",
+            "one_line_import": f"import {{ a }} from {source};\n",
+            "one_line_export": f"export * from {source};\n",
+        }
+        unseen = {
+            "string": f"const text = \"}} from {source}\";\n",
+            "comment": f"// }} from {source}\n/**\n * }} from {source}\n */\n",
+            "object_literal": f"const query = {{\n  range: {{ size: 1 }}, from: {source},\n}};\n",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config_path = self._project(root, "typescript", core_pure=False)
+            write(root / "code/src/features/alpha/api/alpha.ts", "export const a = 1;\n")
+            for name, text in {**seen, **unseen}.items():
+                write(root / f"code/src/core/{name}.ts", text)
+            rc, data, err = run_cli(config_path, "deps")
+            self.assertEqual(
+                (rc, sorted((v["rule"], v["file"]) for v in data["violations"])),
+                (1, sorted(("direction", f"src/core/{name}.ts") for name in seen)),
+                msg=err,
+            )
+
     def test_a_pure_kind_forbids_the_impure_import_and_allows_the_pure_one(self) -> None:
         for name, case in self.LANGUAGES.items():
             with self.subTest(language=name), tempfile.TemporaryDirectory() as tmp:
