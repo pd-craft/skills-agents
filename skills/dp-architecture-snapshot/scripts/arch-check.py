@@ -151,9 +151,11 @@ class Violation:
     rule: str
     file: str
     detail: str
+    # Stands for detail in the key when detail holds a measured or host-bound value: the same finding keeps its key
+    key_detail: str | None = None
 
     def key(self) -> str:
-        return f"{self.mode}|{self.rule}|{self.file}|{self.detail}"
+        return f"{self.mode}|{self.rule}|{self.file}|{self.detail if self.key_detail is None else self.key_detail}"
 
     def format(self) -> str:
         return f"[{self.mode}:{self.rule}] {self.file}: {self.detail}"
@@ -775,6 +777,7 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
                             rule="size-cap",
                             file=rel,
                             detail=f"size {size} B exceeds cap {cap_bytes} B",
+                            key_detail=f"exceeds cap {cap_bytes} B",
                         )
                     )
 
@@ -841,6 +844,7 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
                 rule="overlapping-cards",
                 file=f"{c1} <-> {c2}",
                 detail=f"overlap on {len(sample_files)} file(s), e.g. {sample_files[0]}",
+                key_detail="overlap",
             )
         )
 
@@ -855,6 +859,7 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
                     rule="unknown-profile",
                     file=name,
                     detail=f"profile dir not found: {profiles_dir / name}",
+                    key_detail="profile dir not found",
                 )
             )
     taken = {Path(rel).name for rel in docs_files if match_any_glob(rel, card_globs)}

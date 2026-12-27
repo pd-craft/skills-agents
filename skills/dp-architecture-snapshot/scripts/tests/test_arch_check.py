@@ -688,6 +688,29 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(rc_c, 1)
         self.assertEqual([(v["mode"], v["rule"]) for v in data_c["violations"]], [("baseline", "fixed")])
 
+    def test_known_card_findings_stay_known_when_their_measured_values_change(self) -> None:
+        self._enable_baseline()
+        cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
+        cfg["profiles"] = ["nope"]
+        write(self.config_path, json.dumps(cfg))
+        digest = self.docs / "docs/architecture/digest.md"
+        write(digest, "x" * 200)  # over its cap of 128 B
+        write(self.docs / "docs/architecture/cards/ui-extra.md", "---\npaths:\n  - \"ui/src/**/home/**\"\n---\n# Overlap\n")
+        rc0, out0, err0 = run_cli(self.config_path, "baseline", as_json=False, extra=("--profiles-dir", str(self.root / "host-a")))
+        self.assertEqual(rc0, 0, msg=err0)
+        self.assertEqual(out0.splitlines(), ["baseline: 3 key(s) (3 added, 0 removed)"])
+
+        # Same three findings: a smaller file still over its cap, one more overlapping file, another install dir
+        write(digest, "x" * 150)
+        write(self.code / "ui/src/commonMain/kotlin/com/example/ui/home/Another.kt", "package com.example.ui.home\nclass Another\n")
+        rc, data, _ = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(self.root / "host-b")))
+        self.assertEqual((rc, data["violations"], data["suppressed"]), (0, [], 3))
+
+        # The cap is met: that key is reported as fixed
+        write(digest, "short\n")
+        rc2, data2, _ = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(self.root / "host-b")))
+        self.assertEqual((rc2, [(v["rule"], v["file"]) for v in data2["violations"]]), (1, [("fixed", "docs/architecture/digest.md")]))
+
     # --- stamp and status ---------------------------------------------------
 
     def _git_commit_code(self, message: str) -> str:
