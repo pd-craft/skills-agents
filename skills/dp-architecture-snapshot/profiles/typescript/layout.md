@@ -64,7 +64,7 @@ const player: Player = createPlayer(tunables.player, clock);                    
 | `.js`, `.jsx`, `.vue` and `.svelte` files are not listed | Own code in the extensions of `language.json` |
 
 ## Language server
-From the tools' own docs, package data and source; `unverified`: not run, since the server is not installed on the writing host.
+`unverified`: from the tools' own docs, package data and source, not run.
 - `typescript-language-server`, which drives the `tsserver` of a TypeScript up to 6; the package `typescript` 7 has none. `unverified`
 - Install: `npm install -g typescript-language-server typescript@6`. `npm prefix -g` must name a user dir first; else `npm config set prefix ~/.local`. Never with root rights. `unverified`
 - typescript-eslint also needs a TypeScript below 6.1. A project that compiles with 7 keeps 6 beside it, as the package `@typescript/typescript6`. `unverified`
