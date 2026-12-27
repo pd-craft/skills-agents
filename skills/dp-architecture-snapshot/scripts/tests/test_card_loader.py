@@ -270,7 +270,7 @@ class CardLoaderTests(unittest.TestCase):
         def seen(session: str, agent: str | None) -> bool:
             return self._hook(self._read(session, self.code / JNI, agent=agent)) is None
 
-        agents = [("sess-a", None), ("sess-a", "sub-1"), ("sess-b", None)]
+        agents = [("sess-a", None), ("sess-a", "sub-1"), ("sess-a2", None)]
         self.assertEqual([seen(*a) for a in agents], [False, False, False])
         self._hook({"hook_event_name": "PreCompact", "session_id": "sess-a", "agent_id": "sub-1"})
         self.assertEqual([seen(*a) for a in agents], [True, False, True])
@@ -401,7 +401,16 @@ class CardLoaderTests(unittest.TestCase):
         self.assertIsNone(
             self._hook(self._read("sess-nocfg", self.code / REDUCE), args=["--config", str(empty / "missing.json"), *state_args])
         )
+        self.assertIsNone(self._hook(self._session_start(), args=["--config", str(empty / "missing.json"), *state_args]))
+        # A config with no cards section: a project that only uses the check script
+        no_cards = empty / "no-cards.json"
+        _write(no_cards, json.dumps({"config_version": 1, "repos": {"code": "../code"}, "kinds": []}))
+        self.assertIsNone(self._hook(self._read("sess-nocfg", self.code / REDUCE), args=["--config", str(no_cards), *state_args]))
         self.assertFalse(self.state_dir.exists())
+
+    def test_ids_with_path_characters_stay_inside_the_state_dir(self) -> None:
+        self.assertIsNotNone(self._hook(self._read("../s/1", self.code / MIXER, agent="a/../b")))
+        self.assertEqual([p.name for p in self.state_dir.iterdir()], [".._s_1__a_.._b.txt"])
 
     def test_state_dir_precedence_option_env_plugin_data_home(self) -> None:
         option_dir = self.tmp / "opt"
@@ -530,9 +539,15 @@ class CardLoaderTests(unittest.TestCase):
         self._hook(self._read("sess-logenv", self.code / MIXER), args=args, env=env)
         self.assertEqual(self._log_records()[0]["injected"], [card_id("engine.md")])
 
-    def test_config_comes_from_env_then_project_dir_then_payload_cwd(self) -> None:
+    def test_config_comes_from_option_then_env_then_project_dir_then_payload_cwd(self) -> None:
         state_args = ["--state-dir", str(self.state_dir)]
         expected = [card_id("kotlin.md"), card_id("state.md")]
+        via_option = self._hook(
+            self._read("sess-cfg-opt", self.code / REDUCE),
+            args=["--config", str(self.config), *state_args],
+            env={"DP_ARCHITECTURE_SNAPSHOT_CONFIG": str(self.tmp / "missing.json")},
+        )
+        self.assertEqual(_card_ids(via_option), expected)
         via_env = self._hook(
             self._read("sess-cfg-env", self.code / REDUCE),
             args=state_args,
@@ -667,6 +682,13 @@ class CardLoaderTests(unittest.TestCase):
         self._write_kotlin(STATE_API, "com.example.app.services.state.api", "android.util.Log")
         line = self._session_line(self._hook(self._session_start()))
         self.assertEqual(line, SNAPSHOT_LINE.format(deps=1) + " Known findings still to fix: 1.")
+
+    def test_session_start_checks_the_profile_cards_of_the_given_profiles_dir(self) -> None:
+        self._setup_snapshot()
+        self._profile_card("fixture-only", "style.md", "style", ["**/*.kt"])
+        self._set_profiles("fixture-only")
+        self.assertIsNone(self._hook(self._session_start(), args=self._profile_args()))
+        self.assertIn("cards 1,", self._session_line(self._hook(self._session_start())))  # the skill's own dir has no such profile
 
     def test_precompact_on_an_unclean_snapshot_prints_nothing_and_still_resets(self) -> None:
         self._setup_snapshot()
