@@ -58,13 +58,17 @@ Config format (JSON, versioned):
       "size_caps": { "docs/architecture/digest.md": 1024 },
       "watched_globs": ["docs/architecture/system.md", "docs/architecture/flows/*.md"]
     },
-    "baseline_file": null                               // optional path to JSON list of accepted violation keys (Stage 2 brownfield)
+    "baseline_file": null                               // optional path to JSON list of accepted violation keys
   }
 
+Mode `baseline` (not in `all`) writes baseline_file from the findings of deps, cover and cards: it creates the
+file when missing, else drops the keys that no longer occur; `--accept` also records new findings. A check mode
+fails on a baseline key of its own mode that no finding has any more (`baseline:fixed`).
+
 Exit codes:
-  0  clean (or a report: `stale`, `map`)
-  1  violations found (`deps`, `cover`, `cards`)
-  2  usage, config, or unsupported config_version error
+  0  clean (or a report: `stale`, `map`); `baseline` when it left nothing out
+  1  violations found (`deps`, `cover`, `cards`, `baseline:fixed`); `baseline` when it left findings out
+  2  usage, config, or unsupported config_version error; `baseline` without baseline_file
 """
 
 from __future__ import annotations
@@ -949,19 +953,61 @@ def run_stale(config: dict[str, Any], repos: dict[str, Path]) -> list[dict[str, 
 
 
 # ---------------------------------------------------------------------------
+# Mode: baseline (writes baseline_file; not part of `all`)
+# ---------------------------------------------------------------------------
+
+def run_baseline(
+    config: dict[str, Any],
+    config_path: Path,
+    violations: list[Violation],
+    accept: bool,
+) -> int:
+    path = (config_path.parent / config["baseline_file"]).resolve()
+    current = {v.key() for v in violations}
+    creating = not path.exists()
+    old = set() if creating else load_baseline(config, config_path)
+    new = current - old
+    added = new if (accept or creating) else set()
+    left_out = sorted(new - added)
+    written = sorted((old & current) | added)
+    removed = old - current
+
+    # Same directory as the target: os.replace is atomic only within one filesystem.
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        tmp.write_text(json.dumps(written, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+    for key in left_out:
+        print(f"not accepted: {key}")
+    print(f"baseline: {len(written)} key(s) ({len(added)} added, {len(removed)} removed)")
+    return 1 if left_out else 0
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Topology-agnostic architecture boundary and card checker.")
     parser.add_argument("--config", required=True, help="Path to architecture check JSON config.")
-    parser.add_argument("mode", choices=["deps", "cover", "cards", "stale", "map", "all"], help="Check mode to run.")
+    parser.add_argument("mode", choices=["deps", "cover", "cards", "stale", "map", "all", "baseline"], help="Check mode to run.")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON.")
+    parser.add_argument("--accept", action="store_true", help="With mode baseline: also record the new findings.")
     args = parser.parse_args(argv)
 
     config_path = Path(args.config).resolve()
     config, repos = load_config(config_path)
     kinds = parse_kinds(config.get("kinds", []))
+    if args.mode == "baseline":
+        if not config.get("baseline_file"):
+            print("error: mode baseline needs baseline_file in the config", file=sys.stderr)
+            return 2
+        files = discover_files(config, repos, kinds)
+        violations = run_cover(files) + run_deps(config, files, kinds) + run_cards(config, repos)
+        return run_baseline(config, config_path, violations, args.accept)
     baseline = load_baseline(config, config_path)
 
     modes = ["deps", "cover", "cards", "stale"] if args.mode == "all" else [args.mode]
@@ -996,6 +1042,19 @@ def main(argv: list[str] | None = None) -> int:
     # Filter baseline (Stage 2 brownfield support; empty set when baseline_file is null)
     active_violations = [v for v in violations if v.key() not in baseline]
     suppressed = len(violations) - len(active_violations)
+    # An accepted key of a mode run here that no finding has any more fails the check: the baseline only shrinks.
+    current_keys = {v.key() for v in violations}
+    for key in sorted(baseline - current_keys):
+        parts = key.split("|", 3)
+        if parts[0] in modes:
+            active_violations.append(
+                Violation(
+                    mode="baseline",
+                    rule="fixed",
+                    file=parts[2] if len(parts) > 2 else key,
+                    detail=f"accepted finding no longer occurs; rewrite the baseline (mode `baseline`): {key}",
+                )
+            )
 
     if args.as_json:
         payload = {

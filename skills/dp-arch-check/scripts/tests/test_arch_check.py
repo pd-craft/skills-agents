@@ -14,8 +14,8 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parent.parent / "arch-check.py"
 
 
-def run_cli(config: Path, mode: str, as_json: bool = True) -> tuple[int, dict | str, str]:
-    cmd = [sys.executable, str(SCRIPT), "--config", str(config), mode]
+def run_cli(config: Path, mode: str, as_json: bool = True, extra: tuple[str, ...] = ()) -> tuple[int, dict | str, str]:
+    cmd = [sys.executable, str(SCRIPT), "--config", str(config), mode, *extra]
     if as_json:
         cmd.append("--json")
     proc = subprocess.run(cmd, capture_output=True, text=True)
@@ -449,6 +449,128 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "ui/theme  kinds=ui_foundation  files=1  api=no  -> -",
             "uncovered: 1",
         ])
+
+    # Two accepted findings of different modes: an uncovered file (cover) and a card matching no file (cards)
+    ORPHAN_FILE = "core/src/commonMain/kotlin/com/example/orphan/Orphan.kt"
+    ORPHAN_KEY = f"cover|uncovered-file|{ORPHAN_FILE}|source file (kotlin) matches no configured block kind"
+    GHOST_KEY = "cards|empty-card|docs/architecture/cards/ghost.md|paths ['does/not/exist/**'] match no files in repo 'code'"
+    SECOND_FILE = "core/src/commonMain/kotlin/com/example/orphan/Second.kt"
+    SECOND_KEY = f"cover|uncovered-file|{SECOND_FILE}|source file (kotlin) matches no configured block kind"
+
+    def _enable_baseline(self) -> Path:
+        cfg = self._base_config()
+        cfg["baseline_file"] = "baseline.json"
+        write(self.config_path, json.dumps(cfg))
+        return self.docs / "docs/architecture/baseline.json"
+
+    def _add_findings(self) -> None:
+        write(self.code / self.ORPHAN_FILE, "package com.example.orphan\nclass Orphan\n")
+        write(self.docs / "docs/architecture/cards/ghost.md", "---\npaths:\n  - \"does/not/exist/**\"\n---\n# Ghost\n")
+
+    def test_baseline_mode_creates_file_and_check_passes_with_suppressed_count(self) -> None:
+        baseline = self._enable_baseline()
+        self._add_findings()
+        rc, out, err = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual(rc, 0, msg=err)
+        self.assertEqual(out.splitlines(), ["baseline: 2 key(s) (2 added, 0 removed)"])
+        self.assertEqual(
+            baseline.read_text(encoding="utf-8"),
+            json.dumps(sorted([self.ORPHAN_KEY, self.GHOST_KEY]), indent=2) + "\n",
+        )
+        rc2, data, _ = run_cli(self.config_path, "all")
+        self.assertEqual(rc2, 0)
+        self.assertEqual(data["violations"], [])
+        self.assertEqual(data["suppressed"], 2)
+
+    def test_finding_added_after_baseline_fails_and_is_the_only_one_reported(self) -> None:
+        self._enable_baseline()
+        self._add_findings()
+        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual(rc0, 0)
+        write(self.code / self.SECOND_FILE, "package com.example.orphan\nclass Second\n")
+        rc, data, _ = run_cli(self.config_path, "all")
+        self.assertEqual(rc, 1)
+        self.assertEqual([v["key"] for v in data["violations"]], [self.SECOND_KEY])
+        self.assertEqual(data["suppressed"], 2)
+
+    def test_fixed_finding_fails_until_baseline_shrinks_the_file(self) -> None:
+        baseline = self._enable_baseline()
+        self._add_findings()
+        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual(rc0, 0)
+        (self.code / self.ORPHAN_FILE).unlink()
+
+        rc, data, _ = run_cli(self.config_path, "all")
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(data["violations"]), 1)
+        fixed = data["violations"][0]
+        self.assertEqual((fixed["mode"], fixed["rule"], fixed["file"]), ("baseline", "fixed", self.ORPHAN_FILE))
+        self.assertEqual(
+            fixed["detail"],
+            f"accepted finding no longer occurs; rewrite the baseline (mode `baseline`): {self.ORPHAN_KEY}",
+        )
+        self.assertEqual(data["suppressed"], 1)
+
+        rc_b, out, _ = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual(rc_b, 0)
+        self.assertEqual(out.splitlines(), ["baseline: 1 key(s) (0 added, 1 removed)"])
+        self.assertEqual(json.loads(baseline.read_text(encoding="utf-8")), [self.GHOST_KEY])
+
+        rc2, data2, _ = run_cli(self.config_path, "all")
+        self.assertEqual(rc2, 0)
+        self.assertEqual(data2["violations"], [])
+        self.assertEqual(data2["suppressed"], 1)
+
+    def test_baseline_on_existing_file_leaves_new_finding_out_until_accept(self) -> None:
+        baseline = self._enable_baseline()
+        write(self.code / self.ORPHAN_FILE, "package com.example.orphan\nclass Orphan\n")
+        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual(rc0, 0)
+        write(self.code / self.SECOND_FILE, "package com.example.orphan\nclass Second\n")
+
+        rc, out, _ = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual(rc, 1)
+        self.assertEqual(
+            out.splitlines(),
+            [f"not accepted: {self.SECOND_KEY}", "baseline: 1 key(s) (0 added, 0 removed)"],
+        )
+        self.assertEqual(json.loads(baseline.read_text(encoding="utf-8")), [self.ORPHAN_KEY])
+
+        rc2, out2, _ = run_cli(self.config_path, "baseline", as_json=False, extra=("--accept",))
+        self.assertEqual(rc2, 0)
+        self.assertEqual(out2.splitlines(), ["baseline: 2 key(s) (1 added, 0 removed)"])
+        self.assertEqual(
+            json.loads(baseline.read_text(encoding="utf-8")),
+            sorted([self.ORPHAN_KEY, self.SECOND_KEY]),
+        )
+
+    def test_baseline_mode_without_baseline_file_exits_two(self) -> None:
+        baseline = self.docs / "docs/architecture/baseline.json"
+        for variant in ("null", "absent"):
+            with self.subTest(variant=variant):
+                cfg = self._base_config()  # baseline_file is null here
+                if variant == "absent":
+                    del cfg["baseline_file"]
+                write(self.config_path, json.dumps(cfg))
+                rc, _, err = run_cli(self.config_path, "baseline", as_json=False)
+                self.assertEqual(rc, 2)
+                self.assertIn("baseline_file", err)
+                self.assertFalse(baseline.exists())
+
+    def test_one_mode_does_not_report_another_modes_key_as_fixed(self) -> None:
+        self._enable_baseline()
+        self._add_findings()
+        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual(rc0, 0)
+        (self.code / self.ORPHAN_FILE).unlink()  # the cover key no longer occurs
+
+        rc, data, _ = run_cli(self.config_path, "deps")
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["violations"], [])
+
+        rc_c, data_c, _ = run_cli(self.config_path, "cover")
+        self.assertEqual(rc_c, 1)
+        self.assertEqual([(v["mode"], v["rule"]) for v in data_c["violations"]], [("baseline", "fixed")])
 
 
 if __name__ == "__main__":
