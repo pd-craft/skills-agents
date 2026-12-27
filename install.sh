@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Sets this host up for the dp-* skills and the architecture check. Writes only under
-# the user's home (and CLAUDE_CONFIG_DIR); never deletes or overwrites; a second run changes nothing.
+# Sets this host up for the dp-* skills, the shared slash commands and the architecture check.
+# Writes only under the user's home (and CLAUDE_CONFIG_DIR); never deletes or overwrites; a second run changes nothing.
 set -eu
 unset CDPATH  # with it, cd may enter another dir of the same name
 
 # Named values
 SKILLS_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
 SKILL_PREFIX="dp-"
+COMMANDS_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/commands"
+# paths under commands/ of this repo that every project of the host gets; a dir entry links the whole dir, a file entry links one file
+COMMAND_LINKS="consider dp/md-optimizer.md dp/md-check.md"
 CHECK_SRC_REL="plugins/dp-architecture-snapshot/bin/arch-check.py"
 MARKETPLACE_REL=".claude-plugin/marketplace.json"
 BIN_DIR="$HOME/.local/bin"
@@ -87,6 +90,24 @@ for dir in "$REPO/skills/$SKILL_PREFIX"*/; do
   [ -d "$dir" ] || continue
   name=$(basename "$dir")
   link_item "${dir%/}" "$SKILLS_DIR/$name" "skill $name"
+done
+
+# word split on purpose: the names hold no spaces or glob characters
+# shellcheck disable=SC2086
+for entry in $COMMAND_LINKS; do
+  src="$REPO/commands/$entry"
+  link="$COMMANDS_DIR/$entry"
+  parent=${link%/*}
+  if [ ! -e "$src" ]; then
+    report differs "command $entry: not in the repo"
+  elif [ -L "$parent" ] && [ ! "$link" -ef "$src" ]; then
+    # a link through a dir that is a link would write into another dir
+    report differs "command $entry: its parent $parent is a link, not touched"
+  elif ! mkdir -p "$parent"; then
+    report differs "command $entry: cannot create its dir $parent"
+  else
+    link_item "$src" "$link" "command $entry"
+  fi
 done
 
 link_item "$REPO/$CHECK_SRC_REL" "$CHECK_LINK" "script ${CHECK_LINK##*/}"

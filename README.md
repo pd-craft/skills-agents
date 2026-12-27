@@ -1,7 +1,7 @@
 # skills-agents
 
-Shared Claude Code skills, slash commands, subagents and plugins. The `dp-*` skills and the
-`dp-architecture-snapshot` plugin are the ones a host installs; the rest is reference text.
+Shared Claude Code skills, slash commands, subagents and plugins. The `dp-*` skills, the commands
+listed in `COMMAND_LINKS` and the `dp-architecture-snapshot` plugin are the ones a host installs; the rest is reference text.
 
 ## What this repo holds
 
@@ -9,7 +9,7 @@ Shared Claude Code skills, slash commands, subagents and plugins. The `dp-*` ski
 |---|---|---|
 | `skills/` | Skill dirs. `dp-*` dirs are the shared skills. | `dp-*` dirs only |
 | `plugins/` | Claude Code plugins, one dir each, with `.claude-plugin/plugin.json`. | the check script only |
-| `commands/` | Slash command files, grouped in dirs (`claude/`, `consider/`, `dp/`, `research/`). | no |
+| `commands/` | Slash command files, grouped in dirs (`claude/`, `consider/`, `dp/`, `research/`). | the `COMMAND_LINKS` entries only |
 | `agents/` | Subagent definition files. | no |
 | `artifacts/` | Rule texts and init files (`agent-rules/`, `python-init-files/`). | no |
 | `.claude-plugin/` | `marketplace.json`: lists the plugins, marketplace name `dp-skills`. | no |
@@ -42,11 +42,12 @@ Run from the repo root:
 ./install.sh
 ```
 
-It does three things:
+It does four things:
 
 1. Links every `skills/dp-*` dir into `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/`.
-2. Links `~/.local/bin/arch-check.py` to `plugins/dp-architecture-snapshot/bin/arch-check.py`.
-3. Registers this repo as a marketplace (`claude plugin marketplace add`), when `claude` is on PATH and its name `dp-skills` is not registered yet. Claude Code keeps the entry in its user settings.
+2. Links the commands listed in `COMMAND_LINKS` (a named value at the top of `install.sh`; today `consider/`, `dp/md-optimizer.md` and `dp/md-check.md`) into `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/commands/`, so every project of the host gets them.
+3. Links `~/.local/bin/arch-check.py` to `plugins/dp-architecture-snapshot/bin/arch-check.py`.
+4. Registers this repo as a marketplace (`claude plugin marketplace add`), when `claude` is on PATH and its name `dp-skills` is not registered yet. Claude Code keeps the entry in its user settings.
 
 Each run prints one line per item (`ok`, `linked`, `registered`, `differs`, `skipped`), then a
 summary. It never deletes or overwrites: a clash is `differs`, also when `dp-skills` is registered
@@ -92,6 +93,13 @@ cards and no status line. Check `claude plugin marketplace list` first.
 4. This README: add a row to the skills table.
 
 Only `dp-*` dirs are linked by `install.sh`.
+
+### Add a command to every project of a host
+
+1. Create `commands/<group>/<name>.md` with the front matter that the other commands have.
+2. Add `<group>/<name>.md` to `COMMAND_LINKS` in `install.sh`, then run `./install.sh`: expect `linked: command <group>/<name>.md`.
+3. Test: `bash tests/test_install.sh`.
+4. A command that should run only when typed sets `disable-model-invocation: true` in its front matter, because the descriptions of the other commands are loaded into every session.
 
 ### Add a language profile to the architecture plugin
 

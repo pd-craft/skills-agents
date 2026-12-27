@@ -88,11 +88,20 @@ snapshot() { find "$1" -exec ls -ldi {} + | sort; }  # every entry with inode, t
 
 adds() { grep -c '^plugin marketplace add' "$1.stub/log" || true; }  # adds <home>: number of add calls
 
-check_links() {  # check_links <home> <label> [<claude config dir>]: every dp-* skill and the check script
-  local home=$1 label=$2 config=${3:-$1/.claude} dir name
+fresh_linked() {  # fresh_linked: the links a fresh home gets: every dp-* skill, the check script, the 3 command links
+  local n=1 dir
+  for dir in "$REPO"/skills/dp-*/; do n=$((n + 1)); done
+  echo $((n + 3))
+}
+
+check_links() {  # check_links <home> <label> [<claude config dir>]: every dp-* skill, the command links and the check script
+  local home=$1 label=$2 config=${3:-$1/.claude} dir name entry
   for dir in "$REPO"/skills/dp-*/; do
     name=$(basename "$dir")
     check "$label skill $name is an absolute link to the repo" [ "$(readlink "$config/skills/$name")" = "${dir%/}" ]
+  done
+  for entry in consider dp/md-optimizer.md dp/md-check.md; do
+    check "$label command $entry is an absolute link to the repo" [ "$(readlink "$config/commands/$entry")" = "$REPO/commands/$entry" ]
   done
   check "$label arch-check.py is an absolute link to the plugin's bin" \
     [ "$(readlink "$home/.local/bin/arch-check.py")" = "$CHECK_SRC" ]
@@ -103,6 +112,7 @@ HOME_A=$(new_home a)
 run_install "$HOME_A" "$(with_stub "$HOME_A")"
 check "(a) first run exits 0" [ "$RC" -eq 0 ]
 check_links "$HOME_A" "(a)"
+check "(a) the summary counts the links as linked" has_line "^summary: 0 ok, $(fresh_linked) linked, 1 registered, 0 differs, 0 skipped\$"
 check "(a) marketplace add called once" [ "$(adds "$HOME_A")" -eq 1 ]
 check "(a) marketplace add called with the repo dir" grep -qxF "plugin marketplace add $REPO" "$HOME_A.stub/log"
 
@@ -115,6 +125,9 @@ before=$(snapshot "$HOME_A")
 run_install "$HOME_A" "$(with_stub "$HOME_A")"
 check "(c) second run exits 0" [ "$RC" -eq 0 ]
 check "(c) every line is ok" only_ok_lines
+for entry in consider dp/md-optimizer.md dp/md-check.md; do
+  check "(c) command $entry is ok" has_line "^ok: command $entry\$"
+done
 check "(c) second run changes no file" [ "$before" = "$(snapshot "$HOME_A")" ]
 check "(c) marketplace add not called again" [ "$(adds "$HOME_A")" -eq 1 ]
 
@@ -203,5 +216,28 @@ run_install "$HOME_J" "$(with_stub "$HOME_J")"
 check "(j) a copy outside the repo exits 1" [ "$RC" -eq 1 ]
 check "(j) nothing was written" [ "$before" = "$(snapshot "$HOME_J")" ]
 check "(j) claude was never called" [ ! -s "$HOME_J.stub/log" ]
+
+echo "--- (k) a regular file in the way of a command link"
+INSTALL="$REPO/install.sh"
+HOME_K=$(new_home k)
+mkdir -p "$HOME_K/.claude/commands"
+printf 'mine\n' >"$HOME_K/.claude/commands/consider"
+run_install "$HOME_K" "$(with_stub "$HOME_K")"
+check "(k) run exits 1" [ "$RC" -eq 1 ]
+check "(k) the file is reported as differs" has_line '^differs: command consider: a real file'
+check "(k) the file keeps its content" [ "$(cat "$HOME_K/.claude/commands/consider")" = mine ]
+check "(k) the other command links are still made" has_line '^linked: command dp/md-check.md'
+
+echo "--- (l) the dp dir of the commands is a link to another dir"
+HOME_L=$(new_home l)
+mkdir -p "$HOME_L/.claude/commands" "$TMP/other-dp"
+ln -s "$TMP/other-dp" "$HOME_L/.claude/commands/dp"
+run_install "$HOME_L" "$(with_stub "$HOME_L")"
+check "(l) run exits 1" [ "$RC" -eq 1 ]
+check "(l) md-optimizer is reported as differs, its parent being a link" has_line '^differs: command dp/md-optimizer.md: .*is a link'
+check "(l) md-check is reported the same way" has_line '^differs: command dp/md-check.md: .*is a link'
+check "(l) nothing is created in the other dir" [ -z "$(ls -A "$TMP/other-dp")" ]
+check "(l) the dp link still points where it did" [ "$(readlink "$HOME_L/.claude/commands/dp")" = "$TMP/other-dp" ]
+check "(l) consider is still linked" [ "$(readlink "$HOME_L/.claude/commands/consider")" = "$REPO/commands/consider" ]
 
 echo "all install checks passed"
