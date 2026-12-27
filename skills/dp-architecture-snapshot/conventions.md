@@ -43,6 +43,9 @@ A project's own rule or recorded exception wins over a rule here. The bracket af
 
 ## 5. Code
 1. **Functional core.** Logic is pure functions over immutable data; every changing input is a parameter, time and random values too. Side effects live only in the kinds made for them. [structure check: pure kind, text gate; compiler or linter]
+   - Side effects sit only at the two ends of a flow: where input enters (the boundary) and where output leaves (rendering, an IO port). Between the ends there are values only.
+   - Pure code takes values, never a service, and returns values: the result, a text key, the description of an effect. An end performs it.
+   - What pure code needs from outside is read at an end and passed in as a value. A service is handed on only where the value cannot be read ahead: as an explicit parameter down to the end that uses it, never a global, a singleton or a locator.
 2. **One-way data flow.** Event, pure transition, new state, then views and effects. Views and effects never change state; an effect's result comes back as a new event. An app with state keeps it in a store; a request–response service has the same shape per request and needs no store; code without state or effects needs only rule 1.
 3. **No null or undefined in own code, own data types first.** [compiler or linter, or the text gate]
    - Own data types, state and API signatures hold no nullable type.
@@ -51,8 +54,9 @@ A project's own rule or recorded exception wins over a rule here. The bracket af
    - A nullable value from a platform or library is converted where it enters.
    - A UI component may mirror its framework's optional slot or callback parameter.
 4. **Testable at the boundary.** [structure check: required file]
-   - Pure code is tested by input and output, with no fake.
-   - A port has a hand-written fake, and the port's contract tests run against both the fake and the real implementation.
+   - Pure code is tested by input and output, with nothing replaced.
+   - A test replaces only a block's API or a port at an end, by a fake or a mocking library, one way per project. A test that must replace anything else shows a side effect in the wrong place: move it to an end.
+   - A fake that tests share passes the port's contract tests, as the real implementation does.
    - Integration is tested only at the composition root or in a rig.
 
 ## 6. Across all blocks
@@ -66,9 +70,10 @@ A project's own rule or recorded exception wins over a rule here. The bracket af
    - A block never reads that place. It states the shape of the config it needs as a type in its API; the wiring hands the values over, from the central code, the central state or a file, and the block cannot tell which.
    - A tunable is read at wiring or passed as a parameter, never fetched per event on a hot path.
    - A value used across languages or by the build is generated from one source.
-4. **Measuring is part of the design.**
+4. **Measuring and tracing are part of the design.**
    - The project's map holds the budget of each flow that has one.
    - Trace and measure points sit at boundaries (event in, state transition, effect start and end, port call), never inside pure code, and cost nothing on a hot path when off.
+   - Each end records the values that cross it, so a defect is placed in one layer: a wrong value in, the caller; a right value in and a wrong value out, this pure code, reproduced by a test with the recorded input; a right value out and a wrong effect, the end.
    - A plan step that touches a flow with a budget names its measurement before code.
 
 ## 7. Gates
