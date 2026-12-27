@@ -27,7 +27,7 @@ tests/                                 only what `code-rules.md` rule 4 asks for
 ```
 - A C interface for another language is its own API dir with a C header; its `impl/` turns null pointers and codes into the types of the blocks behind it. Its header needs raw pointers: give it an exemption with `allow_patterns` and that reason.
 
-Values for the kinds of `templates/arch-check.json` (`state_*` and `effect_*`: as `service_*`, with the dir `state` or `effects`), and `app` for the composition root:
+Values for the kinds of `templates/arch-check.json` (`state_*` and `effect_*`: as `service_*`, with the dir `state` or `effects`; `state_api` is `pure` and holds the state type, the events and the transition), and `app` for the composition root:
 ```json
 [
   {"name": "domain", "globs": ["{src,tests}/domain/**"],

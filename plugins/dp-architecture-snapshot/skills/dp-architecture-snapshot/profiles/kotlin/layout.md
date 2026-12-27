@@ -28,7 +28,7 @@ src/test/kotlin/<root path>/           only what `code-rules.md` rule 4 asks for
 - Multiplatform: the same tree under `src/commonMain/kotlin` and `src/commonTest/kotlin`; a platform's implementation goes to `services/<name>/impl/` of its source set (`src/androidMain/kotlin`, …).
 - Several Gradle modules: the same tree in each. A fake that another module's tests need goes to `src/testFixtures/kotlin` (Gradle plugin `java-test-fixtures`) or to a test-support module.
 
-Values for the kinds of `templates/arch-check.json` (`state_*` and `effect_*`: as `service_*`, with the dir `state` or `effects`), and `app` for the composition root:
+Values for the kinds of `templates/arch-check.json` (`state_*` and `effect_*`: as `service_*`, with the dir `state` or `effects`; `state_api` is `pure` and holds the state type, the events and the transition), and `app` for the composition root:
 ```json
 [
   {"name": "domain", "globs": ["**/src/*/kotlin/<root path>/domain/**"],
@@ -43,6 +43,7 @@ Values for the kinds of `templates/arch-check.json` (`state_*` and `effect_*`: a
 ```
 - A fake or a mock set-up lives in `api/fake/` of the API it replaces, so the API kind's text rules would hit it: add the exemption `{"glob": "**/src/*{test,Test}*/**", "reason": "test code", "allow_patterns": true}`.
 - Add the project's own IO libraries (HTTP client, database, a logger other than SLF4J) to `impure_imports`.
+- A store shows its state as a `StateFlow` in its state implementation. `kotlinx.coroutines` is an impure import, so a state API file that must show one takes `{"glob": "<that file>", "reason": "…", "allow_impure": true}`: `allow_impure` is a flag for the glob's files, not an import pattern.
 
 ## Patterns a project adds per kind
 The language entry reaches only pure, API or all kinds. Each kind that renders (screens, components, notifications) gets this as its `forbidden_patterns`:

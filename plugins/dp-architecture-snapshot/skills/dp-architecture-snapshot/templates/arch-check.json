@@ -28,6 +28,7 @@
       "block_regex": "^(?P<block>state/[^/]+)/api/",
       "has_api_dir": true,
       "is_api": true,
+      "pure": true,
       "may_import_kinds": ["domain"]
     },
     {

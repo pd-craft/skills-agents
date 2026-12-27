@@ -10,12 +10,12 @@ Read when planning, when placing something a plan did not, and at review; a code
 ## 1. Structure
 1. A source file belongs to exactly one block, and the block's parent dir names its kind. [structure check: coverage]
 2. A block has one concern, and so does a type: one sentence without "and" says what it is for.
-3. State, rendering, IO and pure logic live in different kinds. [structure check: pure kind, import direction]
+3. Holding state, rendering, IO and pure logic live in different kinds. [structure check: pure kind, import direction]
 4. A block with state or side effects, effects blocks too, has an API and is used only through it, even when only the composition root uses it. A block of pure logic needs no interface: its typed public functions are its API. [structure check: API boundary, coverage]
 5. An API imports nothing from its block's implementation. [structure check: API boundary]
 6. Imports point only where the project's kind table allows, and form no cycle. [structure check: import direction, cycles]
 7. Only the composition root and rigs import or build an implementation; all other code receives it as a parameter. [structure check: wiring]
-8. An API's signatures hold only its own types and types of pure logic. The app-wide state type is the state API's own: never in pure logic, nor in the API of a service or an effect. [structure check: import direction]
+8. An API's signatures hold only its own types and types of pure logic. The state API holds the app-wide state type, the events and the transition, and is pure; its implementation holds the state; the type is never in pure logic or a service or effect API. [structure check: import direction, pure kind]
 9. A service does not import the state kind. An effect's implementation may: it turns state changes into calls and results into events. Logic worth reusing sits in a service or in pure logic. [structure check: import direction]
 10. An API is complete in types before its implementation starts: operations, inputs, results, failures as named cases. The plan step carries it. A later change starts at the API too.
 11. An API states what a signature cannot show, one line each and only where it matters: thread, call order, who owns or frees what, what a failure leaves behind.
@@ -27,7 +27,7 @@ Read when planning, when placing something a plan did not, and at review; a code
 | It… | Goes to the kind for |
 |---|---|
 | computes a result from its inputs alone | pure logic |
-| holds state that other blocks read or change | state, behind an API: one owner per piece of state, with its transition |
+| holds state that other blocks read or change | state: a pure API with its type, events and transition; its implementation holds it, one owner per piece of state |
 | reads or writes a file, network, database, device, clock, random source or the platform | IO, behind a port |
 | starts a side effect because an event or a state change happened | effects, behind an API |
 | turns values into what the user sees | rendering |

@@ -26,7 +26,7 @@ test/                                  only what `code-rules.md` rule 4 asks for
   services/<name>/impl/<name>.test.ts        the real one, through its API
 ```
 
-Values for the kinds of `templates/arch-check.json` (`state_*` and `effect_*`: as `service_*`, with the dir `state` or `effects`), and `app` for the composition root:
+Values for the kinds of `templates/arch-check.json` (`state_*` and `effect_*`: as `service_*`, with the dir `state` or `effects`; `state_api` is `pure` and holds the state type, the events and the transition), and `app` for the composition root:
 ```json
 [
   {"name": "domain", "globs": ["{src,test}/domain/**"],

@@ -2733,10 +2733,12 @@ class ShippedTemplateTests(unittest.TestCase):
             filled = filled.replace(placeholder, value)
         return filled
 
-    def _findings(self, mode: str, files: dict[str, str]) -> list[tuple[str, str]]:
+    def _findings(self, mode: str, files: dict[str, str], impure_imports: list[str] | None = None) -> list[tuple[str, str]]:
         """(rule, file) of each finding of `mode` for `files` (path -> imported path, or "") under the shipped kinds."""
         config = json.loads(self._filled())
         config["languages"]["text"]["import_regexes"] = ["^import (\\S+)$"]
+        if impure_imports is not None:
+            config["languages"]["text"]["impure_imports"] = impure_imports
         write(self.root / "arch-check.json", json.dumps(config))
         write(self.root / "known.json", "[]\n")
         for path, target in files.items():
@@ -2780,6 +2782,14 @@ class ShippedTemplateTests(unittest.TestCase):
                 (self.root / f"{block}/api/{api}.txt").unlink()
                 files = {path: target for path, target in self.BLOCKS.items() if not path.startswith(f"{block}/api/")}
                 self.assertEqual(self._findings("cover", files), [("block-without-required-file", block)])
+
+    def test_an_impure_import_is_a_finding_in_the_state_api_and_not_in_its_implementation(self) -> None:
+        # The state API holds the state type, the events and the transition, so it is pure; its implementation holds the state
+        api = "state/app/api/read.txt"
+        self.assertEqual(self._findings("deps", {**self.BLOCKS, api: "node:fs"}, impure_imports=["^node:"]), [("impure-import", api)])
+        (self.root / api).unlink()
+        impl = "state/app/impl/read.txt"
+        self.assertEqual(self._findings("deps", {**self.BLOCKS, impl: "node:fs"}, impure_imports=["^node:"]), [])
 
     def test_shipped_config_is_valid_json_and_passes_cards_and_cover_once_filled_minimally(self) -> None:
         json.loads(self.TEMPLATE.read_text(encoding="utf-8"))
