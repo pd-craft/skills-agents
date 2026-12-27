@@ -1082,7 +1082,9 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "fixed": 0,
             "stale": 1,
             "watched": 2,
+            "line": "arch: deps 1, cover 1, cards 1, text 0, fixed 0, stale 1 of 2",
         })
+        self.assertEqual(data["line"], out.rstrip("\n"))
 
     def test_status_is_not_clean_for_a_stale_doc_alone_or_a_new_finding_alone(self) -> None:
         self._configure(["docs/architecture/system.md"])
@@ -1125,6 +1127,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "fixed": 0,
             "stale": 0,
             "watched": 1,
+            "line": "arch: clean (deps 0, cover 0, cards 0, text 0, stale 0 of 1) · 3 known",
         })
 
     def test_status_counts_a_known_key_that_no_longer_occurs_as_fixed(self) -> None:
@@ -1154,6 +1157,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "fixed": 1,
             "stale": 0,
             "watched": 1,
+            "line": "arch: deps 0, cover 0, cards 0, text 0, fixed 1, stale 0 of 1 · 1 known",
         })
 
     def test_baseline_and_stamp_print_only_json_when_asked(self) -> None:

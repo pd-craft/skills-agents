@@ -65,6 +65,8 @@ SESSION_START_EVENTS = ("SessionStart", "session-start")
 GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")
 GIT_TIMEOUT_S = 5
 STATUS_TIMEOUT_S = 10
+# format_status of arch-check.py starts its status line with this; the context line leaves it out.
+STATUS_LINE_PREFIX = "arch: "
 GLOB_META = "*?[{"
 
 
@@ -313,7 +315,7 @@ def session_start_context(config: Path, profiles_dir: Path) -> str | None:
     """The context line for a snapshot that is not clean; None when it is clean, has no config or the check fails."""
     if not config.is_file():
         return None
-    # The counts come from the check script itself, so a change of its rules reaches this line without a change here.
+    # The line is the check script's own status line: its text and counts are defined there only.
     cmd = [
         sys.executable, "-I", "-B", str(Path(_SCRIPTS_DIR, "arch-check.py")),
         "--config", str(config), "--profiles-dir", str(profiles_dir), "status", "--json",
@@ -331,19 +333,11 @@ def session_start_context(config: Path, profiles_dir: Path) -> str | None:
         status = json.loads(proc.stdout)
         if status["clean"]:
             return None
-        modes = status["modes"]
-        line = (
-            f"Architecture snapshot not clean: deps {modes['deps']['new']}, cover {modes['cover']['new']}, "
-            f"cards {modes['cards']['new']}, fixed {status['fixed']}, stale {status['stale']} of {status['watched']}. "
-            "Details: skill dp-architecture-snapshot, mode all."
-        )
-        known = sum(m["known"] for m in modes.values())
+        line = status["line"][len(STATUS_LINE_PREFIX):]
     except (ValueError, KeyError, TypeError):
         print("card-loader: arch status check failed: its output is not the status JSON", file=sys.stderr)
         return None
-    if known:
-        line += f" Known findings still to fix: {known}."
-    return line
+    return f"Architecture snapshot not clean: {line}. Details: skill dp-architecture-snapshot, mode all."
 
 
 # ---------------------------------------------------------------------------

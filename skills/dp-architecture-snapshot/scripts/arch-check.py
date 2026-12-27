@@ -1613,7 +1613,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.mode == "status":
         status = run_status(config, repos, kinds, files, baseline, profiles_dir)
         if args.as_json:
-            print(json.dumps(status, indent=2))
+            # line is the text form: a caller that shows it needs no status format of its own
+            print(json.dumps({**status, "line": format_status(status)}, indent=2))
         else:
             print(format_status(status))
         return 0

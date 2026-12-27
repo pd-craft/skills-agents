@@ -70,7 +70,7 @@ SNAPSHOT_KINDS = [
 # The known-list key of the forbidden-import finding in REDUCE (check script: mode|rule|file|detail).
 KNOWN_REDUCE = r"deps|forbidden-import|shared/src/commonMain/kotlin/com/example/app/services/state/impl/Reduce.kt|kind 'shared' forbids import 'android.os.Bundle' (matched /^android\./)"
 SNAPSHOT_LINE = (
-    "Architecture snapshot not clean: deps {deps}, cover 0, cards 0, fixed 0, stale 0 of 0. "
+    "Architecture snapshot not clean: deps {deps}, cover 0, cards 0, text 0, fixed 0, stale 0 of 0. "
     "Details: skill dp-architecture-snapshot, mode all."
 )
 
@@ -500,6 +500,7 @@ class CardLoaderTests(unittest.TestCase):
             "hangs": "import subprocess\nsubprocess.run(['/bin/sleep', '5'])\n",
             "no JSON": "print('arch: clean')\n",
             "other JSON": "print('{}')\n",
+            "JSON without line": "import json\nprint(json.dumps({'clean': False, 'modes': {}, 'fixed': 0, 'stale': 0, 'watched': 0}))\n",
         }.items():
             with self.subTest(label):
                 _write(checker, code)
@@ -777,7 +778,23 @@ class CardLoaderTests(unittest.TestCase):
         self._write_kotlin(REDUCE, "com.example.app.services.state.impl", "android.os.Bundle")
         self._write_kotlin(STATE_API, "com.example.app.services.state.api", "android.util.Log")
         line = self._session_line(self._hook(self._session_start()))
-        self.assertEqual(line, SNAPSHOT_LINE.format(deps=1) + " Known findings still to fix: 1.")
+        self.assertEqual(
+            line,
+            "Architecture snapshot not clean: deps 1, cover 0, cards 0, text 0, fixed 0, stale 0 of 0 · 1 known. "
+            "Details: skill dp-architecture-snapshot, mode all.",
+        )
+
+    def test_session_start_line_counts_a_text_finding_as_the_status_line_does(self) -> None:
+        self._setup_snapshot()
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        config["languages"]["kotlin"]["forbidden_patterns"] = [{"pattern": "FIXME_TOKEN", "message": "no FIXME"}]
+        _write(self.config, json.dumps(config, indent=2) + "\n")
+        _write(self.code / REDUCE, "package com.example.app.services.state.impl\n// FIXME_TOKEN\n")
+        self.assertEqual(
+            self._session_line(self._hook(self._session_start())),
+            "Architecture snapshot not clean: deps 0, cover 0, cards 0, text 1, fixed 0, stale 0 of 0. "
+            "Details: skill dp-architecture-snapshot, mode all.",
+        )
 
     def test_session_start_checks_the_profile_cards_of_the_given_profiles_dir(self) -> None:
         self._setup_snapshot()
