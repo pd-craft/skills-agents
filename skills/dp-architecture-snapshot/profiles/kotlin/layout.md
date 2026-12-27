@@ -39,7 +39,7 @@ Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for
   {"name": "service_impl", "globs": ["**/src/*/kotlin/<root path>/services/*/impl/**"],
    "block_regex": "/<root path>/(?P<block>services/[^/]+)/impl/",
    "required_globs": ["**/{block}/impl/*Test.kt"]},
-  {"name": "app", "globs": ["**/src/*/kotlin/<root path>/app/**"],
+  {"name": "app", "repo": "code", "language": "kotlin", "globs": ["**/src/*/kotlin/<root path>/app/**"],
    "can_wire_impl": true, "may_import_kinds": ["*"]}
 ]
 ```

@@ -1,4 +1,5 @@
 <!-- fill: copy these lines into the project's always-loaded agent instructions, replace each <…> and delete this line -->
+@<digest file, relative to this file>
 - The architecture snapshot is `<digest file>` (always loaded) with `<map file>`, the flow docs in `<flows dir>/` and the rule cards in `<cards dir>/`; its check config is `<config file>`.
 - Load skill `dp-architecture-snapshot` before planning or designing against the architecture, before a step that adds, moves or removes a file, block, kind or boundary, and before editing a snapshot doc, a rule card or the check config.
 - Before a commit, run the gate `<gate command>` (`gate-lines.md`) and commit only at exit 0.

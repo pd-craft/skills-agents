@@ -38,7 +38,7 @@ Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for
   {"name": "service_impl", "globs": ["{src,tests}/services/*/impl/**"],
    "block_regex": "^(?:src|tests)/(?P<block>services/[^/]+)/impl/",
    "required_globs": ["tests/{block}/impl/*_test.cpp"]},
-  {"name": "app", "globs": ["{src,tests}/app/**"],
+  {"name": "app", "repo": "code", "language": "cpp", "globs": ["{src,tests}/app/**"],
    "can_wire_impl": true, "may_import_kinds": ["*"]}
 ]
 ```
