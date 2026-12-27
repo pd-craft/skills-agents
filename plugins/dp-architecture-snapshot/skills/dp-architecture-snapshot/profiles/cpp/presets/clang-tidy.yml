@@ -10,7 +10,7 @@
 # Functional core and flow:
 #   cppcoreguidelines-avoid-non-const-global-variables   no mutable global
 #   cppcoreguidelines-pro-type-const-cast                const is never cast away
-# Across blocks:
+# Text and constants:
 #   cppcoreguidelines-avoid-magic-numbers                a constant has a name (its alias readability-magic-numbers stays off)
 # Layout, Traps:
 #   misc-include-cleaner                                 each file includes what it uses

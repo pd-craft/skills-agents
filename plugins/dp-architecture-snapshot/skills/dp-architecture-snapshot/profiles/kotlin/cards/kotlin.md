@@ -6,26 +6,28 @@ include: code-rules.md
 # Card: Kotlin (`**/*.kt`)
 The Kotlin form of the rules in `code-rules.md`, sent with this card; a line here adds only what the language adds. A bracket names the gate that reports a break of the line by itself; review checks every line. A plain ban is stated with the setting that holds it (`presets/`, `language.json`), not here.
 
-**Data and absence**
+**Data and absence** (code conventions)
 - Data is a `data class`, `value class` or sealed type with only `val`s; a change is a `copy()`. [linter]
 - A `List` can be a view of a `MutableList`: hand over `toList()`, and expose `List` or `StateFlow`, never the `Mutable…` type. [lint]
 - Absence is a case of a sealed interface (`Selection.None`), never `T?`. [lint]
 - A lookup that returns null (`firstOrNull()`, `map[key]`) becomes a case in the same expression, `?: Selection.None`; never `!!`. [linter]
 - An expected failure is a case of a sealed result. No `runCatching`: it also swallows coroutine cancellation. [linter]
 
-**Functional core and flow**
+**Functional core and flow** (design rules)
 - Pure code takes values (`now: Instant`, `roll: Int`): no `Clock`, `Random`, `Flow`, `Context`, logger or own service as a parameter or property; a class with effects takes those in its constructor, never from an `object`. [structure check]
 - A lambda that reads the outside (`now: () -> Instant`, `text: (Key) -> String`) is a service too.
 - The transition is a top-level `fun reduce(state: State, event: Event): State` over a sealed `Event`. `MutableStateFlow.update { }` may run its lambda twice: call only `reduce` in it.
 - A class that starts coroutines takes its dispatcher and its `CoroutineScope` as parameters; the wiring cancels the scope. [linter]
 
-**Boundary and tests**
+**Boundary and tests** (design rules)
 - An implementation is `internal`.
 - A fake is a plain class `Fake<Api>`, a mock is `mockk<Player>()`: never of an `internal` type. `mockkStatic`, `mockkObject`, `mockkConstructor` and Mockito's `mockStatic` and `mockConstruction` reach any code: rule 4 holds for them too.
 - The contract tests of a shared fake (rule 4) are an abstract class with `abstract fun create()`, and one subclass each for the fake and the real implementation; coroutines run in `runTest`.
 
-**Across blocks**
+**Text and constants** (code conventions)
 - User-visible text is a resource lookup such as `stringResource(…)`, also in content descriptions, notifications and messages made from an exception. [lint]
 - An implementation constant is a `private` top-level `val` of its user's file, `const` where its type allows. [linter]
+
+**Across blocks** (design rules)
 - A switched-off feature is a `Disabled…` object that the wiring picks; a block holds no `if (enabled)`.
 - A measure point is a wrapper by delegation, `class Traced(inner: Player) : Player by inner`, added in the wiring only when tracing is on.

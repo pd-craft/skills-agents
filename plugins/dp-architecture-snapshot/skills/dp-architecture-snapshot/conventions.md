@@ -46,7 +46,7 @@ Read when planning, when placing something a plan did not, and at review; never 
    - A runtime switch exists only for a named reason: staged release, kill switch, experiment, edition or device ability.
    - It is listed in the central config place with that reason and an end date or `permanent`.
 2. **A tunable**, a value a person may want to set or tune easily, lives in the project's one central config place, as typed code of the project's language, not a data file by default.
-   - A block states the shape of the config it needs as a type in its API; the wiring hands the values over, from the central code, the central state or a file, and the block cannot tell which.
+   - A block states the shape of the config it needs as a type in its API and cannot tell where the values come from: the central code, the central state or a file. How they reach it: `code-rules.md` rule 7.
    - A value used across languages or by the build is generated from one source.
 3. **Measuring and tracing are part of the design.**
    - A flow with a budget names it in its flow doc.
