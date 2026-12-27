@@ -14,11 +14,17 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parent.parent / "arch-check.py"
 
 
-def run_cli(config: Path, mode: str, as_json: bool = True, extra: tuple[str, ...] = ()) -> tuple[int, dict | str, str]:
+def run_cli(
+    config: Path,
+    mode: str,
+    as_json: bool = True,
+    extra: tuple[str, ...] = (),
+    cwd: Path | None = None,
+) -> tuple[int, dict | str, str]:
     cmd = [sys.executable, str(SCRIPT), "--config", str(config), mode, *extra]
     if as_json:
         cmd.append("--json")
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
     if as_json and proc.stdout.strip():
         try:
             return proc.returncode, json.loads(proc.stdout), proc.stderr
@@ -571,6 +577,211 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rc_c, data_c, _ = run_cli(self.config_path, "cover")
         self.assertEqual(rc_c, 1)
         self.assertEqual([(v["mode"], v["rule"]) for v in data_c["violations"]], [("baseline", "fixed")])
+
+    # --- stamp and status ---------------------------------------------------
+
+    def _git_commit_code(self, message: str) -> str:
+        """Commit the whole code tree (the repo is made on first use); returns its short HEAD."""
+        env = {**os.environ, "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "t@e"}
+        if not (self.code / ".git").exists():
+            subprocess.run(["git", "-C", str(self.code), "init", "-q"], check=True, env=env)
+        subprocess.run(["git", "-C", str(self.code), "add", "-A"], check=True, env=env)
+        subprocess.run(["git", "-C", str(self.code), "commit", "-q", "-m", message], check=True, env=env)
+        return subprocess.check_output(["git", "-C", str(self.code), "rev-parse", "--short", "HEAD"], text=True).strip()
+
+    def _configure(self, watched_globs: list[str], baseline: bool = False) -> None:
+        cfg = self._base_config()
+        cfg["cards"]["watched_globs"] = watched_globs
+        if baseline:
+            cfg["baseline_file"] = "baseline.json"
+        write(self.config_path, json.dumps(cfg))
+
+    def _write_watched_doc(self, rel: str, checked: str) -> None:
+        write(self.docs / rel, f"---\nchecked: {checked}\nwatch:\n  - \"native/api/**\"\n---\n# Doc\n")
+
+    def _add_deps_finding(self) -> None:
+        # services/beta imports the non-API internals of services/alpha: one api-boundary finding
+        write(
+            self.code / "core/src/commonMain/kotlin/com/example/services/beta/api/BetaApi.kt",
+            "package com.example.services.beta.api\nimport com.example.services.alpha.impl.AlphaImpl\ninterface BetaApi\n",
+        )
+
+    def test_stamp_changes_only_the_checked_line_and_the_doc_leaves_stale(self) -> None:
+        self._configure(["docs/architecture/system.md", "docs/architecture/flows/*.md"])
+        base = self._git_commit_code("base")
+        write(self.code / "native/api/native.h", "#pragma once\n#include <stdint.h>\nint version(void);\n")
+        head = self._git_commit_code("bump api")
+        self.assertNotEqual(base, head)
+        # An LF doc with plain front matter; a CRLF doc with extra keys and a comment line
+        plain = self.docs / "docs/architecture/system.md"
+        crlf = self.docs / "docs/architecture/flows/note.md"
+        plain_text = f"---\nchecked: {base}\nwatch:\n  - \"native/api/**\"\n---\n# System\n"
+        crlf_text = (
+            f"---\r\nchecked: {base}\r\nwatch:\r\n  - \"native/api/**\"\r\n"
+            "owner: docs\r\n# a comment line\r\ntags: [a, b]\r\n---\r\n# Note flow\r\n"
+        )
+        plain.write_bytes(plain_text.encode("utf-8"))
+        crlf.parent.mkdir(parents=True, exist_ok=True)
+        crlf.write_bytes(crlf_text.encode("utf-8"))
+        rc, data, _ = run_cli(self.config_path, "stale")
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            sorted(r["card"] for r in data["stale"]),
+            ["docs/architecture/flows/note.md", "docs/architecture/system.md"],
+        )
+
+        rc2, out, err = run_cli(
+            self.config_path,
+            "stamp",
+            as_json=False,
+            extra=("docs/architecture/system.md", "docs/architecture/flows/note.md"),
+            cwd=self.docs,
+        )
+        self.assertEqual(rc2, 0, msg=err)
+        self.assertEqual(out.splitlines(), [
+            f"stamped docs/architecture/system.md: {base} -> {head}",
+            f"stamped docs/architecture/flows/note.md: {base} -> {head}",
+        ])
+        self.assertEqual(
+            plain.read_bytes(),
+            plain_text.replace(f"checked: {base}\n", f"checked: {head}\n").encode("utf-8"),
+        )
+        self.assertEqual(
+            crlf.read_bytes(),
+            crlf_text.replace(f"checked: {base}\r\n", f"checked: {head}\r\n").encode("utf-8"),
+        )
+
+        rc3, data3, _ = run_cli(self.config_path, "stale")
+        self.assertEqual((rc3, data3["stale"]), (0, []))
+
+    def test_stamp_with_an_invalid_doc_exits_two_and_writes_neither(self) -> None:
+        self._configure(["docs/architecture/system.md"])
+        base = self._git_commit_code("base")
+        system = self.docs / "docs/architecture/system.md"
+        write(system, f"---\nchecked: {base}\nwatch:\n  - \"native/api/**\"\n---\n# System\n")
+        write(self.code / "native/api/native.h", "changed\n")
+        self._git_commit_code("bump api")
+        before = system.read_bytes()
+        listing = sorted(os.listdir(system.parent))
+        # The valid doc comes first: it must not be written before the invalid one is found
+        rc, out, err = run_cli(
+            self.config_path,
+            "stamp",
+            as_json=False,
+            extra=("docs/architecture/system.md", "docs/architecture/digest.md"),
+            cwd=self.docs,
+        )
+        self.assertEqual((rc, out), (2, ""))
+        self.assertIn("digest.md", err)
+        self.assertEqual(system.read_bytes(), before)
+        self.assertEqual(sorted(os.listdir(system.parent)), listing)
+
+    def test_stamp_whose_git_call_fails_exits_two_and_writes_nothing(self) -> None:
+        self._configure(["docs/architecture/system.md"])
+        system = self.docs / "docs/architecture/system.md"
+        # `repo:` names the docs repo, which is no git repo: git rev-parse fails
+        write(system, "---\nchecked: abc1234\nrepo: docs\nwatch:\n  - \"native/api/**\"\n---\n# System\n")
+        before = system.read_bytes()
+        rc, out, err = run_cli(
+            self.config_path,
+            "stamp",
+            as_json=False,
+            extra=("docs/architecture/system.md",),
+            cwd=self.docs,
+        )
+        self.assertEqual((rc, out), (2, ""))
+        self.assertIn("git rev-parse failed", err)
+        self.assertEqual(system.read_bytes(), before)
+
+    def test_stamp_without_a_doc_or_with_another_mode_exits_two(self) -> None:
+        rc, out, err = run_cli(self.config_path, "stamp", as_json=False)
+        self.assertEqual((rc, out), (2, ""))
+        self.assertIn("doc", err)
+        rc2, _, err2 = run_cli(self.config_path, "deps", as_json=False, extra=("docs/architecture/system.md",))
+        self.assertEqual(rc2, 2)
+        self.assertIn("stamp", err2)
+
+    def test_status_prints_one_line_and_its_json_gives_the_same_counts(self) -> None:
+        self._configure(["docs/architecture/system.md", "docs/architecture/flows/*.md"])
+        self._add_findings()  # one uncovered file (cover) and one empty card (cards)
+        self._add_deps_finding()
+        base = self._git_commit_code("base")
+        write(self.code / "native/api/native.h", "#pragma once\n#include <stdint.h>\nint version(void);\n")
+        head = self._git_commit_code("bump api")
+        self._write_watched_doc("docs/architecture/system.md", base)  # stale
+        self._write_watched_doc("docs/architecture/flows/note.md", head)  # up to date
+
+        rc, out, err = run_cli(self.config_path, "status", as_json=False)
+        self.assertEqual((rc, out.splitlines()), (0, ["arch: deps 1, cover 1, cards 1, fixed 0, stale 1 of 2"]), msg=err)
+        rc2, data, _ = run_cli(self.config_path, "status")
+        self.assertEqual(rc2, 0)
+        self.assertEqual(data, {
+            "clean": False,
+            "modes": {
+                "deps": {"new": 1, "accepted": 0},
+                "cover": {"new": 1, "accepted": 0},
+                "cards": {"new": 1, "accepted": 0},
+            },
+            "fixed": 0,
+            "stale": 1,
+            "watched": 2,
+        })
+
+    def test_status_of_a_tree_with_everything_accepted_is_clean_with_the_accepted_count(self) -> None:
+        self._configure(["docs/architecture/system.md"], baseline=True)
+        self._add_findings()
+        self._add_deps_finding()
+        base = self._git_commit_code("base")
+        self._write_watched_doc("docs/architecture/system.md", base)
+        rc0, _, err0 = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual(rc0, 0, msg=err0)
+
+        rc, out, err = run_cli(self.config_path, "status", as_json=False)
+        self.assertEqual(
+            (rc, out.splitlines()),
+            (0, ["arch: clean (deps 0, cover 0, cards 0, stale 0 of 1) · 3 accepted"]),
+            msg=err,
+        )
+        _, data, _ = run_cli(self.config_path, "status")
+        self.assertEqual(data, {
+            "clean": True,
+            "modes": {
+                "deps": {"new": 0, "accepted": 1},
+                "cover": {"new": 0, "accepted": 1},
+                "cards": {"new": 0, "accepted": 1},
+            },
+            "fixed": 0,
+            "stale": 0,
+            "watched": 1,
+        })
+
+    def test_status_counts_an_accepted_key_that_no_longer_occurs_as_fixed(self) -> None:
+        self._configure(["docs/architecture/system.md"], baseline=True)
+        self._add_findings()
+        base = self._git_commit_code("base")
+        self._write_watched_doc("docs/architecture/system.md", base)
+        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual(rc0, 0)
+        (self.code / self.ORPHAN_FILE).unlink()  # the accepted cover key no longer occurs
+
+        rc, out, err = run_cli(self.config_path, "status", as_json=False)
+        self.assertEqual(
+            (rc, out.splitlines()),
+            (0, ["arch: deps 0, cover 0, cards 0, fixed 1, stale 0 of 1 · 1 accepted"]),
+            msg=err,
+        )
+        _, data, _ = run_cli(self.config_path, "status")
+        self.assertEqual(data, {
+            "clean": False,
+            "modes": {
+                "deps": {"new": 0, "accepted": 0},
+                "cover": {"new": 0, "accepted": 0},
+                "cards": {"new": 0, "accepted": 1},
+            },
+            "fixed": 1,
+            "stale": 0,
+            "watched": 1,
+        })
 
 
 if __name__ == "__main__":

@@ -64,11 +64,14 @@ Config format (JSON, versioned):
 Mode `baseline` (not in `all`) writes baseline_file from the findings of deps, cover and cards: it creates the
 file when missing, else drops the keys that no longer occur; `--accept` also records new findings. A check mode
 fails on a baseline key of its own mode that no finding has any more (`baseline:fixed`).
+Mode `stamp <doc>...` (not in `all`) sets `checked:` of the named watched docs to the short HEAD of their target repo
+and changes no other line. Mode `status` (not in `all`) prints the snapshot's state on one line (`--json`: the counts).
 
 Exit codes:
-  0  clean (or a report: `stale`, `map`); `baseline` when it left nothing out
+  0  clean (or a report: `stale`, `map`, `status`); `baseline` when it left nothing out; `stamp` when it stamped every doc
   1  violations found (`deps`, `cover`, `cards`, `baseline:fixed`); `baseline` when it left findings out
-  2  usage, config, or unsupported config_version error; `baseline` without baseline_file
+  2  usage, config, or unsupported config_version error; `baseline` without baseline_file; `stamp` with no doc,
+     an invalid doc or a failing git call
 """
 
 from __future__ import annotations
@@ -77,6 +80,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -900,31 +904,51 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path]) -> list[Violation]
 
 
 # ---------------------------------------------------------------------------
-# Mode: stale (report only, always exit 0)
+# Watched docs (shared by modes stale, stamp and status)
 # ---------------------------------------------------------------------------
 
-def run_stale(config: dict[str, Any], repos: dict[str, Path]) -> list[dict[str, Any]]:
+def _watched_front_matter(docs_repo: Path, rel: str, watched_globs: list[re.Pattern[str]]) -> dict[str, Any] | None:
+    """Front matter of a watched doc (path matches cards.watched_globs, has checked and watch), else None."""
+    if not match_any_glob(rel, watched_globs):
+        return None
+    fm = parse_frontmatter((docs_repo / rel).read_text(encoding="utf-8", errors="replace"))
+    if not fm.get("checked") or not fm.get("watch"):
+        return None
+    return fm
+
+
+def watched_docs(config: dict[str, Any], repos: dict[str, Path]) -> list[tuple[str, dict[str, Any]]]:
+    """(repo-relative path, front matter) of each watched doc of the docs repo, in path order."""
     ccfg = config.get("cards", {})
     if not ccfg:
         return []
     docs_repo = repos[ccfg["repo"]]
-    default_code_repo_alias = ccfg["code_repo"]
     watched_globs = [compile_glob(g) for g in ccfg.get("watched_globs", [])]
-    docs_files = _list_repo_files(docs_repo, [])
+    found: list[tuple[str, dict[str, Any]]] = []
+    for rel in _list_repo_files(docs_repo, []):
+        fm = _watched_front_matter(docs_repo, rel, watched_globs)
+        if fm is not None:
+            found.append((rel, fm))
+    return found
 
+
+def doc_target_repo(fm: dict[str, Any], config: dict[str, Any], repos: dict[str, Path]) -> Path:
+    """Repo that a watched doc's checked commit belongs to: its `repo:` alias, else cards.code_repo."""
+    return repos[fm.get("repo", config["cards"]["code_repo"])]
+
+
+# ---------------------------------------------------------------------------
+# Mode: stale (report only, always exit 0)
+# ---------------------------------------------------------------------------
+
+def run_stale(config: dict[str, Any], repos: dict[str, Path]) -> list[dict[str, Any]]:
     reports: list[dict[str, Any]] = []
-    for rel in docs_files:
-        if not match_any_glob(rel, watched_globs):
-            continue
-        fm = parse_frontmatter((docs_repo / rel).read_text(encoding="utf-8", errors="replace"))
-        checked = fm.get("checked")
-        watch = fm.get("watch")
-        if not checked or not watch:
-            continue
+    for rel, fm in watched_docs(config, repos):
+        checked = fm["checked"]
+        watch = fm["watch"]
         if isinstance(watch, str):
             watch = [watch]
-        target_alias = fm.get("repo", default_code_repo_alias)
-        target_repo = repos[target_alias]
+        target_repo = doc_target_repo(fm, config, repos)
         proc = subprocess.run(
             ["git", "-C", str(target_repo), "diff", "--name-only", f"{checked}..HEAD"],
             capture_output=True,
@@ -987,20 +1011,222 @@ def run_baseline(
 
 
 # ---------------------------------------------------------------------------
+# Findings of the check modes (shared by the check modes and status)
+# ---------------------------------------------------------------------------
+
+def run_checks(
+    config: dict[str, Any],
+    repos: dict[str, Path],
+    kinds: list[KindSpec],
+    files: list[SourceFile],
+    baseline: set[str],
+    modes: list[str],
+) -> tuple[list[Violation], list[Violation]]:
+    """Findings of the check modes in `modes`, split by the baseline into (active, suppressed).
+
+    Active also holds a baseline:fixed finding for each accepted key of these modes that no finding has any more.
+    """
+    violations: list[Violation] = []
+    if "cover" in modes:
+        violations.extend(run_cover(files))
+    if "deps" in modes:
+        violations.extend(run_deps(config, files, kinds))
+    if "cards" in modes:
+        violations.extend(run_cards(config, repos))
+
+    # Filter baseline (Stage 2 brownfield support; empty set when baseline_file is null)
+    active = [v for v in violations if v.key() not in baseline]
+    suppressed = [v for v in violations if v.key() in baseline]
+    # An accepted key of a mode run here that no finding has any more fails the check: the baseline only shrinks.
+    current_keys = {v.key() for v in violations}
+    for key in sorted(baseline - current_keys):
+        parts = key.split("|", 3)
+        if parts[0] in modes:
+            active.append(
+                Violation(
+                    mode="baseline",
+                    rule="fixed",
+                    file=parts[2] if len(parts) > 2 else key,
+                    detail=f"accepted finding no longer occurs; rewrite the baseline (mode `baseline`): {key}",
+                )
+            )
+    return active, suppressed
+
+
+# ---------------------------------------------------------------------------
+# Mode: stamp (sets checked: of watched docs; writes files; not part of `all`)
+# ---------------------------------------------------------------------------
+
+def _checked_line_index(lines: list[str]) -> int:
+    """Index of the front matter line that parse_frontmatter reads as `checked` (the last one wins); -1 if none."""
+    index = -1
+    for i in range(1, len(lines)):
+        stripped = lines[i].strip()
+        if stripped == "---":
+            break
+        if re.match(r"checked\s*:", stripped):
+            index = i
+    return index
+
+
+def _with_checked(line: str, value: str) -> str:
+    """The line with its value replaced; its line ending stays."""
+    body = line.splitlines()[0]
+    head = re.match(r"\s*checked\s*:\s*", body)
+    return body[:head.end()] + value + line[len(body):]
+
+
+@dataclass
+class StampPlan:
+    rel: str
+    path: Path
+    old: str
+    new: str
+    before: str
+    after: str
+
+
+def run_stamp(config: dict[str, Any], repos: dict[str, Path], docs: list[str]) -> int:
+    ccfg = config.get("cards", {})
+    if not ccfg:
+        print("error: mode stamp needs a cards section in the config", file=sys.stderr)
+        return 2
+    docs_repo = repos[ccfg["repo"]]
+    watched_globs = [compile_glob(g) for g in ccfg.get("watched_globs", [])]
+
+    # Every doc is validated before the first write: one bad doc leaves all files as they are.
+    plans: list[StampPlan] = []
+    errors: list[str] = []
+    for arg in docs:
+        path = Path(arg).resolve()
+        try:
+            rel = path.relative_to(docs_repo).as_posix()
+        except ValueError:
+            errors.append(f"error: {arg}: not inside the docs repo {docs_repo}")
+            continue
+        fm = _watched_front_matter(docs_repo, rel, watched_globs) if path.is_file() else None
+        if fm is None:
+            errors.append(f"error: {rel}: not a watched doc (path in cards.watched_globs, with checked: and watch:)")
+            continue
+        try:
+            target_repo = doc_target_repo(fm, config, repos)
+        except (KeyError, TypeError):
+            errors.append(f"error: {rel}: `repo:` names no configured repo")
+            continue
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(target_repo), "rev-parse", "--short", "HEAD"],
+                capture_output=True,
+                text=True,
+            )
+        except OSError as exc:
+            errors.append(f"error: {rel}: git rev-parse failed in {target_repo}: {exc}")
+            continue
+        if proc.returncode != 0:
+            errors.append(f"error: {rel}: git rev-parse failed in {target_repo}: {proc.stderr.strip()}")
+            continue
+        new = proc.stdout.strip()
+        try:
+            before = path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as exc:
+            errors.append(f"error: {rel}: not UTF-8: {exc}")
+            continue
+        lines = before.splitlines(keepends=True)
+        index = _checked_line_index(lines)
+        if index < 0:
+            errors.append(f"error: {rel}: no checked: line in the front matter")
+            continue
+        lines[index] = _with_checked(lines[index], new)
+        plans.append(StampPlan(rel, path, str(fm["checked"]), new, before, "".join(lines)))
+
+    if errors:
+        for message in errors:
+            print(message, file=sys.stderr)
+        return 2
+    for plan in plans:
+        if plan.after != plan.before:
+            # Same directory as the target: os.replace is atomic only within one filesystem.
+            tmp = plan.path.with_name(f".{plan.path.name}.tmp")
+            try:
+                tmp.write_bytes(plan.after.encode("utf-8"))
+                shutil.copymode(plan.path, tmp)
+                os.replace(tmp, plan.path)
+            finally:
+                tmp.unlink(missing_ok=True)
+        print(f"stamped {plan.rel}: {plan.old} -> {plan.new}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Mode: status (one line on the snapshot's state, always exit 0; not part of `all`)
+# ---------------------------------------------------------------------------
+
+STATUS_MODES = ["deps", "cover", "cards"]
+
+
+def run_status(
+    config: dict[str, Any],
+    repos: dict[str, Path],
+    kinds: list[KindSpec],
+    files: list[SourceFile],
+    baseline: set[str],
+) -> dict[str, Any]:
+    active, suppressed = run_checks(config, repos, kinds, files, baseline, STATUS_MODES)
+    modes = {
+        m: {
+            "new": sum(1 for v in active if v.mode == m),
+            "accepted": sum(1 for v in suppressed if v.mode == m),
+        }
+        for m in STATUS_MODES
+    }
+    fixed = sum(1 for v in active if v.mode == "baseline")
+    stale = sum(1 for r in run_stale(config, repos) if r["status"] in ("stale", "error"))
+    watched = len(watched_docs(config, repos))
+    clean = fixed == 0 and stale == 0 and not any(m["new"] for m in modes.values())
+    return {"clean": clean, "modes": modes, "fixed": fixed, "stale": stale, "watched": watched}
+
+
+def format_status(status: dict[str, Any]) -> str:
+    modes = status["modes"]
+    stale, watched = status["stale"], status["watched"]
+    if status["clean"]:
+        line = f"arch: clean (deps 0, cover 0, cards 0, stale {stale} of {watched})"
+    else:
+        line = (
+            f"arch: deps {modes['deps']['new']}, cover {modes['cover']['new']}, cards {modes['cards']['new']}, "
+            f"fixed {status['fixed']}, stale {stale} of {watched}"
+        )
+    accepted = sum(m["accepted"] for m in modes.values())
+    if accepted:
+        line += f" · {accepted} accepted"
+    return line
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Topology-agnostic architecture boundary and card checker.")
     parser.add_argument("--config", required=True, help="Path to architecture check JSON config.")
-    parser.add_argument("mode", choices=["deps", "cover", "cards", "stale", "map", "all", "baseline"], help="Check mode to run.")
+    parser.add_argument("mode", choices=["deps", "cover", "cards", "stale", "map", "all", "baseline", "stamp", "status"], help="Check mode to run.")
+    parser.add_argument("docs", nargs="*", metavar="doc", help="With mode stamp: the watched docs to stamp (paths against the working directory).")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON.")
     parser.add_argument("--accept", action="store_true", help="With mode baseline: also record the new findings.")
     args = parser.parse_args(argv)
 
+    if args.mode == "stamp" and not args.docs:
+        print("error: mode stamp needs at least one doc", file=sys.stderr)
+        return 2
+    if args.docs and args.mode != "stamp":
+        print(f"error: doc paths are only for mode stamp, not {args.mode}", file=sys.stderr)
+        return 2
+
     config_path = Path(args.config).resolve()
     config, repos = load_config(config_path)
     kinds = parse_kinds(config.get("kinds", []))
+    if args.mode == "stamp":
+        return run_stamp(config, repos, args.docs)
     if args.mode == "baseline":
         if not config.get("baseline_file"):
             print("error: mode baseline needs baseline_file in the config", file=sys.stderr)
@@ -1011,7 +1237,7 @@ def main(argv: list[str] | None = None) -> int:
     baseline = load_baseline(config, config_path)
 
     modes = ["deps", "cover", "cards", "stale"] if args.mode == "all" else [args.mode]
-    need_files = any(m in ("deps", "cover", "map") for m in modes)
+    need_files = any(m in ("deps", "cover", "map", "status") for m in modes)
     files = discover_files(config, repos, kinds) if need_files else []
 
     if args.mode == "map":
@@ -1027,34 +1253,17 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"uncovered: {report['uncovered']}")
         return 0
 
-    violations: list[Violation] = []
-    stale_reports: list[dict[str, Any]] = []
+    if args.mode == "status":
+        status = run_status(config, repos, kinds, files, baseline)
+        if args.as_json:
+            print(json.dumps(status, indent=2))
+        else:
+            print(format_status(status))
+        return 0
 
-    if "cover" in modes:
-        violations.extend(run_cover(files))
-    if "deps" in modes:
-        violations.extend(run_deps(config, files, kinds))
-    if "cards" in modes:
-        violations.extend(run_cards(config, repos))
-    if "stale" in modes:
-        stale_reports = run_stale(config, repos)
-
-    # Filter baseline (Stage 2 brownfield support; empty set when baseline_file is null)
-    active_violations = [v for v in violations if v.key() not in baseline]
-    suppressed = len(violations) - len(active_violations)
-    # An accepted key of a mode run here that no finding has any more fails the check: the baseline only shrinks.
-    current_keys = {v.key() for v in violations}
-    for key in sorted(baseline - current_keys):
-        parts = key.split("|", 3)
-        if parts[0] in modes:
-            active_violations.append(
-                Violation(
-                    mode="baseline",
-                    rule="fixed",
-                    file=parts[2] if len(parts) > 2 else key,
-                    detail=f"accepted finding no longer occurs; rewrite the baseline (mode `baseline`): {key}",
-                )
-            )
+    stale_reports = run_stale(config, repos) if "stale" in modes else []
+    active_violations, suppressed_violations = run_checks(config, repos, kinds, files, baseline, modes)
+    suppressed = len(suppressed_violations)
 
     if args.as_json:
         payload = {
