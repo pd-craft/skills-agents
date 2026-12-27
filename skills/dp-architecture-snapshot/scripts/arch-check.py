@@ -106,6 +106,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import posixpath
@@ -115,6 +116,7 @@ import subprocess
 import sys
 import tempfile
 from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
@@ -353,6 +355,11 @@ def load_baseline(config: dict[str, Any], config_path: Path) -> set[str]:
         sys.exit(2)
 
 
+def dir_globs(exclude_globs: Iterable[str]) -> list[re.Pattern[str]]:
+    """Patterns of the dirs whose whole content the exclude globs name (`<dir>/**`): a walk need not enter them."""
+    return [compile_glob(g[:-len("/**")]) for g in exclude_globs if g.endswith("/**")]
+
+
 def discover_files(
     config: dict[str, Any],
     repos: dict[str, Path],
@@ -376,6 +383,7 @@ def discover_files(
         lang_meta[lname] = {
             "extensions": set(lcfg.get("extensions", [])),
             "excludes": [compile_glob(g) for g in lcfg.get("exclude_globs", [])],
+            "exclude_dirs": dir_globs(lcfg.get("exclude_globs", [])),
             "pkg_re": re.compile(lcfg["package_regex"], re.M) if lcfg.get("package_regex") else None,
             "imp_res": [re.compile(r, re.M) for r in lcfg.get("import_regexes", [])],
         }
@@ -389,11 +397,15 @@ def discover_files(
     for repo_alias, active_langs in repo_langs.items():
         repo_root = require_repo(repos, repo_alias)
         for dirpath, dirnames, filenames in os.walk(repo_root):
-            # Prune hidden git dir and common build dirs early when excluded
-            dirnames[:] = sorted(d for d in dirnames if d != ".git")
+            prefix = _rel_prefix(dirpath, repo_root)
+            # Prune the git dir and each dir that every language of the repo excludes
+            dirnames[:] = sorted(
+                d for d in dirnames
+                if d != ".git" and not all(match_any_glob(prefix + d, lang_meta[lname]["exclude_dirs"]) for lname in active_langs)
+            )
             for fname in sorted(filenames):
                 abs_p = Path(dirpath) / fname
-                rel = abs_p.relative_to(repo_root).as_posix()
+                rel = prefix + fname
                 ext = abs_p.suffix
                 matched_lang: str | None = None
                 for lname in sorted(active_langs):
@@ -503,16 +515,13 @@ def run_required_files(
     present = sorted({(sf.block, sf.kind.name) for sf in files if sf.kind is not None and sf.kind.name in required_kinds})
     if not present:
         return []
-    excludes = [compile_glob(g) for lcfg in config.get("languages", {}).values() for g in lcfg.get("exclude_globs", [])]
-    repo_files: dict[str, list[str]] = {}
+    excludes = all_exclude_globs(config)
     violations: list[Violation] = []
     for block, kind_name in present:
         kind = required_kinds[kind_name]
         for template in sorted(set(kind.required_globs)):
-            if kind.repo not in repo_files:
-                repo_files[kind.repo] = _list_repo_files(require_repo(repos, kind.repo), excludes)
             pattern = _block_pattern(template, block)
-            if not any(pattern.match(rel) for rel in repo_files[kind.repo]):
+            if not any(pattern.match(rel) for rel in _list_repo_files(require_repo(repos, kind.repo), excludes)):
                 violations.append(
                     Violation(
                         mode="cover",
@@ -965,15 +974,27 @@ def run_blocks(
 # Mode: cards
 # ---------------------------------------------------------------------------
 
-def _list_repo_files(repo_root: Path, exclude_globs: list[re.Pattern[str]]) -> list[str]:
+def all_exclude_globs(config: dict[str, Any]) -> tuple[str, ...]:
+    """The exclude_globs of every language: cards and required files must not be met by build output."""
+    return tuple(g for lcfg in config.get("languages", {}).values() for g in lcfg.get("exclude_globs", []))
+
+
+def _rel_prefix(dirpath: str, repo_root: Path) -> str:
+    """What a walked dir's file names need in front to be repo-relative paths: empty at the root."""
+    rel = os.path.relpath(dirpath, repo_root).replace(os.sep, "/")
+    return "" if rel == "." else f"{rel}/"
+
+
+@functools.lru_cache(maxsize=None)  # cards, required files and watched docs ask for the same lists in one run
+def _list_repo_files(repo_root: Path, exclude_globs: tuple[str, ...]) -> tuple[str, ...]:
+    excludes = [compile_glob(g) for g in exclude_globs]
+    exclude_dirs = dir_globs(exclude_globs)
     out: list[str] = []
     for dirpath, dirnames, filenames in os.walk(repo_root):
-        dirnames[:] = sorted(d for d in dirnames if d != ".git")
-        for fname in sorted(filenames):
-            rel = (Path(dirpath) / fname).relative_to(repo_root).as_posix()
-            if not match_any_glob(rel, exclude_globs):
-                out.append(rel)
-    return out
+        prefix = _rel_prefix(dirpath, repo_root)
+        dirnames[:] = sorted(d for d in dirnames if d != ".git" and not match_any_glob(prefix + d, exclude_dirs))
+        out.extend(prefix + fname for fname in sorted(filenames) if not match_any_glob(prefix + fname, excludes))
+    return tuple(out)
 
 
 def _over_hook_limit(card_id: str, text: str) -> Violation | None:
@@ -999,13 +1020,8 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
     docs_repo = require_repo(repos, ccfg.get("repo"))
     code_repo = require_repo(repos, ccfg.get("code_repo"))
 
-    # Collect language exclude globs so cards don't match build output
-    all_excludes: list[re.Pattern[str]] = []
-    for lcfg in config.get("languages", {}).values():
-        all_excludes.extend(compile_glob(g) for g in lcfg.get("exclude_globs", []))
-
-    code_files = _list_repo_files(code_repo, all_excludes)
-    docs_files = _list_repo_files(docs_repo, [])
+    code_files = _list_repo_files(code_repo, all_exclude_globs(config))
+    docs_files = _list_repo_files(docs_repo, ())
 
     # 1. Size caps
     for glob_pat, cap_bytes in ccfg.get("size_caps", {}).items():
@@ -1153,7 +1169,7 @@ def watched_docs(config: dict[str, Any], repos: dict[str, Path]) -> list[tuple[s
     docs_repo = require_repo(repos, ccfg.get("repo"))
     watched_globs = [compile_glob(g) for g in ccfg.get("watched_globs", [])]
     found: list[tuple[str, dict[str, Any]]] = []
-    for rel in _list_repo_files(docs_repo, []):
+    for rel in _list_repo_files(docs_repo, ()):
         fm = _watched_front_matter(docs_repo, rel, watched_globs)
         if fm is not None:
             found.append((rel, fm))

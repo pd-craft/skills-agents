@@ -475,6 +475,17 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rc_deps, data_deps, _ = run_cli(self.config_path, "deps")
         self.assertEqual(rc_deps, 0, msg=f"unexpected deps failure on uncovered package: {data_deps}")
 
+    def test_a_dir_that_one_language_excludes_is_still_walked_for_the_other(self) -> None:
+        cfg = self._base_config()
+        cfg["languages"]["kotlin"]["exclude_globs"].append("**/gen/**")
+        write(self.config_path, json.dumps(cfg))
+        write(self.code / "tools/gen/deep/Made.kt", "package com.example.made\n")
+        write(self.code / "tools/gen/deep/made.h", "#pragma once\n")
+        write(self.code / "tools/build/made.h", "#pragma once\n")  # every language excludes build
+        rc, data, err = run_cli(self.config_path, "cover")
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual([v["file"] for v in data["violations"]], ["tools/gen/deep/made.h"])
+
     def test_cards_overlap_empty_size_cap_and_dangling_symlink(self) -> None:
         # Overlapping card with ui.md
         write(
