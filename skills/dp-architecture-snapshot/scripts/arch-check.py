@@ -15,6 +15,7 @@ Config format (JSON, versioned):
         "root_package": "com.example.app",              // optional prefix filter
         "import_regexes": ["^import\\s+([\\w.*]+)"],    // group 1 = raw import/include
         "impure_imports": ["^java\\.io\\."],            // regexes matched like forbidden_imports; forbidden in the files of a pure kind (deps rule impure-import)
+        "forbidden_patterns": [{"pattern": "<regex>", "message": "<text>", "in": "pure"}],  // as a kind's, for the language's covered files of pure kinds ("pure"), of is_api kinds ("api") or of all ("all", the default); mode text
         "include_roots": ["native"],                    // for include resolver
         "aliases": {"@/": "src/"},                      // for path resolver: import prefix -> dir relative to repo root; the longest matching prefix wins
         "index_names": ["index"],                       // for path resolver: dir import tries <dir>/<name> + each extension
@@ -37,6 +38,7 @@ Config format (JSON, versioned):
         "can_wire_impl": false,                         // true allows importing non-api targets of has_api_dir blocks and lifts api-imports-impl
         "forbidden_imports": ["^<jni\\.h>$"],           // regexes matched against raw import/include strings
         "pure": false,                                  // true: the language's impure_imports are forbidden in this kind's files (deps rule impure-import)
+        "forbidden_patterns": [{"pattern": "<regex>", "message": "<text>"}],  // regexes searched in each source line of this kind's files; a match is a forbidden-pattern finding (mode text)
         "forbidden_blocks": ["^services/audio$"],       // regexes matched against target block names
         "file_rules": [                                 // optional per-file restrictions within a kind
           {
@@ -53,6 +55,7 @@ Config format (JSON, versioned):
         "reason": "test rig wires the impl",                // required, non-empty: why the exception is intended
         "can_wire_impl": true,
         "allow_impure": true,                           // the matched files get no impure-import finding
+        "allow_patterns": true,                         // the matched files get no forbidden-pattern finding (mode text)
         "may_import_kinds": ["service_impl"]            // added to the kind's own list
       }
     ],
@@ -72,9 +75,11 @@ Config format (JSON, versioned):
 Front matter of the docs repo's files: a card has `paths:` (globs in the code repo); a watched doc has `checked:`
 (a commit), `watch:` (globs in its target repo) and optionally `repo:` (that repo's alias, default cards.code_repo).
 
-Modes `deps`, `cover` and `cards` check, `stale` reports watched docs whose `watch:` files changed since `checked:`,
-`blocks` reports the blocks found in the code; `all` runs deps, cover, cards and stale. `--json` works with every mode.
-Mode `baseline` (not in `all`) writes baseline_file from the findings of deps, cover and cards: it creates the
+Modes `deps`, `cover`, `cards` and `text` check, `stale` reports watched docs whose `watch:` files changed since `checked:`,
+`blocks` reports the blocks found in the code; `all` runs deps, cover, cards, text and stale. `--json` works with every mode.
+Mode `text` reads each covered file that has an applicable forbidden pattern and reports each matching line once per
+(pattern, stripped line text): the finding carries no line number, so its known key holds while lines move.
+Mode `baseline` (not in `all`) writes baseline_file from the findings of deps, cover, cards and text: it creates the
 file when missing, else drops the keys that no longer occur; `--add` also records new findings. A check mode
 fails on a known key of its own mode that no finding has any more (`baseline:fixed`).
 Mode `stamp <doc>...` (not in `all`) sets `checked:` of the named watched docs to the short HEAD of their target repo
@@ -82,8 +87,9 @@ and changes no other line. Mode `status` (not in `all`) prints the snapshot's st
 
 Exit codes:
   0  clean; always for a report (`stale`, `blocks`, `status`) that ran; `baseline` when it left nothing out; `stamp` when it stamped every doc
-  1  violations found (`deps`, `cover`, `cards`, `baseline:fixed`); `baseline` when it left findings out
-  2  usage, config, or unsupported config_version error; `baseline` without baseline_file; `stamp` with no doc,
+  1  violations found (`deps`, `cover`, `cards`, `text`, `baseline:fixed`); `baseline` when it left findings out
+  2  usage, config, or unsupported config_version error (a forbidden pattern without pattern or message, with a bad `in`
+     or a regex that does not compile too); `baseline` without baseline_file; `stamp` with no doc,
      an invalid doc or a failing git call; a file that cannot be written
 """
 
@@ -99,7 +105,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 # Isolated mode (-I) and a load by file path do not put this dir on sys.path; resolve() makes
 # a symlinked start import arch_common from the real dir.
@@ -122,6 +128,14 @@ SUPPORTED_CONFIG_VERSION = 1
 # Data structures
 # ---------------------------------------------------------------------------
 
+@dataclass(frozen=True)
+class TextRule:
+    pattern: re.Pattern[str]
+    message: str
+    # Which files of a language's rule apply: "all", "pure" (pure kinds) or "api" (is_api kinds)
+    scope: str
+
+
 @dataclass
 class KindSpec:
     name: str
@@ -138,6 +152,8 @@ class KindSpec:
     forbidden_blocks: list[re.Pattern[str]]
     file_rules: list[dict[str, Any]]
     pure: bool
+    # The kind's own forbidden patterns and those of its language that apply to it (mode text)
+    text_rules: list[TextRule] = field(default_factory=list)
 
 
 @dataclass
@@ -153,6 +169,7 @@ class SourceFile:
     can_wire_impl: bool = False
     extra_may_import_kinds: set[str] = field(default_factory=set)
     allow_impure: bool = False
+    allow_patterns: bool = False
 
 
 @dataclass
@@ -206,7 +223,46 @@ def require_repo(repos: dict[str, Path], alias: str | None) -> Path:
     return root
 
 
-def parse_kinds(raw_kinds: list[dict[str, Any]]) -> list[KindSpec]:
+TEXT_SCOPES = ("all", "pure", "api")
+
+
+def config_error(message: str) -> NoReturn:
+    print(f"error: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
+def parse_text_rules(raw_rules: Any, where: str, scoped: bool) -> list[TextRule]:
+    """The forbidden_patterns of a kind (scoped False) or of a language (scoped True); a bad entry exits 2."""
+    if not isinstance(raw_rules, list):
+        config_error(f"{where} must be a list")
+    rules: list[TextRule] = []
+    for i, raw in enumerate(raw_rules):
+        at = f"{where}[{i}]"
+        if not isinstance(raw, dict):
+            config_error(f"{at} must be an object with pattern and message")
+        pattern, message = raw.get("pattern"), raw.get("message")
+        if not isinstance(pattern, str) or not pattern:
+            config_error(f"{at} has no pattern")
+        if not isinstance(message, str) or not message:
+            config_error(f"{at} has no message (pattern /{pattern}/)")
+        if "in" in raw and not scoped:
+            config_error(f"{at} (pattern /{pattern}/): 'in' is for a language's patterns only")
+        scope = raw.get("in", "all")
+        if scope not in TEXT_SCOPES:
+            config_error(f"{at} (pattern /{pattern}/): 'in' must be one of pure, api, all, not {scope!r}")
+        try:
+            compiled = re.compile(pattern)
+        except re.error as exc:
+            config_error(f"{at}: pattern /{pattern}/ does not compile: {exc}")
+        rules.append(TextRule(pattern=compiled, message=message, scope=scope))
+    return rules
+
+
+def parse_kinds(raw_kinds: list[dict[str, Any]], raw_languages: dict[str, Any] | None = None) -> list[KindSpec]:
+    language_rules = {
+        lname: parse_text_rules(lcfg.get("forbidden_patterns", []), f"languages.{lname}.forbidden_patterns", scoped=True)
+        for lname, lcfg in (raw_languages or {}).items()
+    }
     specs: list[KindSpec] = []
     for k in raw_kinds:
         file_rules = []
@@ -216,6 +272,13 @@ def parse_kinds(raw_kinds: list[dict[str, Any]]) -> list[KindSpec]:
                 "forbidden_blocks": [re.compile(r) for r in fr.get("forbidden_blocks", [])],
                 "forbidden_kinds": set(fr.get("forbidden_kinds", [])),
             })
+        pure = bool(k.get("pure", False))
+        is_api = bool(k.get("is_api", False))
+        text_rules = parse_text_rules(k.get("forbidden_patterns", []), f"kind '{k['name']}' forbidden_patterns", scoped=False)
+        text_rules += [
+            r for r in language_rules.get(k["language"], [])
+            if r.scope == "all" or (r.scope == "pure" and pure) or (r.scope == "api" and is_api)
+        ]
         specs.append(
             KindSpec(
                 name=k["name"],
@@ -224,14 +287,15 @@ def parse_kinds(raw_kinds: list[dict[str, Any]]) -> list[KindSpec]:
                 globs=[compile_glob(g) for g in k.get("globs", [])],
                 block_regex=re.compile(k["block_regex"]) if k.get("block_regex") else None,
                 has_api_dir=bool(k.get("has_api_dir", False)),
-                is_api=bool(k.get("is_api", False)),
+                is_api=is_api,
                 may_import_kinds=set(k.get("may_import_kinds", [])),
                 may_import_same_kind_other_block=bool(k.get("may_import_same_kind_other_block", True)),
                 can_wire_impl=bool(k.get("can_wire_impl", False)),
                 forbidden_imports=[re.compile(r) for r in k.get("forbidden_imports", [])],
                 forbidden_blocks=[re.compile(r) for r in k.get("forbidden_blocks", [])],
                 file_rules=file_rules,
-                pure=bool(k.get("pure", False)),
+                pure=pure,
+                text_rules=text_rules,
             )
         )
     return specs
@@ -267,6 +331,7 @@ def discover_files(
             bool(e.get("can_wire_impl", False)),
             set(e.get("may_import_kinds", [])),
             bool(e.get("allow_impure", False)),
+            bool(e.get("allow_patterns", False)),
         )
         for e in config.get("exemptions", [])
     ]
@@ -336,13 +401,16 @@ def discover_files(
                 can_wire = matched_kind.can_wire_impl if matched_kind else False
                 extra_kinds: set[str] = set()
                 allow_impure = False
-                for ex_glob, ex_wire, ex_kinds, ex_impure in exemptions:
+                allow_patterns = False
+                for ex_glob, ex_wire, ex_kinds, ex_impure, ex_patterns in exemptions:
                     if ex_glob.match(rel):
                         if ex_wire:
                             can_wire = True
                         extra_kinds |= ex_kinds
                         if ex_impure:
                             allow_impure = True
+                        if ex_patterns:
+                            allow_patterns = True
 
                 discovered.append(
                     SourceFile(
@@ -357,6 +425,7 @@ def discover_files(
                         can_wire_impl=can_wire,
                         extra_may_import_kinds=extra_kinds,
                         allow_impure=allow_impure,
+                        allow_patterns=allow_patterns,
                     )
                 )
     return discovered
@@ -378,6 +447,38 @@ def run_cover(files: list[SourceFile]) -> list[Violation]:
                     detail=f"source file ({sf.language}) matches no configured block kind",
                 )
             )
+    return violations
+
+
+# ---------------------------------------------------------------------------
+# Mode: text
+# ---------------------------------------------------------------------------
+
+def run_text(files: list[SourceFile]) -> list[Violation]:
+    """Forbidden-pattern findings: one per (pattern, stripped line text) in a file, with no line number in the key."""
+    violations: list[Violation] = []
+    for sf in files:
+        # Files without an applicable pattern are not opened
+        if sf.kind is None or not sf.kind.text_rules or sf.allow_patterns:
+            continue
+        try:
+            lines = sf.abs_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        reported: set[tuple[str, str]] = set()
+        for line in lines:
+            stripped = line.strip()
+            for rule in sf.kind.text_rules:
+                if rule.pattern.search(line) and (rule.pattern.pattern, stripped) not in reported:
+                    reported.add((rule.pattern.pattern, stripped))
+                    violations.append(
+                        Violation(
+                            mode="text",
+                            rule="forbidden-pattern",
+                            file=sf.rel_path,
+                            detail=f"{rule.message}: '{stripped}' (matched /{rule.pattern.pattern}/)",
+                        )
+                    )
     return violations
 
 
@@ -1072,7 +1173,7 @@ def run_baseline(
 # Findings of the check modes (shared by the check modes, baseline and status)
 # ---------------------------------------------------------------------------
 
-CHECK_MODES = ["deps", "cover", "cards"]
+CHECK_MODES = ["deps", "cover", "cards", "text"]
 
 
 def run_checks(
@@ -1095,6 +1196,8 @@ def run_checks(
         violations.extend(run_deps(config, files, kinds))
     if "cards" in modes:
         violations.extend(run_cards(config, repos, profiles_dir))
+    if "text" in modes:
+        violations.extend(run_text(files))
 
     # Filter baseline (Stage 2 brownfield support; empty set when baseline_file is null)
     active = [v for v in violations if v.key() not in baseline]
@@ -1245,11 +1348,11 @@ def format_status(status: dict[str, Any]) -> str:
     modes = status["modes"]
     stale, watched = status["stale"], status["watched"]
     if status["clean"]:
-        line = f"arch: clean (deps 0, cover 0, cards 0, stale {stale} of {watched})"
+        line = f"arch: clean (deps 0, cover 0, cards 0, text 0, stale {stale} of {watched})"
     else:
         line = (
             f"arch: deps {modes['deps']['new']}, cover {modes['cover']['new']}, cards {modes['cards']['new']}, "
-            f"fixed {status['fixed']}, stale {stale} of {watched}"
+            f"text {modes['text']['new']}, fixed {status['fixed']}, stale {stale} of {watched}"
         )
     known = sum(m["known"] for m in modes.values())
     if known:
@@ -1264,7 +1367,7 @@ def format_status(status: dict[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Topology-agnostic architecture boundary and card checker.")
     parser.add_argument("--config", required=True, help="Path to architecture check JSON config.")
-    parser.add_argument("mode", choices=["deps", "cover", "cards", "stale", "blocks", "all", "baseline", "stamp", "status"], help="Check mode to run.")
+    parser.add_argument("mode", choices=["deps", "cover", "cards", "text", "stale", "blocks", "all", "baseline", "stamp", "status"], help="Check mode to run.")
     parser.add_argument("docs", nargs="*", metavar="doc", help="With mode stamp: the watched docs to stamp (paths against the working directory).")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON.")
     parser.add_argument("--add", action="store_true", help="With mode baseline: also add the new findings to the known list.")
@@ -1280,7 +1383,7 @@ def main(argv: list[str] | None = None) -> int:
 
     config_path = Path(args.config).resolve()
     config, repos = load_config(config_path)
-    kinds = parse_kinds(config.get("kinds", []))
+    kinds = parse_kinds(config.get("kinds", []), config.get("languages", {}))
     profiles_dir = Path(args.profiles_dir).resolve() if args.profiles_dir else DEFAULT_PROFILES_DIR
     if args.mode == "stamp":
         return run_stamp(config, repos, args.docs, args.as_json)
@@ -1294,7 +1397,7 @@ def main(argv: list[str] | None = None) -> int:
     baseline = load_baseline(config, config_path)
 
     modes = [*CHECK_MODES, "stale"] if args.mode == "all" else [args.mode]
-    need_files = any(m in ("deps", "cover", "blocks", "status") for m in modes)
+    need_files = any(m in ("deps", "cover", "text", "blocks", "status") for m in modes)
     files = discover_files(config, repos, kinds) if need_files else []
 
     if args.mode == "blocks":

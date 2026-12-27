@@ -280,12 +280,12 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(rc, 0, msg=f"stderr={err}, data={data}")
         self.assertEqual(data["violations"], [])
 
-    def test_all_runs_the_four_modes_and_prints_one_line_per_finding(self) -> None:
+    def test_all_runs_every_check_mode_and_prints_one_line_per_finding(self) -> None:
         self._configure(["docs/architecture/system.md"])
         base = self._git_commit_code("base")
         self._write_watched_doc("docs/architecture/system.md", base)
         rc, out, err = run_cli(self.config_path, "all", as_json=False)
-        self.assertEqual((rc, out), (0, "OK (deps, cover, cards, stale)\n"), msg=err)
+        self.assertEqual((rc, out), (0, "OK (deps, cover, cards, text, stale)\n"), msg=err)
 
         self._add_findings()
         self._add_deps_finding()
@@ -986,7 +986,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self._write_watched_doc("docs/architecture/flows/note.md", head)  # up to date
 
         rc, out, err = run_cli(self.config_path, "status", as_json=False)
-        self.assertEqual((rc, out.splitlines()), (0, ["arch: deps 1, cover 1, cards 1, fixed 0, stale 1 of 2"]), msg=err)
+        self.assertEqual((rc, out.splitlines()), (0, ["arch: deps 1, cover 1, cards 1, text 0, fixed 0, stale 1 of 2"]), msg=err)
         rc2, data, _ = run_cli(self.config_path, "status")
         self.assertEqual(rc2, 0)
         self.assertEqual(data, {
@@ -995,6 +995,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
                 "deps": {"new": 1, "known": 0},
                 "cover": {"new": 1, "known": 0},
                 "cards": {"new": 1, "known": 0},
+                "text": {"new": 0, "known": 0},
             },
             "fixed": 0,
             "stale": 1,
@@ -1008,12 +1009,12 @@ class ArchCheckFixtureTests(unittest.TestCase):
         write(self.code / "native/api/native.h", "#pragma once\n")
         head = self._git_commit_code("bump api")
         _, out, err = run_cli(self.config_path, "status", as_json=False)
-        self.assertEqual(out, "arch: deps 0, cover 0, cards 0, fixed 0, stale 1 of 1\n", msg=err)
+        self.assertEqual(out, "arch: deps 0, cover 0, cards 0, text 0, fixed 0, stale 1 of 1\n", msg=err)
 
         self._write_watched_doc("docs/architecture/system.md", head)
         write(self.code / self.ORPHAN_FILE, "package com.example.orphan\nclass Orphan\n")
         _, out2, err2 = run_cli(self.config_path, "status", as_json=False)
-        self.assertEqual(out2, "arch: deps 0, cover 1, cards 0, fixed 0, stale 0 of 1\n", msg=err2)
+        self.assertEqual(out2, "arch: deps 0, cover 1, cards 0, text 0, fixed 0, stale 0 of 1\n", msg=err2)
 
     def test_status_of_a_tree_with_everything_known_is_clean_with_the_known_count(self) -> None:
         self._configure(["docs/architecture/system.md"], baseline=True)
@@ -1027,7 +1028,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rc, out, err = run_cli(self.config_path, "status", as_json=False)
         self.assertEqual(
             (rc, out.splitlines()),
-            (0, ["arch: clean (deps 0, cover 0, cards 0, stale 0 of 1) · 3 known"]),
+            (0, ["arch: clean (deps 0, cover 0, cards 0, text 0, stale 0 of 1) · 3 known"]),
             msg=err,
         )
         _, data, _ = run_cli(self.config_path, "status")
@@ -1037,6 +1038,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
                 "deps": {"new": 0, "known": 1},
                 "cover": {"new": 0, "known": 1},
                 "cards": {"new": 0, "known": 1},
+                "text": {"new": 0, "known": 0},
             },
             "fixed": 0,
             "stale": 0,
@@ -1055,7 +1057,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rc, out, err = run_cli(self.config_path, "status", as_json=False)
         self.assertEqual(
             (rc, out.splitlines()),
-            (0, ["arch: deps 0, cover 0, cards 0, fixed 1, stale 0 of 1 · 1 known"]),
+            (0, ["arch: deps 0, cover 0, cards 0, text 0, fixed 1, stale 0 of 1 · 1 known"]),
             msg=err,
         )
         _, data, _ = run_cli(self.config_path, "status")
@@ -1065,6 +1067,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
                 "deps": {"new": 0, "known": 0},
                 "cover": {"new": 0, "known": 0},
                 "cards": {"new": 0, "known": 1},
+                "text": {"new": 0, "known": 0},
             },
             "fixed": 1,
             "stale": 0,
@@ -1151,7 +1154,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rc, out, err = run_cli(self.config_path, "baseline", as_json=False)
         self.assertEqual((rc, out.splitlines()), (0, ["baseline: 1 key(s) (1 added, 0 removed)"]), msg=err)
         rc2, out2, err2 = run_cli(self.config_path, "status", as_json=False)
-        self.assertEqual((rc2, out2.splitlines()), (0, ["arch: clean (deps 0, cover 0, cards 0, stale 0 of 0) · 1 known"]), msg=err2)
+        self.assertEqual((rc2, out2.splitlines()), (0, ["arch: clean (deps 0, cover 0, cards 0, text 0, stale 0 of 0) · 1 known"]), msg=err2)
         rc3, out3, err3 = run_cli(self.config_path, "stamp", as_json=False, extra=("x.md",))
         self.assertEqual((rc3, out3), (2, ""))
         self.assertIn("cards section", err3)
@@ -1271,6 +1274,152 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual([(v["rule"], v["file"], v["detail"]) for v in data["violations"]], [
             ("impure-import", "native/core/engine.cpp", "pure kind 'native_impl' imports '<thread>' (matched /^<thread>$/ of language 'cpp')"),
         ])
+
+    # --- text gate (forbidden_patterns, mode text) ---------------------------
+
+    API_FILE = "core/src/commonMain/kotlin/com/example/services/alpha/api/AlphaApi.kt"
+    SCREEN_FILE = "ui/src/commonMain/kotlin/com/example/ui/home/HomeScreen.kt"
+    NATIVE_HEADER = "native/api/native.h"
+    MARK_RULE = {"pattern": "MARK_TEXT_GATE", "message": "no marker"}
+    MARK_LINE = "    val mark = MARK_TEXT_GATE()\n"
+    MARK_DETAIL = "no marker: 'val mark = MARK_TEXT_GATE()' (matched /MARK_TEXT_GATE/)"
+
+    def _text_config(
+        self,
+        kind_rules: dict[str, list[dict]] | None = None,
+        kotlin_rules: list[dict] | None = None,
+        pure_kinds: tuple[str, ...] = (),
+        exemptions: tuple[dict, ...] = (),
+        baseline: bool = False,
+    ) -> None:
+        cfg = self._base_config()
+        for kind in cfg["kinds"]:
+            if kind["name"] in pure_kinds:
+                kind["pure"] = True
+            if kind["name"] in (kind_rules or {}):
+                kind["forbidden_patterns"] = kind_rules[kind["name"]]
+        if kotlin_rules is not None:
+            cfg["languages"]["kotlin"]["forbidden_patterns"] = kotlin_rules
+        cfg["exemptions"].extend(exemptions)
+        if baseline:
+            cfg["baseline_file"] = "baseline.json"
+        write(self.config_path, json.dumps(cfg))
+
+    def _mark_kotlin(self, rel: str) -> None:
+        write(self.code / rel, "package com.example\n" + self.MARK_LINE)
+
+    def test_a_kind_pattern_is_a_finding_of_its_kind_only(self) -> None:
+        self._text_config(kind_rules={"domain": [{"pattern": "!!", "message": "no non-null assertion"}]})
+        write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\nfun pick(name: String?): String = name!!\n")
+        write(self.code / self.SCREEN_FILE, "package com.example.ui.home\nfun pick(name: String?): String = name!!\n")
+        rc, data, err = run_cli(self.config_path, "text")
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual([(v["rule"], v["file"], v["detail"]) for v in data["violations"]], [
+            ("forbidden-pattern", self.DOMAIN_MODE,
+             "no non-null assertion: 'fun pick(name: String?): String = name!!' (matched /!!/)"),
+        ])
+
+    def test_a_language_pattern_hits_the_covered_files_of_its_scope_and_no_other_language(self) -> None:
+        for name, scope, expected in (
+            ("pure", {"in": "pure"}, [self.DOMAIN_MODE]),
+            ("api", {"in": "api"}, [self.API_FILE]),
+            ("default", {}, [self.DOMAIN_MODE, self.API_FILE, self.SCREEN_FILE]),
+        ):
+            with self.subTest(scope=name):
+                self._text_config(kotlin_rules=[{**self.MARK_RULE, **scope}], pure_kinds=("domain",))
+                for rel in (self.DOMAIN_MODE, self.API_FILE, self.SCREEN_FILE, self.ORPHAN_FILE):
+                    self._mark_kotlin(rel)  # the orphan file is covered by no kind
+                write(self.code / self.NATIVE_HEADER, "#pragma once\n    int MARK_TEXT_GATE(void);\n")  # no pattern for cpp
+                rc, data, err = run_cli(self.config_path, "text")
+                self.assertEqual(rc, 1, msg=err)
+                self.assertEqual(
+                    sorted((v["file"], v["detail"]) for v in data["violations"]),
+                    sorted((rel, self.MARK_DETAIL) for rel in expected),
+                )
+
+    def test_a_line_is_reported_once_per_pattern_and_text_and_each_other_matching_line_is_its_own(self) -> None:
+        self._text_config(kind_rules={"domain": [self.MARK_RULE]})
+        write(
+            self.code / self.DOMAIN_MODE,
+            "package com.example.domain.math\n    val mark = MARK_TEXT_GATE()\nval mark = MARK_TEXT_GATE()\nval second = MARK_TEXT_GATE(2)\n",
+        )
+        rc, data, err = run_cli(self.config_path, "text")
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual([v["detail"] for v in data["violations"]], [
+            self.MARK_DETAIL,
+            "no marker: 'val second = MARK_TEXT_GATE(2)' (matched /MARK_TEXT_GATE/)",
+        ])
+
+    def test_inserting_lines_above_a_known_text_finding_keeps_its_key(self) -> None:
+        self._text_config(kind_rules={"domain": [self.MARK_RULE]}, baseline=True)
+        write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\n" + self.MARK_LINE)
+        rc0, _, err0 = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual(rc0, 0, msg=err0)
+        baseline = self.docs / "docs/architecture/baseline.json"
+        self.assertEqual(
+            json.loads(baseline.read_text(encoding="utf-8")),
+            [f"text|forbidden-pattern|{self.DOMAIN_MODE}|{self.MARK_DETAIL}"],
+        )
+        write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\n// one\n// two\n" + self.MARK_LINE)
+        rc, out, err = run_cli(self.config_path, "text", as_json=False)
+        self.assertEqual((rc, out.splitlines()), (0, ["(1 known finding(s), still to fix)", "OK (text)"]), msg=err)
+
+    def test_allow_patterns_exemption_removes_the_findings_of_its_file_only(self) -> None:
+        other = "core/src/commonMain/kotlin/com/example/domain/math/Other.kt"
+        self._text_config(
+            kind_rules={"domain": [self.MARK_RULE]},
+            exemptions=({"glob": "**/domain/math/Other.kt", "reason": "test rig keeps the marker", "allow_patterns": True},),
+        )
+        write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\n" + self.MARK_LINE)
+        write(self.code / other, "package com.example.domain.math\n" + self.MARK_LINE)
+        rc, data, err = run_cli(self.config_path, "text")
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual([(v["rule"], v["file"]) for v in data["violations"]], [("forbidden-pattern", self.DOMAIN_MODE)])
+
+    def test_a_bad_forbidden_pattern_entry_exits_two_with_one_line_in_every_mode(self) -> None:
+        cases = (
+            ("kind regex does not compile", {"kind_rules": {"domain": [{"pattern": "([", "message": "m"}]}},
+             "kind 'domain' forbidden_patterns[0]: pattern /([/ does not compile"),
+            ("kind entry without message", {"kind_rules": {"domain": [{"pattern": "x"}]}},
+             "kind 'domain' forbidden_patterns[0] has no message (pattern /x/)"),
+            ("kind entry with in", {"kind_rules": {"domain": [{"pattern": "x", "message": "m", "in": "pure"}]}},
+             "kind 'domain' forbidden_patterns[0] (pattern /x/): 'in' is for a language's patterns only"),
+            ("language regex does not compile", {"kotlin_rules": [{"pattern": "([", "message": "m"}]},
+             "languages.kotlin.forbidden_patterns[0]: pattern /([/ does not compile"),
+            ("language entry without pattern", {"kotlin_rules": [{"message": "m"}]},
+             "languages.kotlin.forbidden_patterns[0] has no pattern"),
+            ("language entry without message", {"kotlin_rules": [{"pattern": "x"}]},
+             "languages.kotlin.forbidden_patterns[0] has no message (pattern /x/)"),
+            ("language in is not a scope", {"kotlin_rules": [{"pattern": "x", "message": "m", "in": "both"}]},
+             "languages.kotlin.forbidden_patterns[0] (pattern /x/): 'in' must be one of pure, api, all, not 'both'"),
+        )
+        for name, options, expected in cases:
+            for mode in ("text", "deps"):
+                with self.subTest(case=name, mode=mode):
+                    self._text_config(**options)
+                    rc, _, err = run_cli(self.config_path, mode, as_json=False)
+                    lines = err.splitlines()
+                    self.assertEqual(rc, 2, msg=err)
+                    self.assertEqual(len(lines), 1, msg=err)
+                    self.assertTrue(lines[0].startswith(f"error: {expected}"), msg=err)
+
+    def test_all_includes_the_text_findings_and_status_counts_them(self) -> None:
+        self._text_config(kind_rules={"domain": [{"pattern": "!!", "message": "no non-null assertion"}]})
+        write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\nfun pick(name: String?): String = name!!\n")
+        rc, out, err = run_cli(self.config_path, "all", as_json=False)
+        self.assertEqual((rc, out.splitlines()), (1, [
+            f"[text:forbidden-pattern] {self.DOMAIN_MODE}: no non-null assertion: 'fun pick(name: String?): String = name!!' (matched /!!/)",
+        ]), msg=err)
+        rc2, status_out, err2 = run_cli(self.config_path, "status", as_json=False)
+        self.assertEqual((rc2, status_out.splitlines()), (0, ["arch: deps 0, cover 0, cards 0, text 1, fixed 0, stale 0 of 0"]), msg=err2)
+        _, status, _ = run_cli(self.config_path, "status")
+        self.assertFalse(status["clean"])
+        self.assertEqual(status["modes"]["text"], {"new": 1, "known": 0})
+
+    def test_text_mode_without_any_forbidden_pattern_passes(self) -> None:
+        write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\nfun pick(name: String?): String = name!!\n")
+        rc, out, err = run_cli(self.config_path, "text", as_json=False)
+        self.assertEqual((rc, out), (0, "OK (text)\n"), msg=err)
 
 
 class PathResolverFixtureTests(unittest.TestCase):
