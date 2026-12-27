@@ -55,11 +55,11 @@ const player: Player = createPlayer(tunables.player, clock);                    
 ## Traps of the structure check
 | It misses or misreads | Do |
 |---|---|
-| An `import` or `export` split over several lines is found by its closing line, `} from '…'`; one with a comment before that bracket on the line, or with `{ b } from '…'` on a line of its own, is not seen | One name per line, `} from '…'` alone on the last, as formatters write it |
+| An `import` or `export` split over several lines is found by its closing line, `} from '…'`; one with a comment before that bracket on the line is not seen | One name per line, `} from '…'` alone on the last, as formatters write it |
 | An alias, a `package.json` `imports` entry or a workspace package that is not in `aliases` counts as external and is not checked | Add each to `aliases` in the same change as to `tsconfig.json` or `package.json` |
 | `import type` counts like any import, so types alone can close a cycle | Move the shared type to `domain/` |
 | A barrel file above the blocks (`services/index.ts`) hides which block is used | None above `api/`: such a file belongs to no kind, and mode `cover` reports it |
-| `import(name)` and `` import(`…`) `` are not seen | Dynamic import only in the wiring, with a quoted path. Text gate: `import(` not followed by a quote |
+| `import(name)`, `` import(`…`) `` and `import('…' + name)` are not seen | Dynamic import only in the wiring, with a quoted path. Text gate: an `import(` whose first argument is not one quoted path |
 | `.d.ts` files are excluded, and what `declare global` adds needs no import | In `.d.ts` only types for untyped packages, never own types |
 | `.js`, `.jsx`, `.vue` and `.svelte` files are not listed | Own code in the extensions of `language.json` |
 
