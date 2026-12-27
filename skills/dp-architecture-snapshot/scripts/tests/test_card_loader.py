@@ -309,6 +309,36 @@ class CardLoaderTests(unittest.TestCase):
         # The card file is a doc in the same repo, not a path the card's globs name
         self.assertIsNone(self._hook(self._read("sess-one", app / CARD_DIR / "sources.md"), args=args))
 
+    def test_code_repo_dir_below_its_git_root_matches_relative_to_that_dir(self) -> None:
+        # As the check script reads the same globs: relative to the configured dir, not to the git root
+        _write_config(self.config, repos={"docs": "../..", "code": "../../../code/engine"}, cards_repo="docs", code_repo="code")
+        _write(self.docs / CARD_DIR / "kernels.md", card_text("kernels", ["dsp/**"]))
+        for n, checkout in enumerate((self.code, self.worktree)):
+            res = self._hook(self._read(f"sess-sub-{n}", checkout / MIXER))
+            self.assertEqual(_card_ids(res), [card_id("kernels.md")])
+            self.assertIsNone(self._hook(self._read(f"sess-sub-{n}", checkout / REDUCE)))  # same git repo, outside the dir
+
+    def test_a_git_dir_of_the_caller_changes_nothing(self) -> None:
+        # A session started from a git hook inherits it
+        env = {"GIT_DIR": str(self.docs / ".git")}
+        loose = self.tmp / "loose"
+        _write(loose / REDUCE, "// stub\n")
+        self.assertIsNone(self._hook(self._read("sess-gitdir", loose / REDUCE), env=env))
+        self.assertEqual(
+            _card_ids(self._hook(self._read("sess-gitdir", self.code / "engine/../" / REDUCE), env=env)),
+            [card_id("kotlin.md"), card_id("state.md")],
+        )
+
+        self._setup_snapshot()
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        config["cards"]["watched_globs"] = ["docs/architecture/system.md"]
+        _write(self.config, json.dumps(config))
+        head = subprocess.run(
+            ["git", "-C", str(self.code), "rev-parse", "HEAD"], check=True, capture_output=True, text=True, env=ENV
+        ).stdout.strip()
+        _write(self.docs / "docs/architecture/system.md", f'---\nchecked: {head}\nwatch: ["**"]\n---\n')
+        self.assertIsNone(self._hook(self._session_start(), env=env))
+
     def test_no_config_prints_nothing_and_exits_zero(self) -> None:
         empty = self.tmp / "no-snapshot"
         empty.mkdir()

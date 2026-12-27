@@ -6,10 +6,10 @@ globs match, the card's text is added to the session as context. The cards are t
 `cards.card_globs` files of the docs repo in the project's check config (`docs/architecture/
 arch-check.json` unless `--config`, `DP_ARCHITECTURE_SNAPSHOT_CONFIG` or `CLAUDE_PROJECT_DIR` says
 otherwise), plus the profile cards of its `profiles` list (`profiles/<name>/cards/*.md` of this
-skill); a project card of the same file name replaces a profile card. A file matches when its git
-repository has the code repo's git common dir, so every worktree matches and docs and code may be
-one repo; when the code repo is no git repository, a file under its directory matches. Any other
-file gets nothing.
+skill); a project card of the same file name replaces a profile card. The globs are relative to the
+code repo's configured dir. A file counts when it is in that dir of any checkout with the code
+repo's git common dir, so every worktree counts and docs and code may be one repo; when the code
+repo is no git repository, a file under its dir counts. Any other file gets nothing.
 
 Per session and agent the injected cards are kept in a state dir, which SessionStart and
 PreCompact clear. A failure is one stderr line and no output: a hook never breaks a tool call.
@@ -53,6 +53,8 @@ DEFAULT_STATE_REL = Path(".local/state/dp-architecture-snapshot/card-loader-stat
 TOOLS = ("Read", "Edit", "Write")
 RESET_EVENTS = ("SessionStart", "PreCompact", "session-start", "pre-compact")
 SESSION_START_EVENTS = ("SessionStart", "session-start")
+GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")
+GIT_TIMEOUT_S = 5
 STATUS_TIMEOUT_S = 10
 GLOB_META = "*?[{"
 
@@ -157,9 +159,22 @@ def load_cards(setup: Setup, profiles_dir: Path) -> list[Card]:
 # File to code-repo path
 # ---------------------------------------------------------------------------
 
-def _git(directory: Path, *args: str) -> str | None:
-    proc = subprocess.run(["git", "-C", str(directory), *args], capture_output=True, text=True)
-    return proc.stdout.strip() if proc.returncode == 0 else None
+def _child_env() -> dict[str, str]:
+    """The environment without the repo a calling git hook names: it would stand in for every repo asked about."""
+    return {name: value for name, value in os.environ.items() if name not in GIT_LOCATION_ENV}
+
+
+def _rev_parse(directory: Path, *flags: str) -> list[str] | None:
+    """One output line per flag; None when the directory is in no git repository (or, for its top, in no checkout)."""
+    proc = subprocess.run(
+        ["git", "-C", str(directory), "rev-parse", "--path-format=absolute", *flags],
+        capture_output=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+        env=_child_env(),
+        timeout=GIT_TIMEOUT_S,
+    )
+    return proc.stdout.split("\n") if proc.returncode == 0 else None
 
 
 def _existing_dir(path: Path) -> Path | None:
@@ -178,18 +193,16 @@ def _relative(path: Path, root: Path) -> str | None:
 
 
 def repo_rel_path(path: Path, code_root: Path) -> str | None:
-    """The path relative to the top of the code repo, or None when the path is not in it."""
-    code_common = _git(code_root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if code_common is None:
+    """The path relative to the code repo's dir in the path's checkout, or None when it is not in it."""
+    code = _rev_parse(code_root, "--git-common-dir", "--show-prefix")
+    if code is None:
         return _relative(path, code_root)
     anchor = _existing_dir(path)
-    if anchor is None:
+    here = _rev_parse(anchor, "--git-common-dir", "--show-toplevel") if anchor else None
+    if here is None or Path(here[0]).resolve() != Path(code[0]).resolve():
         return None
-    common = _git(anchor, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if common is None or Path(common).resolve() != Path(code_common).resolve():
-        return None
-    top = _git(anchor, "rev-parse", "--show-toplevel")
-    return _relative(path, Path(top).resolve()) if top else None
+    # The code repo's dir may lie below its git root: the prefix, empty at the root
+    return _relative(path, Path(here[1], code[1]).resolve())
 
 
 # ---------------------------------------------------------------------------
@@ -279,7 +292,7 @@ def session_start_context(config: Path, profiles_option: Path | None) -> str | N
     if profiles_option is not None:
         cmd += ["--profiles-dir", str(profiles_option)]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=STATUS_TIMEOUT_S)
+        proc = subprocess.run(cmd, capture_output=True, encoding="utf-8", env=_child_env(), timeout=STATUS_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"card-loader: arch status check failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return None
