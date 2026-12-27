@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -124,6 +125,7 @@ class CardLoaderTests(unittest.TestCase):
         self.state_dir = self.tmp / "state"
         self.log_path = self.tmp / "loads.jsonl"
         self.profiles = self.tmp / "profiles"
+        self.script = SCRIPT
 
         # Docs repo with the cards and the check config; the config names the docs repo and the code repo.
         self.docs = self.tmp / "docs-repo"
@@ -155,7 +157,7 @@ class CardLoaderTests(unittest.TestCase):
         base_env.update(env or {})
         # -I as the hook runs it; -B keeps bytecode out of the skill dir.
         return subprocess.Popen(
-            [sys.executable, "-I", "-B", str(SCRIPT), *(self._args() if args is None else args)],
+            [sys.executable, "-I", "-B", str(self.script), *(self._args() if args is None else args)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -175,6 +177,22 @@ class CardLoaderTests(unittest.TestCase):
         self.assertEqual(proc.stderr, "")
         out = proc.stdout.strip()
         return json.loads(out) if out else None
+
+    def _assert_silent_failure(self, proc: subprocess.CompletedProcess[str]) -> None:
+        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+        self.assertEqual(len(proc.stderr.splitlines()), 1, proc.stderr)
+        self.assertTrue(proc.stderr.startswith("card-loader: "))
+
+    def _use_copied_skill(self) -> Path:
+        """The loader in a skill dir of its own, with short time limits; returns that dir."""
+        skill = self.tmp / "skill"
+        (skill / "scripts").mkdir(parents=True)
+        shutil.copy(SCRIPT.parent / "arch_common.py", skill / "scripts")
+        text, count = re.subn(r"^(GIT|STATUS)_TIMEOUT_S = \d+$", r"\1_TIMEOUT_S = 0.3", SCRIPT.read_text(encoding="utf-8"), flags=re.M)
+        self.assertEqual(count, 2)
+        self.script = skill / "scripts/card-loader.py"
+        _write(self.script, text)
+        return skill
 
     def _profile_args(self) -> list[str]:
         return [*self._args(), "--profiles-dir", str(self.profiles)]
@@ -247,6 +265,17 @@ class CardLoaderTests(unittest.TestCase):
             self._hook({"hook_event_name": "PreCompact", "session_id": "sess-reset", "agent_id": "main"})
         )
         self.assertIn(card_id("audio-service.md"), _card_ids(self._hook(main_payload)))
+
+    def test_reset_covers_the_named_agent_or_the_whole_session(self) -> None:
+        def seen(session: str, agent: str | None) -> bool:
+            return self._hook(self._read(session, self.code / JNI, agent=agent)) is None
+
+        agents = [("sess-a", None), ("sess-a", "sub-1"), ("sess-b", None)]
+        self.assertEqual([seen(*a) for a in agents], [False, False, False])
+        self._hook({"hook_event_name": "PreCompact", "session_id": "sess-a", "agent_id": "sub-1"})
+        self.assertEqual([seen(*a) for a in agents], [True, False, True])
+        self._hook({"hook_event_name": "PreCompact", "session_id": "sess-a"})
+        self.assertEqual([seen(*a) for a in agents], [False, False, True])
 
     def test_parallel_reads_inject_each_card_exactly_once(self) -> None:
         # One session reads several files at once, so its hook processes run at the same time.
@@ -339,6 +368,27 @@ class CardLoaderTests(unittest.TestCase):
         _write(self.docs / "docs/architecture/system.md", f'---\nchecked: {head}\nwatch: ["**"]\n---\n')
         self.assertIsNone(self._hook(self._session_start(), env=env))
 
+    def test_relative_symlinked_and_dotted_paths_name_the_same_file(self) -> None:
+        link = self.tmp / "link"
+        link.symlink_to(self.code / "engine", target_is_directory=True)
+        forms = {
+            "relative to the payload's cwd": f"../code/{MIXER}",
+            "through a symlink": str(link / "dsp/mixer_kernel.cpp"),
+            "dots": str(self.code / "shared/../engine/./dsp/mixer_kernel.cpp"),
+            "new file in a new dir through a symlink": str(link / "dsp/new/kernel.cpp"),
+        }
+        for n, (label, file_path) in enumerate(forms.items()):
+            with self.subTest(label):
+                payload = self._read(f"sess-form-{n}", self.code)
+                payload["tool_input"]["file_path"] = file_path
+                self.assertEqual(_card_ids(self._hook(payload)), [card_id("engine.md")])
+        payload["tool_input"]["file_path"] = ".."
+        self.assertIsNone(self._hook(payload))
+
+    def test_other_tools_and_git_internals_get_nothing(self) -> None:
+        self.assertIsNone(self._hook(self._read("sess-none", self.code / REDUCE, tool="Bash")))
+        self.assertIsNone(self._hook(self._read("sess-none", self.code / ".git" / REDUCE)))
+
     def test_no_config_prints_nothing_and_exits_zero(self) -> None:
         empty = self.tmp / "no-snapshot"
         empty.mkdir()
@@ -382,13 +432,52 @@ class CardLoaderTests(unittest.TestCase):
                 ]
                 self.assertEqual(written, [str(expected_dirs[label])])
 
-    def test_bad_json_on_stdin_exits_zero_with_one_stderr_line(self) -> None:
-        proc = self._run("{not json", args=self._args())
-        self.assertEqual(proc.returncode, 0)
-        self.assertEqual(proc.stdout, "")
-        lines = proc.stderr.splitlines()
-        self.assertEqual(len(lines), 1)
-        self.assertTrue(lines[0].startswith("card-loader: "))
+    def test_empty_stdin_prints_nothing(self) -> None:
+        proc = self._run("")
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
+
+    def test_every_failure_is_one_stderr_line_and_exit_zero(self) -> None:
+        payload = json.dumps(self._read("sess-fail", self.code / REDUCE))
+        broken = self.tmp / "broken.json"
+        broken.write_text("{", encoding="utf-8")
+        no_git = self.tmp / "no-git"
+        no_git.mkdir()
+        cases = {
+            "payload is no JSON": ("{not json", {}),
+            "payload is no object": ("[1]", {}),
+            "config is no JSON": (payload, {"args": ["--config", str(broken), "--state-dir", str(self.state_dir)]}),
+            "state dir is a file": (payload, {"args": ["--config", str(self.config), "--state-dir", str(broken)]}),
+            "git is missing": (payload, {"env": {"PATH": str(no_git)}}),
+        }
+        for label, (stdin, options) in cases.items():
+            with self.subTest(label):
+                self._assert_silent_failure(self._run(stdin, **options))
+        with self.subTest("card is not UTF-8"):
+            (self.docs / CARD_DIR / "kotlin.md").write_bytes(b"\xff")
+            self._assert_silent_failure(self._run(payload))
+
+    def test_a_git_that_hangs_is_given_up(self) -> None:
+        self._use_copied_skill()
+        fake = self.tmp / "bin/git"
+        _write(fake, "#!/bin/sh\nexec /bin/sleep 5\n")
+        fake.chmod(0o755)
+        start = time.monotonic()
+        self._assert_silent_failure(self._run(json.dumps(self._read("sess-hang", self.code / REDUCE)), env={"PATH": str(fake.parent)}))
+        self.assertLess(time.monotonic() - start, 4)
+
+    def test_a_status_check_that_hangs_or_prints_no_status_gives_no_line(self) -> None:
+        checker = self._use_copied_skill() / "scripts/arch-check.py"
+        # The hanging one has a child of its own that keeps the output pipe open
+        for label, code in {
+            "hangs": "import subprocess\nsubprocess.run(['/bin/sleep', '5'])\n",
+            "no JSON": "print('arch: clean')\n",
+            "other JSON": "print('{}')\n",
+        }.items():
+            with self.subTest(label):
+                _write(checker, code)
+                start = time.monotonic()
+                self._assert_silent_failure(self._run(json.dumps(self._session_start())))
+                self.assertLess(time.monotonic() - start, 4)
 
     def test_an_unwritable_log_costs_no_card_and_no_session_line(self) -> None:
         self._setup_snapshot()
@@ -435,13 +524,19 @@ class CardLoaderTests(unittest.TestCase):
         self.assertEqual(_card_ids(sub), [card_id("kotlin.md"), card_id("state.md")])
         self.assertIsNone(self._hook(self._read("sess-h", self.code / REDUCE)))
 
+    def test_log_path_comes_from_the_env(self) -> None:
+        env = {"DP_ARCHITECTURE_SNAPSHOT_LOADER_LOG": str(self.log_path)}
+        args = ["--config", str(self.config), "--state-dir", str(self.state_dir)]
+        self._hook(self._read("sess-logenv", self.code / MIXER), args=args, env=env)
+        self.assertEqual(self._log_records()[0]["injected"], [card_id("engine.md")])
+
     def test_config_comes_from_env_then_project_dir_then_payload_cwd(self) -> None:
         state_args = ["--state-dir", str(self.state_dir)]
         expected = [card_id("kotlin.md"), card_id("state.md")]
         via_env = self._hook(
             self._read("sess-cfg-env", self.code / REDUCE),
             args=state_args,
-            env={"DP_ARCHITECTURE_SNAPSHOT_CONFIG": str(self.config)},
+            env={"DP_ARCHITECTURE_SNAPSHOT_CONFIG": str(self.config), "CLAUDE_PROJECT_DIR": str(self.tmp)},
         )
         self.assertEqual(_card_ids(via_env), expected)
         via_project = self._hook(
@@ -482,6 +577,15 @@ class CardLoaderTests(unittest.TestCase):
         ctx = res["hookSpecificOutput"]["additionalContext"]
         self.assertIn("Fixture rule of web.md.", ctx)
         self.assertNotIn("profile-web", ctx)
+
+    def test_profiles_dir_defaults_to_the_one_of_the_skill_behind_a_symlink(self) -> None:
+        skill = self._use_copied_skill()
+        _write(skill / "profiles/kt/cards/lang.md", card_text("lang", ["**/*.kt"]))
+        (self.tmp / "installed").symlink_to(skill, target_is_directory=True)
+        self.script = self.tmp / "installed/scripts/card-loader.py"
+        self._set_profiles("kt")
+        res = self._hook(self._read("sess-defprof", self.code / REDUCE))
+        self.assertEqual(_card_ids(res), [card_id("kotlin.md"), card_id("state.md"), "profile:kt/lang.md"])
 
     def test_no_profiles_key_loads_only_project_cards(self) -> None:
         self._profile_card("kt", "style.md", "style", ["**/*.kt"])
