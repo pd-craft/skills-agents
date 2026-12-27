@@ -29,6 +29,6 @@ The TypeScript form of the rules in `code-rules.md`, sent with this card; a line
 
 **Across blocks**
 - User-visible text is a key lookup, also in `title`, `alt`, `placeholder` and `aria-label`. [linter]
-- An implementation constant is a `const` at the top of its user's module, a table is an object `as const`. [linter]
+- An implementation constant is a module-level `const` of its user's module, a table is an object `as const`. [linter]
 - `await import()` in the wiring keeps the implementation of a switched-off feature out of the start bundle.
 - A measure point is a function that takes the port and returns the same type, applied in the wiring.

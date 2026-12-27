@@ -26,6 +26,6 @@ The Kotlin form of the rules in `code-rules.md`, sent with this card; a line her
 
 **Across blocks**
 - User-visible text is a resource lookup such as `stringResource(…)`, also in content descriptions, notifications and messages made from an exception. [text gate]
-- An implementation constant is a `private const val` at the top of its user's file. [linter]
+- An implementation constant is a `private` top-level `val` of its user's file, `const` where its type allows. [linter]
 - A switched-off feature is a `Disabled…` object that the wiring picks; a block holds no `if (enabled)`.
 - A measure point is a wrapper by delegation, `class Traced(inner: Player) : Player by inner`, added in the wiring only when tracing is on.

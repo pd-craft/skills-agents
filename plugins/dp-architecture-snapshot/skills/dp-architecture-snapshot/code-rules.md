@@ -12,8 +12,8 @@ An **end** of a flow is where input enters (the boundary) or output leaves (rend
 3. **No null or undefined in own code, own data types first.** [compiler or linter, or the text gate]
    - Own data types, state and API signatures hold no nullable type.
    - Absence and failure are named cases of a type.
-   - No sentinel value stands in for null, except a named one on a hot path where a wrapper would allocate.
-   - A nullable value from a platform or library is converted where it enters.
+   - No sentinel value (`-1`, an empty text) stands in for null or absence, except a named one on a hot path where a wrapper would allocate.
+   - A nullable value from a platform or library is converted to a named case where it enters.
    - A UI component may mirror its framework's optional slot or callback parameter.
 4. **Testable at the boundary.** [structure check: required file]
    - Pure code is tested by input and output, with nothing replaced.
@@ -22,7 +22,7 @@ An **end** of a flow is where input enters (the boundary) or output leaves (rend
    - Integration is tested only at the wiring or in a rig, a named test set-up that wires real implementations.
 5. **User-visible text** comes only from resources, by key; code and data carry keys. Log, trace and developer text is not user-visible. Skipped in a project without UI. [compiler or linter, or the text gate]
 6. **No literal with a meaning in logic.** [compiler or linter]
-   - An implementation constant is named beside its only user.
+   - An implementation constant is named in the file of its only user.
    - A tunable reaches a block as a parameter or as the config type of its API, handed over by the wiring. A block never reads the central config place, and never fetches a tunable per event on a hot path.
 7. **A feature switch** is read once at the wiring, which picks the implementation; a block holds no switch. It is tested on and off.
 8. **Trace and measure points** sit at boundaries (event in, state transition, effect start and end, port call), never inside pure code, and cost nothing on a hot path when off.
