@@ -17,6 +17,7 @@ src/main/kotlin/<root path>/
   domain/<topic>/<Type>.kt             pure logic
   services/<name>/api/<Name>.kt        interface and its types
   services/<name>/impl/Default<Name>.kt
+  state/<name>/, effects/<name>/       as services/<name>/
 src/test/kotlin/<root path>/           only what `code-rules.md` rule 4 asks for
   domain/<topic>/<Type>Test.kt
   services/<name>/api/fake/Fake<Name>.kt
@@ -27,7 +28,7 @@ src/test/kotlin/<root path>/           only what `code-rules.md` rule 4 asks for
 - Multiplatform: the same tree under `src/commonMain/kotlin` and `src/commonTest/kotlin`; a platform's implementation goes to `services/<name>/impl/` of its source set (`src/androidMain/kotlin`, …).
 - Several Gradle modules: the same tree in each. A fake that another module's tests need goes to `src/testFixtures/kotlin` (Gradle plugin `java-test-fixtures`) or to a test-support module.
 
-Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for the composition root:
+Values for the kinds of `templates/arch-check.json` (`state_*` and `effect_*`: as `service_*`, with the dir `state` or `effects`), and `app` for the composition root:
 ```json
 [
   {"name": "domain", "globs": ["**/src/*/kotlin/<root path>/domain/**"],
@@ -40,8 +41,7 @@ Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for
    "can_wire_impl": true, "may_import_kinds": ["*"]}
 ]
 ```
-- A fake or a mock set-up lives beside the API it replaces, in `api/fake/`.
-- Fakes lie in the API kind, so its text rules would hit them: add the exemption `{"glob": "**/src/*{test,Test}*/**", "reason": "test code", "allow_patterns": true}`.
+- A fake or a mock set-up lives in `api/fake/` of the API it replaces, so the API kind's text rules would hit it: add the exemption `{"glob": "**/src/*{test,Test}*/**", "reason": "test code", "allow_patterns": true}`.
 - Add the project's own IO libraries (HTTP client, database, a logger other than SLF4J) to `impure_imports`.
 
 ## Patterns a project adds per kind
@@ -54,7 +54,7 @@ The language entry reaches only pure, API or all kinds. Each kind that renders (
 ```
 
 ## Central config place
-`app/config/Tunables.kt` is the only file that holds tunables. No other kind may import `app`, so a block gets its values only through its config type.
+No other kind may import `app`, so a block gets its tunables only through its config type.
 ```kotlin
 data class PlayerConfig(val retryLimit: Int, val timeout: Duration)        // services/player/api
 object Tunables { val player = PlayerConfig(retryLimit = 3, timeout = 5.seconds) }   // app/config
@@ -69,7 +69,6 @@ val player: Player = DefaultPlayer(Tunables.player, clock)                 // ap
 | A wildcard import counts for its package, so block rules hold, but `java.util.*` does not match the impure `java.util.Random` | Linter rule, detekt `WildcardImport`, with its default exception for `java.util.*` emptied |
 | An import split before a dot (`import a.b`, next line `.c`) compiles, but only its first line is read | One line per import; no gate |
 | A `typealias` hides the block it points to: users import only the alias | Text gate: no `typealias` in API files |
-| A call chain reaches a third block without an import (`a.current().owner.name`) | An API's signatures use only its own and `domain` types |
 | `expect` and `actual` share one package, so an `expect` in `api` puts platform code into the API kind | Interface in `api`, platform class in `impl`, chosen in the wiring; `expect` only inside `impl` or for the wiring |
 | Generated code under `build/` is excluded, so an import of it resolves to nothing | List its package in `virtual_packages` |
 | A clock, sleep or print call needs no impure import: `System.currentTimeMillis()`, `Thread.sleep()`, `println()`, `kotlin.time.Clock.System.now()` written in full | Linter rule, detekt `ForbiddenMethodCall` (preset) |

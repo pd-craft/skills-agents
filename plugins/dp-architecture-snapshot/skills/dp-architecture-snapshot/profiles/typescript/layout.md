@@ -4,7 +4,7 @@ Read at set-up and before editing the check config. Patterns for writing the cod
 
 ## Block and API
 - A block is a dir. Its API is the dir `api/` with the entry `api/index.ts`; its implementation is `impl/`.
-- `api/` holds the port as a type of functions and the readonly types in its signatures. `impl/` exports one factory, `createPlayer(config, …): Player`, which only the wiring imports.
+- `api/` holds the interface, a type of functions, and the readonly types in its signatures. `impl/` exports one factory, `createPlayer(config, …): Player`, which only the wiring imports.
 - Others import the dir, never a file in it: `import type { Player } from '@/services/player/api'`. The resolver `path` finds its `index.ts`.
 - The language has no visibility between "this file" and "everyone": what a file exports, any file can import. Only the structure check keeps `impl/` private.
 - `aliases` in the config repeats `paths` of `tsconfig.json`: `{"@/": "src/", "@test/": "test/"}`.
@@ -15,8 +15,9 @@ src/
   app/wiring.ts                        composition root
   app/config/tunables.ts               central config place
   domain/<topic>/<name>.ts             pure logic
-  services/<name>/api/index.ts         the port and its types
+  services/<name>/api/index.ts         interface and its types
   services/<name>/impl/<name>.ts       the factory
+  state/<name>/, effects/<name>/       as services/<name>/
 test/                                  only what `code-rules.md` rule 4 asks for
   domain/<topic>/<name>.test.ts
   services/<name>/api/fake/fake<Name>.ts
@@ -25,7 +26,7 @@ test/                                  only what `code-rules.md` rule 4 asks for
   services/<name>/impl/<name>.test.ts        the real one, through its API
 ```
 
-Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for the composition root:
+Values for the kinds of `templates/arch-check.json` (`state_*` and `effect_*`: as `service_*`, with the dir `state` or `effects`), and `app` for the composition root:
 ```json
 [
   {"name": "domain", "globs": ["{src,test}/domain/**"],
@@ -39,12 +40,12 @@ Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for
    "can_wire_impl": true, "may_import_kinds": ["*"]}
 ]
 ```
-- A fake or a mock set-up lives beside the API it replaces, in `api/fake/`.
+- A fake or a mock set-up lives in `api/fake/` of the API it replaces.
 - Test code gets the exemption `{"glob": "test/**", "reason": "test code", "allow_patterns": true, "allow_impure": true}`: fakes lie in the API kind, and the runner `node:test` is an impure import.
 - Add the project's own IO packages (HTTP client, database) and its logger and i18n packages to `impure_imports`.
 
 ## Central config place
-`app/config/tunables.ts` is the only file that holds tunables. No other kind may import `app`, so a block gets its values only through its config type.
+No other kind may import `app`, so a block gets its tunables only through its config type.
 ```ts
 export type PlayerConfig = { readonly retryLimit: number; readonly timeoutMs: number }; // services/player/api
 export const tunables = { player: { retryLimit: 3, timeoutMs: 5000 } } as const;       // app/config/tunables.ts

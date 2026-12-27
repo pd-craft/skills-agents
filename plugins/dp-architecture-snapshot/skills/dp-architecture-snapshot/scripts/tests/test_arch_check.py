@@ -2727,12 +2727,63 @@ class ShippedTemplateTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_shipped_config_is_valid_json_and_passes_cards_and_cover_once_filled_minimally(self) -> None:
-        shipped = self.TEMPLATE.read_text(encoding="utf-8")
-        json.loads(shipped)
-        filled = shipped
+    def _filled(self) -> str:
+        filled = self.TEMPLATE.read_text(encoding="utf-8")
         for placeholder, value in self.MINIMUM_FILL.items():
             filled = filled.replace(placeholder, value)
+        return filled
+
+    def _findings(self, mode: str, files: dict[str, str]) -> list[tuple[str, str]]:
+        """(rule, file) of each finding of `mode` for `files` (path -> imported path, or "") under the shipped kinds."""
+        config = json.loads(self._filled())
+        config["languages"]["text"]["import_regexes"] = ["^import (\\S+)$"]
+        write(self.root / "arch-check.json", json.dumps(config))
+        write(self.root / "known.json", "[]\n")
+        for path, target in files.items():
+            write(self.root / path, f"import {target}\n" if target else "\n")
+        rc, data, err = run_cli(self.root / "arch-check.json", mode)
+        self.assertEqual((rc, err), (1 if data["violations"] else 0, ""))
+        return [(v["rule"], v["file"]) for v in data["violations"]]
+
+    # state/app, services/player and effects/playback, each with its API; an import is a path from the importing file's dir
+    BLOCKS = {
+        "state/app/api/store.txt": "",
+        "state/app/impl/store.txt": "../api/store",
+        "services/player/api/player.txt": "",
+        "services/player/impl/player.txt": "../api/player",
+        "effects/playback/api/playback.txt": "",
+        "effects/playback/impl/playback.txt": "../../../state/app/api/store",
+    }
+
+    def test_an_effect_implementation_may_import_the_state_api_and_a_service_api(self) -> None:
+        self.assertEqual(self._findings("deps", self.BLOCKS), [])
+        self.assertEqual(self._findings("cover", self.BLOCKS), [])
+        calls_service = {"effects/playback/impl/calls.txt": "../../../services/player/api/player"}
+        self.assertEqual(self._findings("deps", {**self.BLOCKS, **calls_service}), [])
+
+    def test_no_other_api_and_no_service_implementation_may_import_the_state_api(self) -> None:
+        for path in ("services/player/api/uses.txt", "services/player/impl/uses.txt", "effects/playback/api/uses.txt"):
+            with self.subTest(file=path):
+                found = self._findings("deps", {**self.BLOCKS, path: "../../../state/app/api/store"})
+                self.assertEqual(found, [("direction", path)])
+                (self.root / path).unlink()
+
+    def test_an_api_may_not_import_the_api_of_another_block(self) -> None:
+        path = "services/recorder/api/recorder.txt"
+        found = self._findings("deps", {**self.BLOCKS, path: "../../player/api/player"})
+        self.assertEqual(found, [("direction", path)])
+
+    def test_an_implementation_without_its_api_is_a_finding(self) -> None:
+        for block, api in (("state/app", "store"), ("services/player", "player"), ("effects/playback", "playback")):
+            with self.subTest(block=block):
+                self.assertEqual(self._findings("cover", self.BLOCKS), [])
+                (self.root / f"{block}/api/{api}.txt").unlink()
+                files = {path: target for path, target in self.BLOCKS.items() if not path.startswith(f"{block}/api/")}
+                self.assertEqual(self._findings("cover", files), [("block-without-required-file", block)])
+
+    def test_shipped_config_is_valid_json_and_passes_cards_and_cover_once_filled_minimally(self) -> None:
+        json.loads(self.TEMPLATE.read_text(encoding="utf-8"))
+        filled = self._filled()
         # A placeholder is a whole JSON string; a regex's named group `(?P<block>` is not
         self.assertNotIn('"<', filled)
         config = self.root / "arch-check.json"

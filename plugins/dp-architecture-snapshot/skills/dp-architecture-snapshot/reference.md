@@ -8,7 +8,7 @@ The header of `<S>/arch-check.py` is the one home of the config keys, their synt
 | Keys | Purpose |
 |---|---|
 | `repos`, `languages` | Where code and docs are; how files and imports of a language are recognised; what counts as impure |
-| `kinds` | The structure rules, one entry per kind. `required_globs` names files each block must hold: by default none but the API's entry file where the language has one (`typescript`: `api/index.ts`). A project may add any file; a test or fake is there only when the project adds it |
+| `kinds` | The structure rules, one entry per kind. `required_globs` names files each block must hold: by default an implementation's API, and the API's entry file where the language has one (`typescript`: `api/index.ts`). A project may add any file, a test or fake too |
 | `forbidden_patterns` (of a language or a kind) | Text no source line may hold. `"lint": true` marks a code convention (`SKILL.md` § 6): mode `lint` finds it, not `text`. Known findings are kept by mode, so marking a pattern later turns its known entries into fixed ones and its findings into new ones: `baseline --add` |
 | `exemptions` | Intended exceptions by file, with reasons |
 | `cards` | Where cards are, which docs are watched, size caps |
@@ -43,11 +43,10 @@ The header of `<S>/arch-check.py` is the one home of the config keys, their synt
 - A profile's card holds the language form of the rules of `code-rules.md`, which it includes, and nothing else: a line without a keyword, type, idiom or tool of the language only repeats a rule and is deleted. Any other language rule enters a profile only when it names no project noun, has a recorded reason, a second project has used it, and the owner said yes to it.
 
 ## Files of this skill
+Beside those of `SKILL.md` § 8:
 
 | Path | Holds |
 |---|---|
-| `conventions.md` | The generic structure rules, read for planning and review |
-| `code-rules.md` | The generic code rules, included by the language cards |
 | `scripts/` | The check, the card loader, what they share, and their tests (`python3 -m unittest discover -s <S>/tests`) |
 | `templates/` | Skeletons of the snapshot files (`templates/README.md`) |
 | `profiles/<name>/` | § Languages and profiles |

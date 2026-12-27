@@ -21,6 +21,26 @@
       "pure": true
     },
     {
+      "name": "state_api",
+      "repo": "code",
+      "language": "<language>",
+      "globs": ["state/*/api/**"],
+      "block_regex": "^(?P<block>state/[^/]+)/api/",
+      "has_api_dir": true,
+      "is_api": true,
+      "may_import_kinds": ["domain"]
+    },
+    {
+      "name": "state_impl",
+      "repo": "code",
+      "language": "<language>",
+      "globs": ["state/*/impl/**"],
+      "block_regex": "^(?P<block>state/[^/]+)/impl/",
+      "has_api_dir": true,
+      "may_import_kinds": ["domain"],
+      "required_globs": ["**/{block}/api/*"]
+    },
+    {
       "name": "service_api",
       "repo": "code",
       "language": "<language>",
@@ -28,7 +48,7 @@
       "block_regex": "^(?P<block>services/[^/]+)/api/",
       "has_api_dir": true,
       "is_api": true,
-      "may_import_kinds": ["domain", "service_api"]
+      "may_import_kinds": ["domain"]
     },
     {
       "name": "service_impl",
@@ -37,7 +57,28 @@
       "globs": ["services/*/impl/**"],
       "block_regex": "^(?P<block>services/[^/]+)/impl/",
       "has_api_dir": true,
-      "may_import_kinds": ["domain", "service_api"]
+      "may_import_kinds": ["domain", "service_api"],
+      "required_globs": ["**/{block}/api/*"]
+    },
+    {
+      "name": "effect_api",
+      "repo": "code",
+      "language": "<language>",
+      "globs": ["effects/*/api/**"],
+      "block_regex": "^(?P<block>effects/[^/]+)/api/",
+      "has_api_dir": true,
+      "is_api": true,
+      "may_import_kinds": ["domain"]
+    },
+    {
+      "name": "effect_impl",
+      "repo": "code",
+      "language": "<language>",
+      "globs": ["effects/*/impl/**"],
+      "block_regex": "^(?P<block>effects/[^/]+)/impl/",
+      "has_api_dir": true,
+      "may_import_kinds": ["domain", "service_api", "state_api"],
+      "required_globs": ["**/{block}/api/*"]
     }
   ],
   "exemptions": [],

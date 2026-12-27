@@ -4,9 +4,9 @@ Read at set-up and before editing the check config. Patterns for writing the cod
 
 ## Block and API
 - A block is a dir. Its API is the headers in `api/`; its implementation is all of `impl/`, headers included.
-- `api/` holds value types and, for a port, one abstract class with a virtual destructor. `impl/` holds the class that implements it and a factory function, which only the wiring includes.
+- `api/` holds value types and, for a block with state or side effects, one abstract class with a virtual destructor. `impl/` holds the class that implements it and a factory function, which only the wiring includes.
 - Private members of a class in an API header expose their types and includes: use the abstract class, or hold a `std::unique_ptr` to a type defined in the `.cpp`.
-- All blocks share one include root, `src`, and every include is written from it: `#include "services/player/api/player.h"`. The dir in the path is what the resolver `include` and `globs` read. `include_roots` is `["src", "tests"]`, and `<own top dirs>` in `forbidden_patterns` becomes `app|domain|services`.
+- All blocks share one include root, `src`, and every include is written from it: `#include "services/player/api/player.h"`. The dir in the path is what the resolver `include` and `globs` read. `include_roots` is `["src", "tests"]`, and `<own top dirs>` in `forbidden_patterns` becomes `app|domain|effects|services|state`.
 - A shared library also hides its symbols: compiler setting `-fvisibility=hidden`, with an export macro on the API only.
 
 ## Greenfield layout
@@ -17,6 +17,7 @@ src/
   domain/<topic>/<type>.h, <type>.cpp  pure logic
   services/<name>/api/<name>.h         abstract class and its types
   services/<name>/impl/default_<name>.h, default_<name>.cpp
+  state/<name>/, effects/<name>/       as services/<name>/
 tests/                                 only what `code-rules.md` rule 4 asks for
   domain/<topic>/<type>_test.cpp
   services/<name>/api/fake/fake_<name>.h
@@ -26,7 +27,7 @@ tests/                                 only what `code-rules.md` rule 4 asks for
 ```
 - A C interface for another language is its own API dir with a C header; its `impl/` turns null pointers and codes into the types of the blocks behind it. Its header needs raw pointers: give it an exemption with `allow_patterns` and that reason.
 
-Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for the composition root:
+Values for the kinds of `templates/arch-check.json` (`state_*` and `effect_*`: as `service_*`, with the dir `state` or `effects`), and `app` for the composition root:
 ```json
 [
   {"name": "domain", "globs": ["{src,tests}/domain/**"],
@@ -39,8 +40,7 @@ Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for
    "can_wire_impl": true, "may_import_kinds": ["*"]}
 ]
 ```
-- A fake or a mock set-up lives beside the API it replaces, in `api/fake/`.
-- Fakes lie in the API kind, so its text rules would hit them: add the exemption `{"glob": "tests/**", "reason": "test code", "allow_patterns": true}`.
+- A fake or a mock set-up lives in `api/fake/` of the API it replaces, so the API kind's text rules would hit it: add the exemption `{"glob": "tests/**", "reason": "test code", "allow_patterns": true}`.
 - Add the headers of the project's own IO libraries and of its logger to `impure_imports`.
 
 ## Patterns a project adds per kind
@@ -53,7 +53,7 @@ The language entry reaches only pure, API or all kinds. Each kind without `is_ap
 ```
 
 ## Central config place
-`app/config/tunables.h` is the only file that holds tunables. No other kind may include `app`, so a block gets its values only through its config type (the sketch needs C++20).
+No other kind may include `app`, so a block gets its tunables only through its config type (the sketch needs C++20).
 ```cpp
 struct PlayerConfig { int retry_limit; int timeout_ms; };             // services/player/api/player.h
 inline constexpr PlayerConfig kPlayer{.retry_limit = 3, .timeout_ms = 5000};   // app/config/tunables.h
