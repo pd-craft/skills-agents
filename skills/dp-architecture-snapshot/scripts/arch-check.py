@@ -19,6 +19,7 @@ Config format (JSON, versioned):
         "include_roots": ["native"],                    // for include resolver
         "aliases": {"@/": "src/"},                      // for path resolver: import prefix -> dir relative to repo root; the longest matching prefix wins
         "index_names": ["index"],                       // for path resolver: dir import tries <dir>/<name> + each extension
+        "import_extension_map": {".js": [".ts"]},       // for path resolver: a written import extension -> source extensions tried after the written name (TypeScript imports './foo.js' for foo.ts); absent: no effect
         "virtual_packages": {                           // optional generated packages
           "com.example.gen": {"block": "gen", "kind": "foundation", "is_api": true}
         }
@@ -100,7 +101,7 @@ Exit codes:
   1  violations found (`deps`, `cover`, `cards`, `text`, `baseline:fixed`); `baseline` when it left findings out; `gate` when
      the structure check failed (no command ran)
   2  usage, config, or unsupported config_version error (a forbidden pattern without pattern or message, with a bad `in`
-     or a regex that does not compile, a bad impure_imports or required_globs too); `baseline` without baseline_file; `stamp` with no doc,
+     or a regex that does not compile, a bad impure_imports, import_extension_map or required_globs too); `baseline` without baseline_file; `stamp` with no doc,
      an invalid doc or a failing git call; a file that cannot be written; `gate` with a bad `gates` entry or with --json
   127 `gate` when a gate command cannot be started; otherwise `gate` exits with the failed gate's own code (1 when it is outside 1 to 255)
 """
@@ -298,6 +299,17 @@ def parse_text_rules(raw_rules: Any, where: str, scoped: bool) -> list[TextRule]
     return rules
 
 
+def parse_import_extension_map(raw: Any, where: str) -> None:
+    """A language's import_extension_map: non-empty extension keys, each a non-empty list of non-empty extensions."""
+    valid = isinstance(raw, dict) and all(
+        isinstance(k, str) and k
+        and isinstance(v, list) and v and all(isinstance(e, str) and e for e in v)
+        for k, v in raw.items()
+    )
+    if not valid:
+        config_error(f"{where} must map each written extension to a non-empty list of source extensions")
+
+
 def parse_kinds(raw_kinds: list[dict[str, Any]], raw_languages: dict[str, Any] | None = None) -> list[KindSpec]:
     language_rules = {
         lname: parse_text_rules(lcfg.get("forbidden_patterns", []), f"languages.{lname}.forbidden_patterns", scoped=True)
@@ -307,6 +319,8 @@ def parse_kinds(raw_kinds: list[dict[str, Any]], raw_languages: dict[str, Any] |
         lname: parse_impure_imports(lcfg.get("impure_imports", []), f"languages.{lname}.impure_imports")
         for lname, lcfg in (raw_languages or {}).items()
     }
+    for lname, lcfg in (raw_languages or {}).items():
+        parse_import_extension_map(lcfg.get("import_extension_map", {}), f"languages.{lname}.import_extension_map")
     specs: list[KindSpec] = []
     for k in raw_kinds:
         file_rules = []
@@ -660,6 +674,9 @@ def _resolve_path_import(
     for name in lcfg.get("index_names", []):
         # normpath: joined to the repo root, ".", the name would read "./index"
         candidates += [posixpath.normpath(posixpath.join(base, name)) + ext for ext in exts]
+    # Mapped names come last, so a covered file under the written name wins (TypeScript imports './foo.js' for foo.ts)
+    stem, written_ext = posixpath.splitext(base)
+    candidates += [stem + src_ext for src_ext in lcfg.get("import_extension_map", {}).get(written_ext, [])]
     for cand in candidates:
         if cand in ridx:
             return ridx[cand]

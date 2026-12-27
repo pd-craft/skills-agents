@@ -2065,6 +2065,37 @@ class PathResolverFixtureTests(unittest.TestCase):
             ("impure-import", "src/app/external.ts", "pure kind 'app' imports 'node:fs' (matched /^node:/ of language 'typescript')"),
         ])
 
+    def test_a_written_js_extension_resolves_to_its_source_file(self) -> None:
+        cfg = self._ts_config()
+        cfg["languages"]["typescript"]["import_extension_map"] = {".js": [".ts", ".tsx"]}
+        self._write_config(cfg)
+        write(self.code / "src/app/mapped.ts", "import { store } from '../features/beta/impl/store.js';\nexport const mapped = store;\n")
+        self.assertEqual(self._edges()["app"], ["alpha", "beta", "shared"])
+
+    def test_without_the_map_a_written_js_import_names_no_file(self) -> None:
+        write(self.code / "src/app/mapped.ts", "import { store } from '../features/beta/impl/store.js';\nexport const mapped = store;\n")
+        self.assertEqual(self._edges()["app"], ["alpha", "shared"])
+
+    def test_a_covered_file_under_the_written_name_wins_over_its_mapped_source(self) -> None:
+        cfg = self._ts_config()
+        cfg["languages"]["typescript"]["extensions"] = [".ts", ".js"]
+        cfg["languages"]["typescript"]["import_extension_map"] = {".js": [".ts"]}
+        cfg["kinds"].insert(2, {"name": "shared_js", "repo": "code", "language": "typescript", "globs": ["src/shared/**/*.js"]})
+        self._write_config(cfg)
+        write(self.code / "src/shared/util.js", "export const util = 2;\n")
+        write(self.code / "src/app/legacy.ts", "import { util } from '../shared/util.js';\nexport const legacy = util;\n")
+        self.assertIn("shared_js", self._edges()["app"])
+
+    def test_a_malformed_import_extension_map_exits_two(self) -> None:
+        for bad in (".ts", {".js": ".ts"}, {".js": []}, {".js": [""]}, {".js": [1]}, {"": [".ts"]}):
+            with self.subTest(map=bad):
+                cfg = self._ts_config()
+                cfg["languages"]["typescript"]["import_extension_map"] = bad
+                self._write_config(cfg)
+                rc, out, err = run_cli(self.config_path, "deps", as_json=False)
+                self.assertEqual((rc, out), (2, ""))
+                self.assertIn("import_extension_map", err)
+
 
 class ScriptLoadTests(unittest.TestCase):
     """The script started isolated, loaded by file path, or through a symlink still imports arch_common."""
