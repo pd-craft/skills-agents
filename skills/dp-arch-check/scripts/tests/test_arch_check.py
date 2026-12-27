@@ -1068,5 +1068,83 @@ class PathResolverFixtureTests(unittest.TestCase):
         self.assertEqual(self._edges()["app"], ["alpha", "beta"])
 
 
+class ScriptLoadTests(unittest.TestCase):
+    """The script started isolated, loaded by file path, or through a symlink still imports arch_common."""
+
+    LOADER = '''import importlib.util, sys
+spec = importlib.util.spec_from_file_location("arch_check", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.modules["arch_check"] = module
+spec.loader.exec_module(module)
+for name in ("load_config", "compile_glob", "match_any_glob", "parse_frontmatter"):
+    assert callable(getattr(module, name)), name
+assert module.compile_glob("a/**/b.{x,y}").match("a/c/d/b.y")
+print("loaded")
+'''
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.root = self.base / "project"
+        self.elsewhere = self.base / "elsewhere"
+        self.elsewhere.mkdir()
+        write(self.root / "code" / "src" / "app" / "main.ts", "export const app = 1;\n")
+        config = {
+            "config_version": 1,
+            "repos": {"code": "code"},
+            "languages": {
+                "typescript": {
+                    "extensions": [".ts"],
+                    "exclude_globs": [],
+                    "resolver": "path",
+                    "import_regexes": [r"^\s*import\s+[^'\"\n]*?\s+from\s+['\"]([^'\"\n]+)['\"]"],
+                },
+            },
+            "kinds": [{"name": "app", "repo": "code", "language": "typescript", "globs": ["src/app/**"]}],
+        }
+        self.config = self.root / "arch-check.json"
+        write(self.config, json.dumps(config, indent=2))
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _cover(self, script: Path) -> subprocess.CompletedProcess[str]:
+        proc = subprocess.run(
+            [sys.executable, "-I", "-B", str(script), "--config", str(self.config), "cover"],
+            capture_output=True,
+            text=True,
+            cwd=self.elsewhere,
+        )
+        self.assertNotIn("Traceback", proc.stderr)
+        return proc
+
+    def _check_cover_exit_codes(self, script: Path) -> None:
+        proc = self._cover(script)
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        # A file under no kind's glob is uncovered, so cover fails
+        write(self.root / "code" / "src" / "other" / "orphan.ts", "export const o = 2;\n")
+        proc = self._cover(script)
+        self.assertEqual(proc.returncode, 1, msg=proc.stdout + proc.stderr)
+
+    def test_loaded_by_file_path_from_another_dir_exposes_the_names(self) -> None:
+        loader = self.elsewhere / "load_arch_check.py"
+        write(loader, self.LOADER)
+        proc = subprocess.run(
+            [sys.executable, "-I", "-B", str(loader), str(SCRIPT)],
+            capture_output=True,
+            text=True,
+            cwd=self.elsewhere,
+        )
+        self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "loaded"), msg=proc.stderr)
+
+    def test_isolated_run_from_another_dir_checks_the_config(self) -> None:
+        self._check_cover_exit_codes(SCRIPT)
+
+    def test_isolated_run_through_a_symlinked_scripts_dir_checks_the_config(self) -> None:
+        link = self.base / "skill-link"
+        link.symlink_to(SCRIPT.parent, target_is_directory=True)
+        self._check_cover_exit_codes(link / "arch-check.py")
+
+
 if __name__ == "__main__":
     unittest.main()

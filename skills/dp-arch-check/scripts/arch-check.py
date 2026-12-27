@@ -91,141 +91,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+# Isolated mode (-I) and a load by file path do not put this dir on sys.path; resolve() makes
+# a symlinked start import arch_common from the real dir.
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from arch_common import (
+    _expand_braces,
+    _single_glob_to_regex,
+    compile_glob,
+    match_any_glob,
+    parse_frontmatter,
+)
+
 SUPPORTED_CONFIG_VERSION = 1
-
-
-# ---------------------------------------------------------------------------
-# Glob matching with proper ** and {a,b} support
-# ---------------------------------------------------------------------------
-
-def _expand_braces(pattern: str) -> list[str]:
-    """Expand a single level (or nested) {a,b} brace expressions."""
-    start = pattern.find("{")
-    if start == -1:
-        return [pattern]
-    depth = 0
-    end = -1
-    parts: list[str] = []
-    buf: list[str] = []
-    for i in range(start + 1, len(pattern)):
-        ch = pattern[i]
-        if ch == "{":
-            depth += 1
-            buf.append(ch)
-        elif ch == "}":
-            if depth == 0:
-                parts.append("".join(buf))
-                end = i
-                break
-            depth -= 1
-            buf.append(ch)
-        elif ch == "," and depth == 0:
-            parts.append("".join(buf))
-            buf = []
-        else:
-            buf.append(ch)
-    if end == -1:
-        return [pattern]
-    prefix = pattern[:start]
-    suffix = pattern[end + 1:]
-    out: list[str] = []
-    for part in parts:
-        out.extend(_expand_braces(prefix + part + suffix))
-    return out
-
-
-def _single_glob_to_regex(pat: str) -> str:
-    i = 0
-    n = len(pat)
-    out = ["^"]
-    while i < n:
-        if pat[i:i + 3] == "**/":
-            out.append("(?:.*/)?")
-            i += 3
-        elif pat[i:i + 2] == "**":
-            out.append(".*")
-            i += 2
-        elif pat[i] == "*":
-            out.append("[^/]*")
-            i += 1
-        elif pat[i] == "?":
-            out.append("[^/]")
-            i += 1
-        elif pat[i] == "[":
-            j = pat.find("]", i + 1)
-            if j == -1:
-                out.append(re.escape(pat[i]))
-                i += 1
-            else:
-                out.append(pat[i:j + 1])
-                i = j + 1
-        else:
-            out.append(re.escape(pat[i]))
-            i += 1
-    out.append("$")
-    return "".join(out)
-
-
-def compile_glob(pattern: str) -> re.Pattern[str]:
-    alts = [_single_glob_to_regex(p) for p in _expand_braces(pattern)]
-    return re.compile("|".join(f"(?:{a})" for a in alts))
-
-
-def match_any_glob(rel_path: str, patterns: list[re.Pattern[str]]) -> bool:
-    return any(p.match(rel_path) for p in patterns)
-
-
-# ---------------------------------------------------------------------------
-# Frontmatter parser (stdlib-only, handles scalars and lists)
-# ---------------------------------------------------------------------------
-
-def parse_frontmatter(text: str) -> dict[str, Any]:
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return {}
-    end_idx = -1
-    for i in range(1, len(lines)):
-        if lines[i].strip() == "---":
-            end_idx = i
-            break
-    if end_idx == -1:
-        return {}
-
-    data: dict[str, Any] = {}
-    current_key: str | None = None
-    for raw in lines[1:end_idx]:
-        stripped = raw.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if stripped.startswith("- ") and current_key is not None:
-            val = stripped[2:].strip()
-            if (len(val) >= 2) and (val[0] == val[-1]) and val[0] in ("'", '"'):
-                val = val[1:-1]
-            if not isinstance(data.get(current_key), list):
-                data[current_key] = []
-            data[current_key].append(val)
-            continue
-        m = re.match(r"^([A-Za-z0-9_-]+)\s*:\s*(.*)$", stripped)
-        if m:
-            key, val = m.group(1), m.group(2).strip()
-            current_key = key
-            if val == "":
-                data[key] = []
-            elif val.startswith("[") and val.endswith("]"):
-                inner = val[1:-1].strip()
-                items = []
-                if inner:
-                    for item in inner.split(","):
-                        s = item.strip()
-                        if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
-                            s = s[1:-1]
-                        items.append(s)
-                data[key] = items
-            else:
-                if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
-                    val = val[1:-1]
-                data[key] = val
-    return data
 
 
 # ---------------------------------------------------------------------------
