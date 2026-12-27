@@ -916,6 +916,36 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "watched": 1,
         })
 
+    def test_baseline_and_stamp_print_only_json_when_asked(self) -> None:
+        self._configure(["docs/architecture/system.md"], baseline=True)
+        self._add_findings()
+        base = self._git_commit_code("base")
+        self._write_watched_doc("docs/architecture/system.md", "abc1234")
+        rc, data, err = run_cli(self.config_path, "baseline")
+        created = sorted([self.ORPHAN_KEY, self.GHOST_KEY])
+        self.assertEqual((rc, data), (0, {"known": 2, "added": created, "removed": [], "left_out": []}), msg=err)
+
+        (self.code / self.ORPHAN_FILE).unlink()
+        write(self.code / self.SECOND_FILE, "package com.example.orphan\nclass Second\n")
+        rc2, data2, _ = run_cli(self.config_path, "baseline")
+        self.assertEqual((rc2, data2), (1, {"known": 1, "added": [], "removed": [self.ORPHAN_KEY], "left_out": [self.SECOND_KEY]}))
+
+        rc3, data3, err3 = run_cli(self.config_path, "stamp", extra=("docs/architecture/system.md",), cwd=self.docs)
+        self.assertEqual(
+            (rc3, data3),
+            (0, {"stamped": [{"doc": "docs/architecture/system.md", "old": "abc1234", "new": base}]}),
+            msg=err3,
+        )
+
+    def test_baseline_that_cannot_be_written_exits_two(self) -> None:
+        cfg = self._base_config()
+        cfg["baseline_file"] = "no-such-dir/baseline.json"
+        write(self.config_path, json.dumps(cfg))
+        rc, out, err = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual((rc, out), (2, ""))
+        self.assertIn("error: cannot write", err)
+        self.assertNotIn("Traceback", err)
+
     def test_map_is_refused_as_a_mode(self) -> None:
         rc, _, err = run_cli(self.config_path, "map", as_json=False)
         self.assertEqual(rc, 2)

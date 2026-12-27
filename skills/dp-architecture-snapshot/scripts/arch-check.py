@@ -961,6 +961,27 @@ def run_stale(config: dict[str, Any], repos: dict[str, Path]) -> list[dict[str, 
 
 
 # ---------------------------------------------------------------------------
+# File writes (shared by modes baseline and stamp)
+# ---------------------------------------------------------------------------
+
+def _replace_file(path: Path, data: bytes) -> None:
+    """Write the whole file or leave it as it was; an existing file keeps its mode. Exits 2 when it cannot."""
+    # Same directory as the target: os.replace is atomic only within one filesystem.
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        try:
+            tmp.write_bytes(data)
+            if path.exists():
+                shutil.copymode(path, tmp)
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+    except OSError as exc:
+        print(f"error: cannot write {path}: {exc}", file=sys.stderr)
+        sys.exit(2)
+
+
+# ---------------------------------------------------------------------------
 # Mode: baseline (writes baseline_file; not part of `all`)
 # ---------------------------------------------------------------------------
 
@@ -969,6 +990,7 @@ def run_baseline(
     config_path: Path,
     violations: list[Violation],
     add: bool,
+    as_json: bool,
 ) -> int:
     path = (config_path.parent / config["baseline_file"]).resolve()
     current = {v.key() for v in violations}
@@ -980,23 +1002,24 @@ def run_baseline(
     written = sorted((old & current) | added)
     removed = old - current
 
-    # Same directory as the target: os.replace is atomic only within one filesystem.
-    tmp = path.with_name(f".{path.name}.tmp")
-    try:
-        tmp.write_text(json.dumps(written, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
+    _replace_file(path, (json.dumps(written, indent=2) + "\n").encode("utf-8"))
 
-    for key in left_out:
-        print(f"not in the known list: {key}")
-    print(f"baseline: {len(written)} key(s) ({len(added)} added, {len(removed)} removed)")
+    if as_json:
+        report = {"known": len(written), "added": sorted(added), "removed": sorted(removed), "left_out": left_out}
+        print(json.dumps(report, indent=2))
+    else:
+        for key in left_out:
+            print(f"not in the known list: {key}")
+        print(f"baseline: {len(written)} key(s) ({len(added)} added, {len(removed)} removed)")
     return 1 if left_out else 0
 
 
 # ---------------------------------------------------------------------------
-# Findings of the check modes (shared by the check modes and status)
+# Findings of the check modes (shared by the check modes, baseline and status)
 # ---------------------------------------------------------------------------
+
+CHECK_MODES = ["deps", "cover", "cards"]
+
 
 def run_checks(
     config: dict[str, Any],
@@ -1071,7 +1094,7 @@ class StampPlan:
     after: str
 
 
-def run_stamp(config: dict[str, Any], repos: dict[str, Path], docs: list[str]) -> int:
+def run_stamp(config: dict[str, Any], repos: dict[str, Path], docs: list[str], as_json: bool) -> int:
     ccfg = config.get("cards", {})
     if not ccfg:
         print("error: mode stamp needs a cards section in the config", file=sys.stderr)
@@ -1130,24 +1153,17 @@ def run_stamp(config: dict[str, Any], repos: dict[str, Path], docs: list[str]) -
         return 2
     for plan in plans:
         if plan.after != plan.before:
-            # Same directory as the target: os.replace is atomic only within one filesystem.
-            tmp = plan.path.with_name(f".{plan.path.name}.tmp")
-            try:
-                tmp.write_bytes(plan.after.encode("utf-8"))
-                shutil.copymode(plan.path, tmp)
-                os.replace(tmp, plan.path)
-            finally:
-                tmp.unlink(missing_ok=True)
-        print(f"stamped {plan.rel}: {plan.old} -> {plan.new}")
+            _replace_file(plan.path, plan.after.encode("utf-8"))
+        if not as_json:
+            print(f"stamped {plan.rel}: {plan.old} -> {plan.new}")
+    if as_json:
+        print(json.dumps({"stamped": [{"doc": p.rel, "old": p.old, "new": p.new} for p in plans]}, indent=2))
     return 0
 
 
 # ---------------------------------------------------------------------------
 # Mode: status (one line on the snapshot's state, always exit 0; not part of `all`)
 # ---------------------------------------------------------------------------
-
-STATUS_MODES = ["deps", "cover", "cards"]
-
 
 def run_status(
     config: dict[str, Any],
@@ -1157,13 +1173,13 @@ def run_status(
     baseline: set[str],
     profiles_dir: Path,
 ) -> dict[str, Any]:
-    active, suppressed = run_checks(config, repos, kinds, files, baseline, STATUS_MODES, profiles_dir)
+    active, suppressed = run_checks(config, repos, kinds, files, baseline, CHECK_MODES, profiles_dir)
     modes = {
         m: {
             "new": sum(1 for v in active if v.mode == m),
             "known": sum(1 for v in suppressed if v.mode == m),
         }
-        for m in STATUS_MODES
+        for m in CHECK_MODES
     }
     fixed = sum(1 for v in active if v.mode == "baseline")
     stale = sum(1 for r in run_stale(config, repos) if r["status"] in ("stale", "error"))
@@ -1214,17 +1230,17 @@ def main(argv: list[str] | None = None) -> int:
     kinds = parse_kinds(config.get("kinds", []))
     profiles_dir = Path(args.profiles_dir).resolve() if args.profiles_dir else DEFAULT_PROFILES_DIR
     if args.mode == "stamp":
-        return run_stamp(config, repos, args.docs)
+        return run_stamp(config, repos, args.docs, args.as_json)
     if args.mode == "baseline":
         if not config.get("baseline_file"):
             print("error: mode baseline needs baseline_file in the config", file=sys.stderr)
             return 2
         files = discover_files(config, repos, kinds)
-        violations = run_cover(files) + run_deps(config, files, kinds) + run_cards(config, repos, profiles_dir)
-        return run_baseline(config, config_path, violations, args.add)
+        violations, _ = run_checks(config, repos, kinds, files, set(), CHECK_MODES, profiles_dir)
+        return run_baseline(config, config_path, violations, args.add, args.as_json)
     baseline = load_baseline(config, config_path)
 
-    modes = ["deps", "cover", "cards", "stale"] if args.mode == "all" else [args.mode]
+    modes = [*CHECK_MODES, "stale"] if args.mode == "all" else [args.mode]
     need_files = any(m in ("deps", "cover", "blocks", "status") for m in modes)
     files = discover_files(config, repos, kinds) if need_files else []
 
