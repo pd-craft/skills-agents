@@ -11,7 +11,7 @@ watch:
 <!-- fill: the project's rules that span kinds and that conventions.md does not state (generic rules by pointer only), and the intended exceptions that the config cannot express, each with its reason; delete this line -->
 
 ## Naming
-<!-- fill: the suffix each type role takes, and the naming rules that only this project has; generic rules: conventions.md § 3; delete this line -->
+<!-- fill: the prefix or suffix each type role takes, and the naming rules that only this project has; generic rules: conventions.md § 3; delete this line -->
 
 ## Where a thing goes
 <!-- fill: one row per kind of thing the project adds, its kind and dir at directory level; delete this line -->
@@ -28,7 +28,7 @@ watch:
 |---|---|---|
 
 ## Pointers
-<!-- fill: the paths of the flow docs, the rule cards and the decisions doc; delete this line -->
+<!-- fill: the paths of the flow docs, the rule cards and the decisions doc (no such doc: delete its line); delete this line -->
 - Flows: `<flows dir>/`
 - Cards: `<cards dir>/`
 - Decisions: `<decisions file>`

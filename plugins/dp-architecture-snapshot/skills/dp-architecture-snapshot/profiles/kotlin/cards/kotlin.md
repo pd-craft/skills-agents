@@ -21,7 +21,7 @@ How to write the code rules of `conventions.md` § 5 and § 6 in Kotlin. A brack
 **Boundary and tests**
 - An implementation is `internal`.
 - A test replaces only an API or a port at an end, by a plain class `Fake<Api>` or the project's one mocking library (`mockk<Player>()`); never a pure function, an `internal` type or a class in the middle. `mockkStatic`, `mockkObject`, `mockkConstructor` and Mockito's `mockStatic` and `mockConstruction` reach any code: the same limit holds for them.
-- A port's contract tests are an abstract class with `abstract fun create()`, and one subclass each for the fake and the real implementation; coroutines run in `runTest`. [structure check]
+- A port's contract tests are an abstract class with `abstract fun create()`, and one subclass each for the fake and the real implementation; coroutines run in `runTest`. [structure check: only that the files exist]
 
 **Across blocks**
 - User-visible text comes from a resource lookup such as `stringResource(…)`, also in content descriptions, notifications and messages made from an exception. [text gate]

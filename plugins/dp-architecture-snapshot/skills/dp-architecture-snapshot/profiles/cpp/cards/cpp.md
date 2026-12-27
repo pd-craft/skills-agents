@@ -26,7 +26,7 @@ How to write the code rules of `conventions.md` § 5 and § 6 in C++. A bracket 
 - An abstract class exists only as a port's API; elsewhere call the function or type directly. [text gate]
 - An expected failure never leaves an API as an exception.
 - A test replaces only an API or a port at an end, by a plain class that implements it in memory or a mock of it from the project's one mocking library (`MOCK_METHOD`); never a pure function or a type of `impl/`. A second definition at link time, `-Wl,--wrap` and a macro that renames a call reach any code: the same limit holds for them.
-- A port's contract tests are one suite parameterised by a factory, run for the fake and the real implementation. [structure check]
+- A port's contract tests are one suite parameterised by a factory, run for the fake and the real implementation. [structure check: only that the files exist]
 
 **Across blocks**
 - Text for the user leaves C++ as an enum or struct case that the UI maps to a key.

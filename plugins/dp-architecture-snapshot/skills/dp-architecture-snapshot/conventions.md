@@ -33,7 +33,7 @@ Read when planning, when placing something a plan did not, and at review; while 
 ## 3. Naming
 1. A dir path says the role first, then the topic.
 2. A file is named after its main type; a file of functions only, after what they compute or do.
-3. Types of one role share one suffix, which the project's map lists.
+3. Types of one role share one prefix or suffix, which the project's map lists.
 4. Tests mirror their block: the same path under the test root, the tested file's name plus the test suffix. [structure check: required file]
 
 ## 4. Adding

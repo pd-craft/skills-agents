@@ -24,7 +24,7 @@ How to write the code rules of `conventions.md` § 5 and § 6 in TypeScript. A b
 **Boundary and tests**
 - A block's API is its `api/index.ts`, which names each export. [linter]
 - A test replaces only an API or a port at an end, by a function `fakePlayer(): Player` or the project's one mocking library, passed to the factory; never a pure function, a type of `impl/` or a module in the middle. `vi.mock`, `jest.mock`, `mock.module` and `vi.stubGlobal` reach any code: the same limit holds for them.
-- A port's contract tests are a function `playerContract(create)` that the tests of the fake and of the real implementation call. [structure check]
+- A port's contract tests are a function `playerContract(create)` that the tests of the fake and of the real implementation call. [structure check: only that the files exist]
 
 **Across blocks**
 - User-visible text comes from a key lookup, also in `title`, `alt`, `placeholder` and `aria-label`. [linter]

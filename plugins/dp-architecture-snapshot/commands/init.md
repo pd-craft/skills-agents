@@ -19,7 +19,7 @@ Stop the run when: this host does not know the marketplace (Phase 1, first row; 
 
 ## Names used below
 - `<skill>`: `${CLAUDE_PLUGIN_ROOT}/skills/dp-architecture-snapshot`. A shell variable does not outlive one Bash call: write paths out in every command.
-- `<config>`: `docs/architecture/arch-check.json` in the docs repo, unless the project has one elsewhere.
+- `<config>`: `docs/architecture/arch-check.json` in the docs repo, unless the project has one elsewhere. Snapshot dir: the config's dir; unless the project names them otherwise it holds `digest.md`, `map.md`, `cards/`, `flows/` and `known-findings.json`.
 - `<check> <mode>`: `arch-check.py --config <config> <mode>`, by bare name: the plugin's `bin/` is on the Bash tool's PATH.
 - Common repo: the repo that holds this plugin; its `README.md` § Install sets a host up.
 
@@ -74,26 +74,26 @@ Trigger: the answers. Create only `missing` items, in this order; copy with `cp 
 
 | # | Item | From | `ok` when |
 |---|---|---|---|
-| 1 | Check config | `templates/arch-check.json` | `<check> blocks` exits 0; each `languages` entry equals its `language.json` but for filled placeholders and the owner's additions |
-| 2 | Known list | a file holding `[]` | it is a JSON list |
-| 3 | Digest | `templates/digest.md` | one row per kind of the config, under the size cap |
-| 4 | Map | `templates/map.md` | its front matter has a real `watch:` and `checked:` |
-| 5 | Cards | `templates/card.md`, one per block that needs one | `<check> cards` exits 0 |
-| 6 | Dirs and central config place (greenfield) | `layout.md` | the config place exists |
+| 1 | Known list | a file holding `[]` | it is a JSON list |
+| 2 | Check config | `templates/arch-check.json` | `<check> blocks` exits 0; each `languages` entry equals its `language.json` but for filled placeholders and the owner's additions |
+| 3 | Dirs and central config place (greenfield) | `layout.md` | the config place exists |
+| 4 | Digest | `templates/digest.md` | one row per kind of the config, under the size cap |
+| 5 | Map | `templates/map.md` | its front matter has a real `watch:` (`checked:` is set in Phase 6, step 5) |
+| 6 | Cards | `templates/card.md`, one per block that needs one | `<check> cards` exits 0 |
 | 7 | Presets the owner chose | `<skill>/profiles/<profile>/presets/`, to the places its `README.md` names | `diff` with the shipped file shows only filled placeholders |
 | 8 | Agent instructions | `templates/claude-md-lines.md` | every line is there, and the digest is imported |
 | 9 | Plugin entry | below | the marketplace is on this host, `enabledPlugins` holds the line, and no hook in the project's or the user's settings runs `card-loader.py` |
 | 10 | Gate | `templates/gate-lines.md` | the hook or CI step runs mode `gate` with `<config>` |
 
-**1.** Fill the template as `templates/README.md` says. Then:
+**2.** Fill the template as `templates/README.md` says. Then:
 - `repos`: from the config's dir; for the default place in one repo both are `../..`.
 - `kinds`: greenfield: lay each object of `layout.md` over the template kind of the same name; a kind that the template lacks also needs `repo` and `language`. Brownfield: the agreed draft. Add the exemptions, forbidden imports and per-kind patterns that `layout.md` asks for.
 - Placeholders inside a profile's `language.json`: values in `layout.md` § Block and API and from the project.
 - `profiles`, `gates` (`name`, `command` as a list, `cwd` a repo alias): set.
 
-**3–5.** Fill in only what was decided. A section without a decision keeps its `<!-- fill: … -->` line and goes into the report. Map `watch:`: the dirs of the API and wiring kinds. No card for a block without a decided contract or trap.
+**3.** The config place is a source file with an empty object. It is needed for a green gate: with no source file, `cards` fails with `empty-card` for the profile card. git keeps no empty dir: name them in the report.
 
-**6.** The config place is a source file with an empty object. It is needed for a green gate: with no source file, `cards` fails with `empty-card` for the profile card. git keeps no empty dir: name them in the report.
+**4–6.** Fill in only what was decided. Map § Naming and § Where a thing goes: from the tree of `layout.md` § Greenfield layout. A section without a decision keeps its `<!-- fill: … -->` line and goes into the report. Map `watch:`: the dirs of the API and wiring kinds. No card for a block without a decided contract or trap.
 
 **7.** Fill the placeholders from the kinds. Existing code adopts a preset as its `README.md` says, never through the known list.
 
@@ -139,4 +139,4 @@ Trigger: Phase 5 done, or a config found in Phase 1. In the second case first co
 1. One table, the language servers and the ten items of Phase 5: item → `ok` | `created` | `differs (left as is)` | `missing (owner said no)` | `unverified: <why>`.
 2. Open fill markers: `grep -rn 'fill:' <snapshot dir>`, and every `<…>` left in the config and presets. What stays by design: `templates/README.md`.
 3. Known list: count by rule, or empty.
-4. By hand: the sections to fill, a new session for plugins, the hook in each clone, § Install of the common repo on each other host, unverified presets (`presets/README.md`, column Verified), commits and stamps left open.
+4. By hand: the sections to fill, a new session for plugins, the hook in each clone, § Install of the common repo on each other host, unverified presets (`presets/README.md`, column Verified), the card lines whose preset was not adopted (review holds them until then: `SKILL.md` § 6), commits and stamps left open.

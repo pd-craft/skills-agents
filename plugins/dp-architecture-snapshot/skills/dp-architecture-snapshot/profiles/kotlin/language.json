@@ -12,7 +12,7 @@
     "^kotlin\\.io\\.(?!encoding\\.)",
     "^kotlinx\\.io\\.",
     "^okio\\.",
-    "^java\\.time\\.",
+    "^java\\.time\\.(?:Clock|InstantSource)\\b",
     "^kotlin\\.time\\.(?:Clock|TimeSource|measureTime|measureTimedValue)\\b",
     "^kotlin\\.system\\.",
     "^kotlinx\\.datetime\\.Clock\\b",

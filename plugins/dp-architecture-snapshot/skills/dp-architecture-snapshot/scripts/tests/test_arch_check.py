@@ -2145,10 +2145,10 @@ class ShippedProfileTests(unittest.TestCase):
             "beta": "package example.app.features.beta.api\nclass Beta\n",
             "core": "package example.app.core\nimport example.app.features.alpha.api.Alpha\nclass Core\n",
             "import": "import {}\n",
-            "impure": ["java.io.File", "kotlin.io.path.Path", "kotlinx.io.Source", "java.time.Instant", "kotlin.time.Clock", "kotlin.time.TimeSource",
+            "impure": ["java.io.File", "kotlin.io.path.Path", "kotlinx.io.Source", "java.time.Clock", "java.time.InstantSource", "kotlin.time.Clock", "kotlin.time.TimeSource",
                        "kotlin.time.measureTime", "kotlin.system.measureTimeMillis", "kotlinx.datetime.Clock", "kotlin.random.Random",
                        "java.util.concurrent.Executors", "kotlinx.coroutines.delay", "android.util.Log", "org.slf4j.Logger"],
-            "pure": ["kotlin.collections.ArrayList", "kotlin.time.Duration", "kotlin.io.encoding.Base64", "kotlinx.datetime.LocalDate", "java.util.Locale"],
+            "pure": ["kotlin.collections.ArrayList", "kotlin.time.Duration", "kotlin.io.encoding.Base64", "kotlinx.datetime.LocalDate", "java.time.Instant", "java.time.LocalDate", "java.util.Locale"],
         },
         "cpp": {
             "ext": "h",

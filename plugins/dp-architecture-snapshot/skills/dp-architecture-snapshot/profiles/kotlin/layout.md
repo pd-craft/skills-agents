@@ -75,6 +75,8 @@ val player: Player = DefaultPlayer(Tunables.player, clock)                 // ap
 | A call chain reaches a third block without an import (`a.current().owner.name`) | An API's signatures use only its own and `domain` types |
 | `expect` and `actual` share one package, so an `expect` in `api` puts platform code into the API kind | Interface in `api`, platform class in `impl`, chosen in the wiring; `expect` only inside `impl` or for the wiring |
 | Generated code under `build/` is excluded, so an import of it resolves to nothing | List its package in `virtual_packages` |
+| A clock, sleep or print call needs no impure import: `System.currentTimeMillis()`, `Thread.sleep()`, `println()`, `kotlin.time.Clock.System.now()` written in full | Linter rule, detekt `ForbiddenMethodCall` (preset) |
+| `Instant.now()` and `LocalDate.now()` need only the import of a value type, which a pure kind may have | No gate: review |
 
 ## Language server
 - JetBrains `kotlin-lsp`; set-up as a Claude Code plugin, start check and blind spots: skill `dp-kotlin-lsp`.

@@ -49,7 +49,7 @@ A fact that can be derived is not described; a rule that can be checked is not l
 | Plan or design | 1. `<check> status`. 2. For each stale doc the plan rests on: refresh it (below). 3. Ground the plan in `<check> blocks`, the digest, the map and the flows it touches. 4. Read `conventions.md` of this skill dir. 5. Name in the plan each kind and block that is added, moved or removed, and the dir of each new file; a new kind or an exception goes to the project's owner |
 | A step adds, moves or removes a file, block, kind or boundary that its plan does not name | Place it by `conventions.md` § 2 to § 4 and the map. Edit the config and the docs that describe it in the same step; then `<check> all` |
 | Commit | `<check> gate`; commit only on exit 0. It reads the working tree, not the git index |
-| A block of commits or a pull request is reviewed | 1. `<check> all`. 2. Each file, block, kind and import between blocks that the commits add is one the plan names (`git diff --name-status <base>..<head>`, `<check> blocks`). 3. In the changed code, the rules that no gate holds: the lines without a bracket in `conventions.md` and in the cards of the changed files |
+| A block of commits or a pull request is reviewed | 1. `<check> all`. 2. Each file, block, kind and import between blocks that the commits add is one the plan names (`git diff --name-status <base>..<head>`, `<check> blocks`). 3. In the changed code, the rules that no gate holds (§ 6), in `conventions.md` and in the cards of the changed files |
 | Work closes | `<check> stale`; refresh each doc it names |
 
 **Refresh** a stale doc: read what changed in the watched files since its `checked:` commit, correct the doc and, with the code committed, run `<check> stamp <doc>`. `stale` compares commits: a doc stamped before its code is committed turns stale at that commit. Never stamp a doc that was not compared with the code.
@@ -64,7 +64,7 @@ A fact that can be derived is not described; a rule that can be checked is not l
 
 ## 6. One rule, one gate
 - A rule has one gate, the strongest that can hold it (`conventions.md` § 7); the structure check there is this script. Import boundaries are checked here and in no linter.
-- A line of `conventions.md` or of a card ends with its gate in brackets; a line without one is held by review (§ 4).
+- A line of `conventions.md` or of a card ends with its gate in brackets. Review (§ 4) holds a line without one, and a line whose gate the project has not turned on (a preset not adopted, a pattern not in the config).
 - A plain ban is stated once, with the setting that holds it (a compiler or linter preset, a text pattern of the config). A card repeats it only as the pattern to write instead.
 
 ## 7. The check
