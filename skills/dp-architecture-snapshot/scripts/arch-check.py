@@ -98,7 +98,7 @@ Exit codes:
   1  violations found (`deps`, `cover`, `cards`, `text`, `baseline:fixed`); `baseline` when it left findings out; `gate` when
      the structure check failed (no command ran)
   2  usage, config, or unsupported config_version error (a forbidden pattern without pattern or message, with a bad `in`
-     or a regex that does not compile too); `baseline` without baseline_file; `stamp` with no doc,
+     or a regex that does not compile, a bad impure_imports or required_globs too); `baseline` without baseline_file; `stamp` with no doc,
      an invalid doc or a failing git call; a file that cannot be written; `gate` with a bad `gates` entry or with --json
   127 `gate` when a gate command cannot be started; otherwise `gate` exits with the failed gate's own code (1 when it is outside 1 to 255)
 """
@@ -172,6 +172,8 @@ class KindSpec:
     forbidden_blocks: list[re.Pattern[str]]
     file_rules: list[dict[str, Any]]
     pure: bool
+    # Of a pure kind: its language's impure_imports
+    impure_imports: list[re.Pattern[str]] = field(default_factory=list)
     # The kind's own forbidden patterns and those of its language that apply to it (mode text)
     text_rules: list[TextRule] = field(default_factory=list)
     # Glob templates: {block} is replaced per block, and each such block must hold a matching file (mode cover)
@@ -221,20 +223,20 @@ class GateSpec:
 # Config loading & discovery
 # ---------------------------------------------------------------------------
 
+def config_error(message: str) -> NoReturn:
+    print(f"error: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
 def load_config(config_path: Path) -> tuple[dict[str, Any], dict[str, Path]]:
     try:
         raw = json.loads(config_path.read_text(encoding="utf-8"))
     except Exception as exc:
-        print(f"error: failed to read config {config_path}: {exc}", file=sys.stderr)
-        sys.exit(2)
+        config_error(f"failed to read config {config_path}: {exc}")
 
     ver = raw.get("config_version")
     if ver != SUPPORTED_CONFIG_VERSION:
-        print(
-            f"error: unsupported config_version {ver!r} (expected {SUPPORTED_CONFIG_VERSION})",
-            file=sys.stderr,
-        )
-        sys.exit(2)
+        config_error(f"unsupported config_version {ver!r} (expected {SUPPORTED_CONFIG_VERSION})")
 
     base = config_path.parent
     repos: dict[str, Path] = {}
@@ -247,17 +249,25 @@ def require_repo(repos: dict[str, Path], alias: str | None) -> Path:
     """Root of a configured repo; an unknown alias or a missing dir is a config error (exit 2)."""
     root = repos.get(alias)
     if root is None or not root.exists():
-        print(f"error: repo {alias!r} does not exist: {root}", file=sys.stderr)
-        sys.exit(2)
+        config_error(f"repo {alias!r} does not exist: {root}")
     return root
 
 
+def config_regex(pattern: str, at: str) -> re.Pattern[str]:
+    try:
+        return re.compile(pattern)
+    except re.error as exc:
+        config_error(f"{at}: pattern /{pattern}/ does not compile: {exc}")
+
+
+def parse_impure_imports(raw: Any, where: str) -> list[re.Pattern[str]]:
+    # A bare string would be read as a list of one-letter patterns
+    if not isinstance(raw, list) or not all(isinstance(p, str) and p for p in raw):
+        config_error(f"{where} must be a list of non-empty regex strings")
+    return [config_regex(p, f"{where}[{i}]") for i, p in enumerate(raw)]
+
+
 TEXT_SCOPES = ("all", "pure", "api")
-
-
-def config_error(message: str) -> NoReturn:
-    print(f"error: {message}", file=sys.stderr)
-    sys.exit(2)
 
 
 def parse_text_rules(raw_rules: Any, where: str, scoped: bool) -> list[TextRule]:
@@ -279,17 +289,17 @@ def parse_text_rules(raw_rules: Any, where: str, scoped: bool) -> list[TextRule]
         scope = raw.get("in", "all")
         if scope not in TEXT_SCOPES:
             config_error(f"{at} (pattern /{pattern}/): 'in' must be one of pure, api, all, not {scope!r}")
-        try:
-            compiled = re.compile(pattern)
-        except re.error as exc:
-            config_error(f"{at}: pattern /{pattern}/ does not compile: {exc}")
-        rules.append(TextRule(pattern=compiled, message=message, scope=scope))
+        rules.append(TextRule(pattern=config_regex(pattern, at), message=message, scope=scope))
     return rules
 
 
 def parse_kinds(raw_kinds: list[dict[str, Any]], raw_languages: dict[str, Any] | None = None) -> list[KindSpec]:
     language_rules = {
         lname: parse_text_rules(lcfg.get("forbidden_patterns", []), f"languages.{lname}.forbidden_patterns", scoped=True)
+        for lname, lcfg in (raw_languages or {}).items()
+    }
+    language_impure = {
+        lname: parse_impure_imports(lcfg.get("impure_imports", []), f"languages.{lname}.impure_imports")
         for lname, lcfg in (raw_languages or {}).items()
     }
     specs: list[KindSpec] = []
@@ -330,6 +340,7 @@ def parse_kinds(raw_kinds: list[dict[str, Any]], raw_languages: dict[str, Any] |
                 forbidden_blocks=[re.compile(r) for r in k.get("forbidden_blocks", [])],
                 file_rules=file_rules,
                 pure=pure,
+                impure_imports=language_impure.get(k["language"], []) if pure else [],
                 text_rules=text_rules,
                 required_globs=required,
             )
@@ -343,16 +354,14 @@ def load_baseline(config: dict[str, Any], config_path: Path) -> set[str]:
         return set()
     p = (config_path.parent / bf).resolve()
     if not p.exists():
-        print(f"error: baseline_file not found: {p}", file=sys.stderr)
-        sys.exit(2)
+        config_error(f"baseline_file not found: {p}")
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
         if not isinstance(data, list):
             raise ValueError("baseline_file must contain a JSON list of violation keys")
         return {str(x) for x in data}
     except Exception as exc:
-        print(f"error: invalid baseline_file {p}: {exc}", file=sys.stderr)
-        sys.exit(2)
+        config_error(f"invalid baseline_file {p}: {exc}")
 
 
 def dir_globs(exclude_globs: Iterable[str]) -> list[re.Pattern[str]]:
@@ -717,8 +726,7 @@ def resolve_imports(
         lcfg = languages[sf.language]
         resolver = lcfg.get("resolver", "package")
         if resolver not in ("package", "include", "path"):
-            print(f"error: language {sf.language!r}: unknown resolver {resolver!r}", file=sys.stderr)
-            sys.exit(2)
+            config_error(f"language {sf.language!r}: unknown resolver {resolver!r}")
         for raw_imp in sf.raw_imports:
             targets: set[TargetInfo] = set()
             if resolver == "package":
@@ -778,10 +786,6 @@ def run_deps(
             )
     resolved, _ = resolve_imports(config, files, kinds)
     block_graph: dict[str, set[str]] = {}
-    impure_by_lang = {
-        lname: [re.compile(r) for r in lcfg.get("impure_imports", [])]
-        for lname, lcfg in config.get("languages", {}).items()
-    }
     impure_reported: set[tuple[str, str]] = set()
 
     for sf, raw_imp, targets in resolved:
@@ -801,8 +805,8 @@ def run_deps(
                 )
 
         # 1b. A pure kind forbids its language's impure imports; a repeated raw import is one finding
-        if k.pure and not sf.allow_impure and (sf.rel_path, raw_imp) not in impure_reported:
-            hit = next((p for p in impure_by_lang.get(sf.language, []) if p.search(raw_imp)), None)
+        if not sf.allow_impure and (sf.rel_path, raw_imp) not in impure_reported:
+            hit = next((p for p in k.impure_imports if p.search(raw_imp)), None)
             if hit is not None:
                 impure_reported.add((sf.rel_path, raw_imp))
                 violations.append(

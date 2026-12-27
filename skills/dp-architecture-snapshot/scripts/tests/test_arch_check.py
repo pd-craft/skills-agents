@@ -1378,6 +1378,19 @@ class ArchCheckFixtureTests(unittest.TestCase):
             ("impure-import", "pure kind 'domain' imports 'kotlinx.coroutines.Job' (matched /^kotlinx\\.coroutines\\./ of language 'kotlin')"),
         ])
 
+    def test_bad_impure_imports_exit_two_with_one_line_in_every_mode(self) -> None:
+        for impure, expected in (
+            ([r"^java", "(["], "languages.kotlin.impure_imports[1]: pattern /([/ does not compile"),
+            ("^java", "languages.kotlin.impure_imports must be a list of non-empty regex strings"),
+            ([""], "languages.kotlin.impure_imports must be a list of non-empty regex strings"),
+        ):
+            for mode in ("deps", "cards"):
+                with self.subTest(impure=impure, mode=mode):
+                    self._pure_config(impure={"kotlin": impure})
+                    rc, out, err = run_cli(self.config_path, mode, as_json=False)
+                    self.assertEqual((rc, out, len(err.splitlines())), (2, "", 1), msg=err)
+                    self.assertTrue(err.startswith(f"error: {expected}"), msg=err)
+
     def test_pure_kind_include_of_an_impure_header_fails(self) -> None:
         # native_impl does not forbid <thread> itself: only the language's impure_imports name it
         self._pure_config(pure_kinds=("native_impl",), impure={"cpp": [r"^<thread>$"]})
