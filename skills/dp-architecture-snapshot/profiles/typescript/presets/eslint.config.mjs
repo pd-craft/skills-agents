@@ -1,5 +1,5 @@
 // Profile typescript: the linter rules (ESLint and typescript-eslint) of the rule card.
-// Status: rule names and options checked against docs; selectors not run (node names checked against the parser source).
+// Status: run on ESLint 10.17.0 and 9.33.0, typescript-eslint 8.77.0, TypeScript 6.0.3: each rule and selector on a violating and a clean sample.
 // Adopt: save as eslint.config.mjs in the project root, fill the globs below, install the dev packages `eslint`,
 // `typescript-eslint` and a `typescript` that typescript-eslint supports (layout.md, Language server).
 // Every setting below names the rule it holds ("card": cards/typescript.md). A rule that is not listed here is off.
