@@ -177,7 +177,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
                     "has_api_dir": True,
                     "is_api": False,
                     "may_import_kinds": [],
-                    "forbidden_imports": [r"^<jni\.h>$", r"^<oboe/", r"^<android/", r"^<thread>$", r"^<mutex>$"],
+                    "forbidden_imports": [r"^<jni\.h>$", r"^<vendor/", r"^<android/", r"^<thread>$", r"^<mutex>$"],
                 },
                 {
                     "name": "native_jni",
@@ -203,7 +203,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
             ],
             "exemptions": [
                 {
-                    "glob": "**/AllocRigTests.kt",
+                    "glob": "**/WiringRigTests.kt",
                     "reason": "test rig wires the impl",
                     "can_wire_impl": True,
                     "may_import_kinds": ["service_impl"],
@@ -251,10 +251,10 @@ class ArchCheckFixtureTests(unittest.TestCase):
             self.code / "ui/src/commonMain/kotlin/com/example/ui/home/HomeScreen.kt",
             "package com.example.ui.home\nimport com.example.ui.theme.Theme\nimport com.example.ui.resources.Res\nimport com.example.services.alpha.api.AlphaApi\nclass HomeScreen\n",
         )
-        # Named allocation rig importing service_impl
+        # Test rig that wires the impl; the exemption matches it
         write(
-            self.code / "ui/src/commonTest/kotlin/com/example/ui/home/AllocRigTests.kt",
-            "package com.example.ui.home\nimport com.example.services.alpha.impl.AlphaImpl\nclass AllocRigTests\n",
+            self.code / "ui/src/commonTest/kotlin/com/example/ui/home/WiringRigTests.kt",
+            "package com.example.ui.home\nimport com.example.services.alpha.impl.AlphaImpl\nclass WiringRigTests\n",
         )
         # Root-package shell file wiring impl
         write(
@@ -352,8 +352,8 @@ class ArchCheckFixtureTests(unittest.TestCase):
     def test_import_of_an_exempt_file_makes_no_cycle(self) -> None:
         # services/alpha imports domain/math; the way back exists only in the exempt rig
         write(
-            self.code / "core/src/commonTest/kotlin/com/example/domain/math/AllocRigTests.kt",
-            "package com.example.domain.math\nimport com.example.services.alpha.impl.AlphaImpl\nclass AllocRigTests\n",
+            self.code / "core/src/commonTest/kotlin/com/example/domain/math/WiringRigTests.kt",
+            "package com.example.domain.math\nimport com.example.services.alpha.impl.AlphaImpl\nclass WiringRigTests\n",
         )
         rc, data, err = run_cli(self.config_path, "deps")
         self.assertEqual((rc, data["violations"]), (0, []), msg=err)
@@ -380,8 +380,8 @@ class ArchCheckFixtureTests(unittest.TestCase):
     def test_forbidden_headers_and_imports_fail(self) -> None:
         # <jni.h> outside native/jni/
         write(self.code / "native/core/engine.cpp", '#include <jni.h>\n#include "api/native.h"\n')
-        # Oboe & thread header in native/dsp/
-        write(self.code / "native/dsp/kernel.h", "#pragma once\n#include <oboe/Oboe.h>\n#include <thread>\n")
+        # A vendor and a thread header in native/dsp/
+        write(self.code / "native/dsp/kernel.h", "#pragma once\n#include <vendor/device.h>\n#include <thread>\n")
         # Coroutines in domain
         write(
             self.code / "core/src/commonMain/kotlin/com/example/domain/math/Mode.kt",
@@ -439,8 +439,8 @@ class ArchCheckFixtureTests(unittest.TestCase):
     def test_api_file_matched_by_a_wiring_exemption_passes(self) -> None:
         # The fixture's wiring exemption matches this name; without it the file would be flagged
         write(
-            self.code / "core/src/commonMain/kotlin/com/example/services/alpha/api/AllocRigTests.kt",
-            "package com.example.services.alpha.api\nimport com.example.services.alpha.impl.AlphaImpl\nclass AllocRigTests\n",
+            self.code / "core/src/commonMain/kotlin/com/example/services/alpha/api/WiringRigTests.kt",
+            "package com.example.services.alpha.api\nimport com.example.services.alpha.impl.AlphaImpl\nclass WiringRigTests\n",
         )
         self.assertEqual(self._api_imports_impl(), [])
 
@@ -619,8 +619,8 @@ class ArchCheckFixtureTests(unittest.TestCase):
     def _add_blocks_extras(self) -> None:
         # The exemption rig's import is the only edge from ui/home to domain/math.
         write(
-            self.code / "ui/src/commonTest/kotlin/com/example/ui/home/AllocRigTests.kt",
-            "package com.example.ui.home\nimport com.example.domain.math.Mode\nclass AllocRigTests\n",
+            self.code / "ui/src/commonTest/kotlin/com/example/ui/home/WiringRigTests.kt",
+            "package com.example.ui.home\nimport com.example.domain.math.Mode\nclass WiringRigTests\n",
         )
         write(self.code / "core/src/commonMain/kotlin/com/example/orphan/Orphan.kt", "package com.example.orphan\nclass Orphan\n")
 
