@@ -1746,6 +1746,18 @@ class ArchCheckFixtureTests(unittest.TestCase):
                     rc, out, err = run_cli(self.config_path, mode, as_json=False, extra=extra)
                     self.assertEqual((rc, out, err.strip()), (2, "", f"error: kind 'service_api' has no {key}"))
 
+    def test_a_kind_without_a_name_or_with_an_unknown_language_exits_two(self) -> None:
+        for key, value, message in (("name", None, "kind 'None' has no name"), ("language", "kotlyn", "kind 'service_api' names the unknown language 'kotlyn'")):
+            with self.subTest(key=key):
+                cfg = self._base_config()
+                kind = next(k for k in cfg["kinds"] if k["name"] == "service_api")
+                del kind[key]
+                if value is not None:
+                    kind[key] = value
+                write(self.config_path, json.dumps(cfg))
+                rc, out, err = run_cli(self.config_path, "deps", as_json=False)
+                self.assertEqual((rc, out, err.strip()), (2, "", f"error: {message}"))
+
 
     # Mode gate: the structure check, then the gates of the config in order, stopping at the first failure
     def _gates_config(self, gates: object, baseline: bool = False, watched_globs: list[str] | None = None) -> None:

@@ -100,7 +100,7 @@ Exit codes:
      `gate` when every gate passed
   1  violations found (`deps`, `cover`, `cards`, `text`, `baseline:fixed`); `baseline` when it left findings out; `gate` when
      the structure check failed (no command ran)
-  2  usage, config, or unsupported config_version error (a kind without its language or repo, a forbidden pattern without pattern or message, with a bad `in`
+  2  usage, config, or unsupported config_version error (a kind without its name, language or repo, or with an unknown language, a forbidden pattern without pattern or message, with a bad `in`
      or a regex that does not compile, a bad impure_imports, import_extension_map, required_globs or cards.conventions too); `baseline` without baseline_file; `stamp` with no doc,
      an invalid doc or a failing git call; a file that cannot be written; `gate` with a bad `gates` entry or with --json
   127 `gate` when a gate command cannot be started; otherwise `gate` exits with the failed gate's own code (1 when it is outside 1 to 255)
@@ -323,9 +323,11 @@ def parse_kinds(raw_kinds: list[dict[str, Any]], raw_languages: dict[str, Any] |
         parse_import_extension_map(lcfg.get("import_extension_map", {}), f"languages.{lname}.import_extension_map")
     specs: list[KindSpec] = []
     for k in raw_kinds:
-        for key in ("language", "repo"):
+        for key in ("name", "language", "repo"):
             if key not in k:
                 config_error(f"kind '{k.get('name')}' has no {key}")
+        if k["language"] not in (raw_languages or {}):
+            config_error(f"kind '{k['name']}' names the unknown language {k['language']!r}")
         file_rules = []
         for fr in k.get("file_rules", []):
             file_rules.append({
