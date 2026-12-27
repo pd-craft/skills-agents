@@ -1,0 +1,73 @@
+# TypeScript: layout, config place, traps, language server
+
+Read at set-up and when planning. Rules for writing the code: `cards/typescript.md`.
+
+## Block and API
+- A block is a dir. Its API is the dir `api/` with the entry `api/index.ts`; its implementation is `impl/`.
+- `api/` holds the port as a type of functions and the readonly types in its signatures. `impl/` exports one factory, `createPlayer(config, …): Player`, which only the wiring imports.
+- Others import the dir, never a file in it: `import type { Player } from '@/services/player/api'`. The resolver `path` finds its `index.ts`.
+- The language has no visibility between "this file" and "everyone": what a file exports, any file can import. Only the structure check keeps `impl/` private.
+- `aliases` in the config repeats `paths` of `tsconfig.json`: `{"@/": "src/", "@test/": "test/"}`.
+
+## Greenfield layout
+```
+src/
+  app/wiring.ts                        composition root
+  app/config/tunables.ts               central config place
+  domain/<topic>/<name>.ts             pure logic
+  services/<name>/api/index.ts         the port and its types
+  services/<name>/impl/<name>.ts       the factory
+test/
+  domain/<topic>/<name>.test.ts
+  services/<name>/api/fake/fake<Name>.ts
+  services/<name>/api/<name>.contract.ts     the suite, given a factory
+  services/<name>/api/fake<Name>.test.ts     the contract on the fake
+  services/<name>/impl/<name>.test.ts        the contract on the real one
+```
+
+Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for the composition root:
+```json
+[
+  {"name": "domain", "globs": ["{src,test}/domain/**"],
+   "block_regex": "^(?:src|test)/(?P<block>domain/[^/]+)/",
+   "required_globs": ["test/{block}/**/*.test.{ts,tsx}"]},
+  {"name": "service_api", "globs": ["{src,test}/services/*/api/**"],
+   "block_regex": "^(?:src|test)/(?P<block>services/[^/]+)/api/",
+   "required_globs": ["src/{block}/api/index.ts", "test/{block}/api/fake/*.ts", "test/{block}/api/*.contract.ts"]},
+  {"name": "service_impl", "globs": ["{src,test}/services/*/impl/**"],
+   "block_regex": "^(?:src|test)/(?P<block>services/[^/]+)/impl/",
+   "required_globs": ["test/{block}/impl/*.test.{ts,tsx}"]},
+  {"name": "app", "globs": ["{src,test}/app/**"],
+   "can_wire_impl": true, "may_import_kinds": ["*"]}
+]
+```
+- Test code gets the exemption `{"glob": "test/**", "reason": "test code", "allow_patterns": true, "allow_impure": true}`: fakes lie in the API kind, and the runner `node:test` is an impure import.
+- Add the project's own IO packages (HTTP client, database) to `impure_imports`.
+
+## Central config place
+`app/config/tunables.ts` is the only file that holds tunables. No other kind may import `app`, so a block gets its values only through its config type.
+```ts
+export type PlayerConfig = { readonly retryLimit: number; readonly timeoutMs: number }; // services/player/api
+export const tunables = { player: { retryLimit: 3, timeoutMs: 5000 } } as const;       // app/config/tunables.ts
+const player: Player = createPlayer(tunables.player, clock);                           // app/wiring.ts
+```
+
+## Traps of the structure check
+| It misses or misreads | Do |
+|---|---|
+| An `import { … } from` or `export { … } from` split over several lines is not seen, and formatters split long ones | In the project's config, change `[^'\\\"\\n]*?` to `[^'\\\";]*?` in the first two `import_regexes` |
+| An alias, a `package.json` `imports` entry or a workspace package that is not in `aliases` counts as external and is not checked | Add each to `aliases` in the same change as to `tsconfig.json` or `package.json` |
+| `import type` counts like any import, so types alone can close a cycle | Move the shared type to `domain/` |
+| A barrel file above the blocks (`services/index.ts`) hides which block is used | None above `api/`: such a file belongs to no kind, and mode `cover` reports it |
+| `import(name)` and `` import(`…`) `` are not seen | Dynamic import only in the wiring, with a quoted path. Text gate: `import(` not followed by a quote |
+| `.d.ts` files are excluded, and what `declare global` adds needs no import | In `.d.ts` only types for untyped packages, never own types |
+| `.js`, `.jsx`, `.vue` and `.svelte` files are not listed | Own code in the extensions of `language.json` |
+
+## Language server
+From the tools' own docs, package data and source; `unverified`: not run, since the server is not installed on the writing host.
+- `typescript-language-server`, which drives the `tsserver` of a TypeScript up to 6; the package `typescript` 7 has none. `unverified`
+- Install: `npm install -g typescript-language-server typescript@6`. `npm prefix -g` must name a user dir first; else `npm config set prefix ~/.local`. Never with root rights. `unverified`
+- typescript-eslint also needs a TypeScript below 6.1. A project that compiles with 7 keeps 6 beside it, as the package `@typescript/typescript6`. `unverified`
+- TypeScript 7 brings its own server, `tsc --lsp --stdio`: for a project without a TypeScript 6. `unverified`
+- Claude Code: the plugin `typescript-lsp@claude-plugins-official`, or an own plugin (layout: skill `dp-kotlin-lsp`, Setup) whose `.lsp.json` runs `typescript-language-server --stdio` for `.ts`, `.mts` and `.cts` (`typescript`) and `.tsx` (`typescriptreact`). `unverified`
+- Proof: `typescript-language-server --version` prints a version (installed). Then the LSP call `goToDefinition` on a name imported from another block's `api` returns its line in that `index.ts` (it answers for this project). `unverified`

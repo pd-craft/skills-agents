@@ -16,7 +16,16 @@ from fixture_env import ENV
 
 SCRIPT = Path(__file__).resolve().parent.parent / "arch-check.py"
 sys.path.insert(0, str(SCRIPT.parent))
-from arch_common import CONVENTIONS_CARD_ID, DEFAULT_PROFILES_DIR, HOOK_CONTEXT_LIMIT_CHARS, card_portion  # noqa: E402
+from arch_common import (  # noqa: E402
+    CONVENTIONS_CARD_ID,
+    DEFAULT_PROFILES_DIR,
+    HOOK_CONTEXT_LIMIT_CHARS,
+    card_portion,
+    compile_glob,
+    front_matter_list,
+    match_any_glob,
+    parse_frontmatter,
+)
 
 LIMIT = HOOK_CONTEXT_LIMIT_CHARS
 
@@ -2184,6 +2193,34 @@ class ShippedProfileTests(unittest.TestCase):
                     (1, [("impure-import", f"src/core/impure.{case['ext']}")]),
                     msg=err,
                 )
+
+    def test_each_profile_card_matches_every_extension_fits_the_hook_and_passes_mode_cards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in self.LANGUAGES:
+                card = DEFAULT_PROFILES_DIR / name / "cards" / f"{name}.md"
+                text = card.read_text(encoding="utf-8")
+                patterns = [compile_glob(p) for p in front_matter_list(parse_frontmatter(text), "paths")]
+                extensions = json.loads((DEFAULT_PROFILES_DIR / name / "language.json").read_text(encoding="utf-8"))["extensions"]
+                for ext in extensions:
+                    with self.subTest(language=name, extension=ext):
+                        self.assertTrue(match_any_glob(f"src/core/file{ext}", patterns))
+                with self.subTest(language=name):
+                    self.assertLess(len(card_portion(f"profile:{name}/{name}.md", text)), LIMIT)
+                write(root / f"src/core/file{extensions[0]}", "")
+            config = {
+                "config_version": 1,
+                "repos": {"code": "."},
+                "languages": {},
+                "kinds": [],
+                "cards": {"repo": "code", "code_repo": "code", "card_globs": ["cards/*.md"]},
+                "profiles": list(self.LANGUAGES),
+            }
+            config_path = root / "arch-check.json"
+            write(config_path, json.dumps(config))
+            rc, data, err = run_cli(config_path, "cards")
+            self.assertEqual((rc, data["violations"], err), (0, [], ""))
+
 
 
 class ScriptLoadTests(unittest.TestCase):

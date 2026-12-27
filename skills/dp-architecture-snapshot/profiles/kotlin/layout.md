@@ -1,0 +1,71 @@
+# Kotlin: layout, config place, traps, language server
+
+Read at set-up and when planning. Rules for writing the code: `cards/kotlin.md`.
+
+## Block and API
+- A block is a package below `<root package>`; its path is its dir (`services.player` is `services/player/`). The API is the sub-package `api`, the implementation the sub-package `impl`.
+- `api` holds the interface and the immutable types in its signatures. `impl` holds `internal` classes.
+- `internal` ends at the Gradle module, not at the block. With several blocks in one module only the structure check separates them; the composition root must then be in the same module, or `impl` offers a public factory function.
+- Kinds come from the path of a file (`globs`, `block_regex`), imports are resolved by package (resolver `package`). Both agree only while package and dir match: linter rule, detekt `InvalidPackageDeclaration`.
+- `<root path>` below is `<root package>` with `/` for `.`.
+
+## Greenfield layout
+```
+src/main/kotlin/<root path>/
+  app/Wiring.kt                        composition root
+  app/config/Tunables.kt               central config place
+  domain/<topic>/<Type>.kt             pure logic
+  services/<name>/api/<Name>.kt        interface and its types
+  services/<name>/impl/Default<Name>.kt
+src/test/kotlin/<root path>/
+  domain/<topic>/<Type>Test.kt
+  services/<name>/api/fake/Fake<Name>.kt
+  services/<name>/api/<Name>ContractTest.kt    abstract
+  services/<name>/api/Fake<Name>Test.kt        the contract on the fake
+  services/<name>/impl/Default<Name>Test.kt    the contract on the real one
+```
+- Multiplatform: the same tree under `src/commonMain/kotlin` and `src/commonTest/kotlin`; a platform's implementation goes to `services/<name>/impl/` of its source set (`src/androidMain/kotlin`, …).
+- Several Gradle modules: the same tree in each. A fake that another module's tests need goes to `src/testFixtures/kotlin` (Gradle plugin `java-test-fixtures`) or to a test-support module.
+
+Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for the composition root:
+```json
+[
+  {"name": "domain", "globs": ["**/src/*/kotlin/<root path>/domain/**"],
+   "block_regex": "/<root path>/(?P<block>domain/[^/]+)/",
+   "required_globs": ["**/{block}/**/*Test.kt"]},
+  {"name": "service_api", "globs": ["**/src/*/kotlin/<root path>/services/*/api/**"],
+   "block_regex": "/<root path>/(?P<block>services/[^/]+)/api/",
+   "required_globs": ["**/{block}/api/fake/*.kt", "**/{block}/api/*ContractTest.kt"]},
+  {"name": "service_impl", "globs": ["**/src/*/kotlin/<root path>/services/*/impl/**"],
+   "block_regex": "/<root path>/(?P<block>services/[^/]+)/impl/",
+   "required_globs": ["**/{block}/impl/*Test.kt"]},
+  {"name": "app", "globs": ["**/src/*/kotlin/<root path>/app/**"],
+   "can_wire_impl": true, "may_import_kinds": ["*"]}
+]
+```
+- Fakes lie in the API kind, so its text rules would hit them: add the exemption `{"glob": "**/src/*{test,Test}*/**", "reason": "test code", "allow_patterns": true}`.
+- Add the project's own IO libraries (HTTP client, database) to `impure_imports`.
+
+## Central config place
+`app/config/Tunables.kt` is the only file that holds tunables. No other kind may import `app`, so a block gets its values only through its config type.
+```kotlin
+data class PlayerConfig(val retryLimit: Int, val timeout: Duration)        // services/player/api
+object Tunables { val player = PlayerConfig(retryLimit = 3, timeout = 5.seconds) }   // app/config
+val player: Player = DefaultPlayer(Tunables.player, clock)                 // app/Wiring.kt
+```
+
+## Traps of the structure check
+| It misses or misreads | Do |
+|---|---|
+| Code of the same package needs no import | One package per dir; never put `api` and `impl` code in one package |
+| A fully qualified name in the code (`<root package>.services.player.impl.X()`) is no import | Text gate: `<root package>.` on a line that is not a `package` or `import` line |
+| A wildcard import counts for its package, so block rules hold, but `java.util.*` does not match the impure `java.util.Random` | Linter rule, detekt `WildcardImport`, with its default exception for `java.util.*` emptied |
+| A `typealias` hides the block it points to: users import only the alias | Text gate: no `typealias` in API files |
+| A call chain reaches a third block without an import (`a.current().owner.name`) | An API's signatures use only its own and `domain` types |
+| `expect` and `actual` share one package, so an `expect` in `api` puts platform code into the API kind | Interface in `api`, platform class in `impl`, chosen in the wiring; `expect` only inside `impl` or for the wiring |
+| Generated code under `build/` is excluded, so an import of it resolves to nothing | List its package in `virtual_packages` |
+
+## Language server
+- JetBrains `kotlin-lsp`; set-up as a Claude Code plugin, start check and blind spots: skill `dp-kotlin-lsp`.
+- Install: unpack the standalone archive of the newest release (`github.com/Kotlin/kotlin-lsp/releases`) under a user dir, `chmod +x <dir>/bin/intellij-server`, then `ln -s <dir>/bin/intellij-server ~/.local/bin/kotlin-lsp`. Never with root rights.
+- Proof: `kotlin-lsp --version` prints a version (installed), and the start check of `dp-kotlin-lsp` passes (it answers for this project).
