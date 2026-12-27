@@ -4,13 +4,14 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from fixture_env import ENV
 
 SCRIPT = Path(__file__).resolve().parent.parent / "card-loader.py"
 CARD_DIR = "docs/architecture/cards"
@@ -84,14 +85,13 @@ def _git(repo: Path, *args: str) -> None:
         check=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        env=ENV,
     )
 
 
 def _git_init(repo: Path) -> None:
     repo.mkdir(parents=True, exist_ok=True)
     _git(repo, "init", "-q")
-    _git(repo, "config", "user.email", "test@example.com")
-    _git(repo, "config", "user.name", "Test")
 
 
 def _write(path: Path, text: str) -> None:
@@ -149,7 +149,7 @@ class CardLoaderTests(unittest.TestCase):
         return ["--config", str(self.config), "--state-dir", str(self.state_dir), "--log", str(self.log_path)]
 
     def _run(self, stdin: str, *, args: list[str] | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-        base_env = {k: v for k, v in os.environ.items() if k not in LOADER_ENV}
+        base_env = {k: v for k, v in ENV.items() if k not in LOADER_ENV}
         base_env["HOME"] = str(self.home)
         base_env.update(env or {})
         # -I as the hook runs it; -B keeps bytecode out of the skill dir.
