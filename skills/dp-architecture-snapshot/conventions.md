@@ -44,7 +44,7 @@ A project's own rule or recorded exception wins over a rule here. The bracket af
 ## 5. Code
 1. **Functional core.** Logic is pure functions over immutable data; every changing input is a parameter, time and random values too. Side effects live only in the kinds made for them. [structure check: pure kind, text gate; compiler or linter]
 2. **One-way data flow.** Event, pure transition, new state, then views and effects. Views and effects never change state; an effect's result comes back as a new event. An app with state keeps it in a store; a request–response service has the same shape per request and needs no store; code without state or effects needs only rule 1.
-3. **No null or undefined in own code, own data types first.** [compiler or linter; for API and pure files also the text gate]
+3. **No null or undefined in own code, own data types first.** [compiler or linter, or the text gate]
    - Own data types, state and API signatures hold no nullable type.
    - Absence and failure are named cases of a type.
    - No sentinel value stands in for null, except a named one on a hot path where a wrapper would allocate.
