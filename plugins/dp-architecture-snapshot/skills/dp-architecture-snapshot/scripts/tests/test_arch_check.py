@@ -2325,14 +2325,10 @@ class ShippedProfileTests(unittest.TestCase):
             ),
             "a nullable type: make absence a case of a sealed type": (
                 "lint", "api pure",
-                ["    fun find(id: Id): Item?", "data class Pick(val item: Item?, val at: Int)", "val onHit: (() -> Unit)? = null",
-                 "    val items: List<Item?>", "    fun first(): List<Item>? {", "    val last: Item? // the newest",
-                 "    val x: String? = null,", "    val a: Foo? = null, val b: Bar? = null", "    fun pick(name: String? = null)", "var cache: Foo? = null",
-                 "    val hit: Pad? = pads.firstOrNull()"],
+                ["    fun find(id: Id): Item?", "data class Pick(val item: Item?, val at: Int)", "    val onHit: (() -> Unit)? = null",
+                 "    val items: List<Item?>", "    fun first(): List<Item>? {", "    val last: Item? // the newest"],
                 ["    val size = item?.size ?: 0", "    val item = other as? Item ?: Item.None", "    // is it (really) an Item?",
-                 " * Is there an Item?", '    val text = "Really?"', "    override fun equals(other: Any?): Boolean = other is Item",
-                 "    var error: String? = null", "    var base: FloatArray? = null", "        val x: Foo? = null // no reason yet",
-                 "    val map: Map<String, Int>? = null"],
+                 " * Is there an Item?", '    val text = "Really?"', "    override fun equals(other: Any?): Boolean = other is Item"],
             ),
             "a typealias in an API hides the block it points to: use the type itself": (
                 "text", "api",

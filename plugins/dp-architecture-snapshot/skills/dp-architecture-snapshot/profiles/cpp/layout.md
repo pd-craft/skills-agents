@@ -71,7 +71,6 @@ auto player = make_player(kPlayer, clock);                            // app/wir
 | A macro acts in files that never name its block | No macro in an API; use `constexpr`, a template or an inline function |
 | `#if` branches are all read, whatever the build | Platform code in its own `impl/` file, chosen by the build |
 | `.cc`, `.cxx`, `.hh`, `.ipp` files are not listed, and C++20 `import` is not read | Use the extensions of `language.json` or add the others there; no modules |
-| The null-pointer pattern also reports a local pointer set to `nullptr`: it cannot tell a local from a member | Rewrite it (`std::optional`, a reference) or exempt the file with its reason |
 
 ## Language server
 - `clangd`; compile database, set-up as a Claude Code plugin, start check and blind spots: skill `dp-clangd-lsp`.
