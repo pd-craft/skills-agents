@@ -2126,31 +2126,37 @@ class ShippedProfileTests(unittest.TestCase):
 
     PLACEHOLDERS = {"<root package>": "example.app", "<source root>": "src", "<own top dirs>": "core|features",
                     "<alias prefix>": "@/", "<alias dir>": "src/"}
-    # Per language: the file extension, the three files of the fixture, and one impure and one pure import line
+    # Per language: the file extension, the three files of the fixture, and what an impure and a pure import may name
     LANGUAGES = {
         "kotlin": {
             "ext": "kt",
             "alpha": "package example.app.features.alpha.api\nimport example.app.features.beta.api.Beta\nclass Alpha\n",
             "beta": "package example.app.features.beta.api\nclass Beta\n",
             "core": "package example.app.core\nimport example.app.features.alpha.api.Alpha\nclass Core\n",
-            "impure": "import java.io.File\n",
-            "pure": "import kotlin.collections.ArrayList\n",
+            "import": "import {}\n",
+            "impure": ["java.io.File", "kotlin.io.path.Path", "kotlinx.io.Source", "java.time.Instant", "kotlin.time.Clock", "kotlin.time.TimeSource",
+                       "kotlin.time.measureTime", "kotlin.system.measureTimeMillis", "kotlinx.datetime.Clock", "kotlin.random.Random",
+                       "java.util.concurrent.Executors", "kotlinx.coroutines.delay", "android.util.Log", "org.slf4j.Logger"],
+            "pure": ["kotlin.collections.ArrayList", "kotlin.time.Duration", "kotlin.io.encoding.Base64", "kotlinx.datetime.LocalDate", "java.util.Locale"],
         },
         "cpp": {
             "ext": "h",
             "alpha": '#include "features/beta/api/beta.h"\n',
             "beta": "#pragma once\n",
             "core": '#include "features/alpha/api/alpha.h"\n',
-            "impure": "#include <chrono>\n",
-            "pure": "#include <vector>\n",
+            "import": "#include {}\n",
+            "impure": ["<chrono>", "<ctime>", "<time.h>", "<random>", "<thread>", "<mutex>", "<shared_mutex>", "<semaphore>", "<fstream>", "<cstdio>",
+                       "<stdio.h>", "<print>", "<fcntl.h>", "<sys/stat.h>"],
+            "pure": ["<vector>", "<string>", "<cmath>", "<optional>", "<sstream>"],
         },
         "typescript": {
             "ext": "ts",
             "alpha": "import { beta } from '@/features/beta/api/beta';\nexport const alpha = beta;\n",
             "beta": "export const beta = 1;\n",
             "core": "import { alpha } from '@/features/alpha/api/alpha';\nexport const core = alpha;\n",
-            "impure": "import fs from 'node:fs';\n",
-            "pure": "import path from 'path';\n",
+            "import": "import * as it from '{}';\n",
+            "impure": ["node:fs", "fs", "fs/promises", "node:timers/promises", "timers/promises", "http2", "dns", "node:test", "node:crypto", "worker_threads"],
+            "pure": ["node:path", "path", "node:url", "node:assert/strict", "node:util", "os-locale"],
         },
     }
 
@@ -2339,17 +2345,16 @@ class ShippedProfileTests(unittest.TestCase):
                 msg=err,
             )
 
-    def test_a_pure_kind_forbids_the_impure_import_and_allows_the_pure_one(self) -> None:
+    def test_a_pure_kind_forbids_each_impure_import_and_allows_the_pure_ones(self) -> None:
         for name, case in self.LANGUAGES.items():
             with self.subTest(language=name), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 config_path = self._project(root, name, core_pure=True)
-                write(root / f"code/src/core/impure.{case['ext']}", case["impure"])
-                write(root / f"code/src/core/pure.{case['ext']}", case["pure"])
+                write(root / f"code/src/core/core.{case['ext']}", "".join(case["import"].format(n) for n in case["impure"] + case["pure"]))
                 rc, data, err = run_cli(config_path, "deps")
                 self.assertEqual(
-                    (rc, [(v["rule"], v["file"]) for v in data["violations"]]),
-                    (1, [("impure-import", f"src/core/impure.{case['ext']}")]),
+                    (rc, [v["key"] for v in data["violations"]]),
+                    (1, [f"deps|impure-import|src/core/core.{case['ext']}|pure kind 'core' imports '{n}'" for n in case["impure"]]),
                     msg=err,
                 )
 

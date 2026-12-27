@@ -13,8 +13,8 @@
   ],
   "import_extension_map": {".js": [".ts", ".tsx"], ".mjs": [".mts"], ".cjs": [".cts"], ".jsx": [".tsx"]},
   "impure_imports": [
-    "^node:",
-    "^(fs|fs/promises|net|http|https|child_process|worker_threads|os|process|timers|crypto|readline)$"
+    "^node:(?!(?:assert|buffer|path|punycode|querystring|string_decoder|url|util)(?:/|$))",
+    "^(?:async_hooks|child_process|cluster|crypto|dgram|dns|events|fs|http|http2|https|inspector|net|os|perf_hooks|process|readline|repl|stream|timers|tls|tty|v8|vm|worker_threads|zlib)(?:/|$)"
   ],
   "forbidden_patterns": [
     {
