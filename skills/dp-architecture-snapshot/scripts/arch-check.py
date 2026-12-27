@@ -80,6 +80,7 @@ Front matter of the docs repo's files: a card has `paths:` (globs in the code re
 Modes `deps`, `cover`, `cards` and `text` check, `stale` reports watched docs whose `watch:` files changed since `checked:`,
 `blocks` reports the blocks found in the code; `all` runs deps, cover, cards, text and stale. `--json` works with every mode
 but `gate`.
+Mode `cards` reports a card longer than the hook context limit (`card-over-hook-limit`): the loader can never send it.
 Mode `text` reads each covered file that has an applicable forbidden pattern and reports each matching line once per
 (pattern, stripped line text): the finding carries no line number, so its known key holds while lines move.
 Mode `baseline` (not in `all`) writes baseline_file from the findings of deps, cover, cards and text: it creates the
@@ -123,6 +124,8 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 from arch_common import (
     DEFAULT_PROFILES_DIR,
+    HOOK_CONTEXT_LIMIT_CHARS,
+    card_portion,
     compile_glob,
     front_matter_list,
     match_any_glob,
@@ -974,6 +977,20 @@ def _list_repo_files(repo_root: Path, exclude_globs: list[re.Pattern[str]]) -> l
     return out
 
 
+def _over_hook_limit(card_id: str, text: str) -> Violation | None:
+    """The finding for a card whose portion, as the loader sends it, is longer than the hook limit alone."""
+    size = len(card_portion(card_id, text))
+    if size <= HOOK_CONTEXT_LIMIT_CHARS:
+        return None
+    return Violation(
+        mode="cards",
+        rule="card-over-hook-limit",
+        file=card_id,
+        detail=f"{size} characters as sent by the hook, limit {HOOK_CONTEXT_LIMIT_CHARS}: the card can never load",
+        key_detail="longer than the hook limit",  # the measured size is not in the key: the card keeps its known key as it grows
+    )
+
+
 def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path) -> list[Violation]:
     violations: list[Violation] = []
     ccfg = config.get("cards", {})
@@ -1034,7 +1051,11 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
         if not match_any_glob(rel, card_globs):
             continue
         project_cards.append(rel)
-        fm = parse_frontmatter((docs_repo / rel).read_text(encoding="utf-8", errors="replace"))
+        text = (docs_repo / rel).read_text(encoding="utf-8", errors="replace")
+        over_limit = _over_hook_limit(rel, text)
+        if over_limit is not None:
+            violations.append(over_limit)
+        fm = parse_frontmatter(text)
         paths = front_matter_list(fm, "paths")
         if not paths:
             continue
@@ -1089,7 +1110,11 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
                 )
             )
     for card_id, path in profile_cards(profiles_dir, profiles, project_cards):
-        fm = parse_frontmatter(path.read_text(encoding="utf-8", errors="replace"))
+        text = path.read_text(encoding="utf-8", errors="replace")
+        over_limit = _over_hook_limit(card_id, text)
+        if over_limit is not None:
+            violations.append(over_limit)
+        fm = parse_frontmatter(text)
         paths = front_matter_list(fm, "paths")
         if not paths:
             continue

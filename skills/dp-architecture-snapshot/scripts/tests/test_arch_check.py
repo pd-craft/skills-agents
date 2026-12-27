@@ -14,6 +14,10 @@ from pathlib import Path
 from fixture_env import ENV
 
 SCRIPT = Path(__file__).resolve().parent.parent / "arch-check.py"
+sys.path.insert(0, str(SCRIPT.parent))
+from arch_common import HOOK_CONTEXT_LIMIT_CHARS, card_portion  # noqa: E402
+
+LIMIT = HOOK_CONTEXT_LIMIT_CHARS
 
 
 def run_cli(
@@ -836,6 +840,70 @@ class ArchCheckFixtureTests(unittest.TestCase):
         write(digest, "x" * 128)
         rc2, data2, _ = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(self.root / "host-b")))
         self.assertEqual((rc2, [(v["rule"], v["file"]) for v in data2["violations"]]), (1, [("fixed", "docs/architecture/digest.md")]))
+
+    # --- cards: the hook size limit -----------------------------------------------------
+
+    def _hook_limit_config(self) -> None:
+        """Clears the cards dir's size cap (512 B), which would report the same long card again."""
+        cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
+        cfg["cards"]["size_caps"] = {}
+        write(self.config_path, json.dumps(cfg))
+
+    @staticmethod
+    def _sized_card(card_id: str, portion_chars: int, paths: str = "native/dsp/**") -> str:
+        """Card text whose portion, as the hook sends it under card_id, is portion_chars long; its paths glob is paths."""
+        text = f'---\npaths:\n  - "{paths}"\n---\n# Sized\nx'  # the last character is not a space: strip() keeps it
+        return text + "x" * (portion_chars - len(card_portion(card_id, text)))
+
+    def test_a_card_one_character_over_the_hook_limit_is_a_finding(self) -> None:
+        self._hook_limit_config()
+        card = "docs/architecture/cards/big.md"
+        write(self.docs / card, self._sized_card(card, LIMIT + 1))
+        rc, data, err = run_cli(self.config_path, "cards")
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual(data["violations"], [{
+            "mode": "cards",
+            "rule": "card-over-hook-limit",
+            "file": card,
+            "detail": f"{LIMIT + 1} characters as sent by the hook, limit {LIMIT}: the card can never load",
+            "key": f"cards|card-over-hook-limit|{card}|longer than the hook limit",
+        }])
+
+    def test_a_card_exactly_at_the_hook_limit_passes(self) -> None:
+        self._hook_limit_config()
+        card = "docs/architecture/cards/big.md"
+        write(self.docs / card, self._sized_card(card, LIMIT))
+        rc, data, err = run_cli(self.config_path, "cards")
+        self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+
+    def test_a_profile_card_one_character_over_the_hook_limit_is_a_finding(self) -> None:
+        profiles = self._profiles(["ts"])
+        card = "profile:ts/big.md"
+        write(profiles / "ts/cards/big.md", self._sized_card(card, LIMIT + 1, paths="**/*.kt"))
+        rc, data, err = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(profiles)))
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual(
+            [(v["rule"], v["file"], v["detail"]) for v in data["violations"]],
+            [("card-over-hook-limit", card, f"{LIMIT + 1} characters as sent by the hook, limit {LIMIT}: the card can never load")],
+        )
+
+    def test_a_profile_card_exactly_at_the_hook_limit_passes(self) -> None:
+        profiles = self._profiles(["ts"])
+        card = "profile:ts/big.md"
+        write(profiles / "ts/cards/big.md", self._sized_card(card, LIMIT, paths="**/*.kt"))
+        rc, data, err = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(profiles)))
+        self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+
+    def test_a_known_hook_limit_finding_stays_known_when_the_card_grows(self) -> None:
+        self._enable_baseline()
+        self._hook_limit_config()
+        card = "docs/architecture/cards/big.md"
+        write(self.docs / card, self._sized_card(card, LIMIT + 1))
+        rc0, out0, err0 = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual(rc0, 0, msg=err0)
+        write(self.docs / card, self._sized_card(card, LIMIT + 5))
+        rc, data, err = run_cli(self.config_path, "cards")
+        self.assertEqual((rc, data["violations"], data["suppressed"]), (0, [], 1), msg=err)
 
     # --- stamp and status ---------------------------------------------------
 
