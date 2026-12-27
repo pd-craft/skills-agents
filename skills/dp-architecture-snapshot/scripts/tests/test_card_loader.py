@@ -15,6 +15,9 @@ from pathlib import Path
 
 from fixture_env import ENV
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from arch_common import CARD_SEPARATOR, HOOK_CONTEXT_LIMIT_CHARS, card_portion  # noqa: E402
+
 SCRIPT = Path(__file__).resolve().parent.parent / "card-loader.py"
 CARD_DIR = "docs/architecture/cards"
 CARD_GLOBS = [f"{CARD_DIR}/*.md"]
@@ -114,6 +117,22 @@ def _card_ids(result: dict | None) -> list[str]:
     if result is None:
         return []
     return re.findall(r"^<!-- card: (\S+) -->$", result["hookSpecificOutput"]["additionalContext"], flags=re.M)
+
+
+# Portion tests: a probe file that only the sized cards match (kotlin.md would match a .kt probe).
+PROBE = "sized/probe.txt"
+SIZED_GLOB = "sized/**"
+LIMIT = HOOK_CONTEXT_LIMIT_CHARS
+SEP = len(CARD_SEPARATOR)
+HALF = LIMIT // 2
+SMALL = LIMIT // 10
+THIRD = LIMIT // 3  # any two of three such portions fit under the limit, all three do not
+
+
+def sized_text(card: str, portion_chars: int) -> str:
+    """Card text whose portion, as the loader sends it under the id `card`, is exactly portion_chars long."""
+    text = card_text(card, [SIZED_GLOB]) + "x"  # a non-space last character: strip() keeps it
+    return text + "x" * (portion_chars - len(card_portion(card, text)))
 
 
 class CardLoaderTests(unittest.TestCase):
@@ -629,6 +648,83 @@ class CardLoaderTests(unittest.TestCase):
         ctx = res["hookSpecificOutput"]["additionalContext"]
         self.assertIn("Fixture rule of first-lang.", ctx)
         self.assertNotIn("second-lang", ctx)
+
+    # --- Hook size limit: the cards of one call go out as portions that fit the limit ---------
+
+    def _sized_cards(self, portions: dict[str, int]) -> list[str]:
+        """Writes cards by file name -> portion size, each matching only PROBE; returns their ids in order."""
+        _write(self.code / PROBE, "// stub\n")
+        for name, portion_chars in portions.items():
+            _write(self.docs / CARD_DIR / name, sized_text(card_id(name), portion_chars))
+        return [card_id(name) for name in portions]
+
+    def _probe(self, session: str, *, agent: str | None = None, args: list[str] | None = None) -> dict | None:
+        return self._hook(self._read(session, self.code / PROBE, agent=agent), args=args)
+
+    def test_cards_that_do_not_fit_together_go_out_over_calls(self) -> None:
+        ids = self._sized_cards({"size-1.md": THIRD, "size-2.md": THIRD, "size-3.md": THIRD})
+        # The setup: any two of the three fit under the limit, all three do not
+        self.assertLessEqual(2 * THIRD + SEP, LIMIT)
+        self.assertGreater(3 * THIRD + 2 * SEP, LIMIT)
+
+        first = self._probe("sess-portions")
+        self.assertEqual(_card_ids(first), ids[:2])
+        self.assertLessEqual(len(first["hookSpecificOutput"]["additionalContext"]), LIMIT)
+        second = self._probe("sess-portions")
+        self.assertEqual(_card_ids(second), ids[2:])
+        self.assertLessEqual(len(second["hookSpecificOutput"]["additionalContext"]), LIMIT)
+        self.assertIsNone(self._probe("sess-portions"))
+
+    def test_a_card_longer_than_the_limit_is_never_sent_and_the_others_still_go_out(self) -> None:
+        ids = self._sized_cards({"size-1.md": LIMIT + 1, "size-2.md": SMALL})
+        self.assertEqual(_card_ids(self._probe("sess-long")), [ids[1]])
+        self.assertIsNone(self._probe("sess-long"))  # never marked, so no later call sends it either
+        records = self._log_records()
+        self.assertEqual(records[0]["matched"], ids)
+        self.assertEqual(records[0]["injected"], [ids[1]])
+
+    def test_a_card_that_does_not_fit_is_passed_over_for_a_smaller_later_one(self) -> None:
+        middle = HALF + SMALL
+        ids = self._sized_cards({"size-1.md": HALF, "size-2.md": middle, "size-3.md": SMALL})
+        # The first and the middle card do not fit together; the first and the last do
+        self.assertGreater(HALF + SEP + middle, LIMIT)
+        self.assertLessEqual(HALF + SEP + SMALL, LIMIT)
+        self.assertEqual(_card_ids(self._probe("sess-skip")), [ids[0], ids[2]])
+        self.assertEqual(_card_ids(self._probe("sess-skip")), [ids[1]])
+
+    def test_a_string_of_exactly_the_limit_goes_whole_and_one_character_more_is_split(self) -> None:
+        first = HALF
+        last = LIMIT - first - SEP  # the two portions and the separator make exactly the limit
+        ids = self._sized_cards({"size-1.md": first, "size-2.md": last})
+        whole = self._probe("sess-exact")
+        self.assertEqual(_card_ids(whole), ids)
+        self.assertEqual(len(whole["hookSpecificOutput"]["additionalContext"]), LIMIT)
+
+        self._sized_cards({"size-1.md": first, "size-2.md": last + 1})
+        self.assertEqual(_card_ids(self._probe("sess-over")), [ids[0]])
+        self.assertEqual(_card_ids(self._probe("sess-over")), [ids[1]])
+
+    def test_a_project_card_comes_before_a_profile_card_in_the_sent_string(self) -> None:
+        ids = self._sized_cards({"size-1.md": SMALL})
+        profile_id = "profile:ts/size-2.md"
+        _write(self.profiles / "ts" / "cards" / "size-2.md", sized_text(profile_id, SMALL))
+        self._set_profiles("ts")
+        self.assertEqual(_card_ids(self._probe("sess-order", args=self._profile_args())), [ids[0], profile_id])
+
+    def test_session_start_starts_the_portions_again(self) -> None:
+        self._setup_snapshot()
+        ids = self._sized_cards({"size-1.md": THIRD, "size-2.md": THIRD, "size-3.md": THIRD})
+        self.assertEqual(_card_ids(self._probe("sess-ss-portion")), ids[:2])
+        self.assertEqual(_card_ids(self._probe("sess-ss-portion")), ids[2:])
+        self._hook(self._session_start("sess-ss-portion"))  # a context line or none: the reset is what counts
+        self.assertEqual(_card_ids(self._probe("sess-ss-portion")), ids[:2])
+
+    def test_another_agent_gets_its_own_full_sequence_of_portions(self) -> None:
+        ids = self._sized_cards({"size-1.md": THIRD, "size-2.md": THIRD, "size-3.md": THIRD})
+        self.assertEqual(_card_ids(self._probe("sess-agents")), ids[:2])
+        self.assertEqual(_card_ids(self._probe("sess-agents", agent="sub-1")), ids[:2])
+        self.assertEqual(_card_ids(self._probe("sess-agents", agent="sub-1")), ids[2:])
+        self.assertEqual(_card_ids(self._probe("sess-agents")), ids[2:])
 
     # --- SessionStart: the snapshot's line ---------------------------------------------------
 

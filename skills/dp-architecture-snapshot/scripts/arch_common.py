@@ -1,4 +1,4 @@
-"""Glob and front-matter helpers that both scripts of this skill import (arch-check.py, card-loader.py)."""
+"""Glob, front-matter and card-format helpers that both scripts of this skill import (arch-check.py, card-loader.py)."""
 
 from __future__ import annotations
 
@@ -194,3 +194,17 @@ def front_matter_list(fm: dict[str, Any], key: str) -> list[str]:
     """The values of a key that takes one value or a list; empty when it is missing."""
     value = fm.get(key) or []
     return [value] if isinstance(value, str) else value
+
+
+# ---------------------------------------------------------------------------
+# Hook context: the card portions the loader sends in one additionalContext string
+# ---------------------------------------------------------------------------
+
+# Claude Code hooks reference (read 2026-12-27): a longer additionalContext string is replaced by a file path and a preview.
+HOOK_CONTEXT_LIMIT_CHARS = 10_000
+CARD_SEPARATOR = "\n\n"
+
+
+def card_portion(card_id: str, text: str) -> str:
+    """One card as the loader's hook sends it: its id header, then its text stripped."""
+    return f"<!-- card: {card_id} -->\n{text.strip()}"

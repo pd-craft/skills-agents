@@ -11,6 +11,10 @@ code repo's configured dir. A file counts when it is in that dir of any checkout
 repo's git common dir, so every worktree counts and docs and code may be one repo; when the code
 repo is no git repository, a file under its dir counts. Any other file gets nothing.
 
+The cards of one call go out as one context string of at most `HOOK_CONTEXT_LIMIT_CHARS` characters
+(`arch_common.py`): in card order, each card that fits together with those before it. A card that
+does not fit waits for the next matching call; a card longer than the limit alone is never sent.
+
 Per session and agent the injected cards are kept in a state dir, which SessionStart and
 PreCompact clear: one agent's when the payload names it, else all of the session. A failure is
 one stderr line, exit 0 and no output: a hook never breaks a tool call.
@@ -37,7 +41,10 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 from arch_common import (
+    CARD_SEPARATOR,
     DEFAULT_PROFILES_DIR,
+    HOOK_CONTEXT_LIMIT_CHARS,
+    card_portion,
     compile_glob,
     front_matter_list,
     match_any_glob,
@@ -236,8 +243,24 @@ def _state_file(state_dir: Path, session_id: str, agent_id: str) -> Path:
     return state_dir / f"{_safe_key(session_id)}__{_safe_key(agent_id)}.txt"
 
 
-def claim_cards(state_dir: Path, session_id: str, agent_id: str, card_ids: list[str]) -> list[str]:
-    """The cards not injected yet, now marked as injected.
+def fit_portions(portions: list[tuple[str, str]]) -> list[str]:
+    """The ids of the (id, portion) pairs that go out in one context string, in order.
+
+    A portion is taken when the string with it stays within the limit; one that does not fit is passed over,
+    so a later, smaller one may still be taken. A portion longer than the limit alone is never taken.
+    """
+    taken: list[str] = []
+    built_chars = 0
+    for card_id, portion in portions:
+        grown_chars = len(portion) if not taken else built_chars + len(CARD_SEPARATOR) + len(portion)
+        if grown_chars <= HOOK_CONTEXT_LIMIT_CHARS:
+            taken.append(card_id)
+            built_chars = grown_chars
+    return taken
+
+
+def claim_cards(state_dir: Path, session_id: str, agent_id: str, portions: list[tuple[str, str]]) -> list[str]:
+    """The ids of the portions not injected yet that fit the hook limit together, now marked as injected.
 
     Parallel tool calls run this at the same time: each appends its pid and cards in one write, and the
     first line that names a card owns it. A damaged line is skipped.
@@ -255,13 +278,13 @@ def claim_cards(state_dir: Path, session_id: str, agent_id: str, card_ids: list[
             return found
 
         seen = owners()
-        new = [card_id for card_id in card_ids if card_id not in seen]
-        if not new:
+        chosen = fit_portions([(card_id, portion) for card_id, portion in portions if card_id not in seen])
+        if not chosen:
             return []
-        f.write("".join(f"\n{pid} {card_id}" for card_id in new) + "\n")
+        f.write("".join(f"\n{pid} {card_id}" for card_id in chosen) + "\n")
         f.flush()
         now = owners()
-    return [card_id for card_id in new if now.get(card_id) == pid]
+    return [card_id for card_id in chosen if now.get(card_id) == pid]
 
 
 def reset_seen(state_dir: Path, session_id: str, agent_id: str | None) -> None:
@@ -387,7 +410,8 @@ def handle_payload(
         return None
 
     matched_ids = [card.card_id for card in matched]
-    injected_ids = claim_cards(state_dir, session_id, agent_id, matched_ids)
+    portions = [(card.card_id, card_portion(card.card_id, card.text)) for card in matched]
+    injected_ids = claim_cards(state_dir, session_id, agent_id, portions)
     to_inject = [card for card in matched if card.card_id in injected_ids]
 
     if log_path is not None:
@@ -409,7 +433,7 @@ def handle_payload(
 
     if not to_inject:
         return None
-    additional = "\n\n".join(f"<!-- card: {card.card_id} -->\n{card.text.strip()}" for card in to_inject)
+    additional = CARD_SEPARATOR.join(card_portion(card.card_id, card.text) for card in to_inject)
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
