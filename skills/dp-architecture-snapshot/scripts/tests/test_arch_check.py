@@ -619,29 +619,48 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(data["uncovered"], 1)
         # ui/resources is a virtual package: an edge target, not a block of the tree
         self.assertEqual(data["blocks"], [
-            {"block": "app", "kinds": ["shell"], "files": 1, "has_api": False, "imports": ["services/alpha", "ui/home"]},
-            {"block": "domain/math", "kinds": ["domain"], "files": 1, "has_api": False, "imports": []},
-            {"block": "native", "kinds": ["native_api", "native_dsp", "native_impl", "native_jni"], "files": 4, "has_api": True, "imports": []},
-            {"block": "services/alpha", "kinds": ["service_api", "service_impl"], "files": 2, "has_api": True, "imports": ["domain/math"]},
-            {"block": "services/beta", "kinds": ["service_api"], "files": 1, "has_api": True, "imports": ["services/alpha"]},
-            {"block": "ui/home", "kinds": ["ui_screen"], "files": 2, "has_api": False, "imports": ["domain/math", "services/alpha", "ui/resources", "ui/theme"]},
-            {"block": "ui/theme", "kinds": ["ui_foundation"], "files": 1, "has_api": False, "imports": []},
+            {"block": "app", "kinds": ["shell"], "files": 1, "has_api": False, "pure": False, "imports": ["services/alpha", "ui/home"]},
+            {"block": "domain/math", "kinds": ["domain"], "files": 1, "has_api": False, "pure": False, "imports": []},
+            {"block": "native", "kinds": ["native_api", "native_dsp", "native_impl", "native_jni"], "files": 4, "has_api": True, "pure": False, "imports": []},
+            {"block": "services/alpha", "kinds": ["service_api", "service_impl"], "files": 2, "has_api": True, "pure": False, "imports": ["domain/math"]},
+            {"block": "services/beta", "kinds": ["service_api"], "files": 1, "has_api": True, "pure": False, "imports": ["services/alpha"]},
+            {"block": "ui/home", "kinds": ["ui_screen"], "files": 2, "has_api": False, "pure": False, "imports": ["domain/math", "services/alpha", "ui/resources", "ui/theme"]},
+            {"block": "ui/theme", "kinds": ["ui_foundation"], "files": 1, "has_api": False, "pure": False, "imports": []},
         ])
+        self.assertEqual((data["pure_files"], data["covered_files"]), (0, 12))
 
     def test_blocks_text_prints_one_line_per_block(self) -> None:
         self._add_blocks_extras()
         rc, out, err = run_cli(self.config_path, "blocks", as_json=False)
         self.assertEqual(rc, 0, msg=err)
         self.assertEqual(out.splitlines(), [
-            "app  kinds=shell  files=1  api=no  -> services/alpha, ui/home",
-            "domain/math  kinds=domain  files=1  api=no  -> -",
-            "native  kinds=native_api,native_dsp,native_impl,native_jni  files=4  api=yes  -> -",
-            "services/alpha  kinds=service_api,service_impl  files=2  api=yes  -> domain/math",
-            "services/beta  kinds=service_api  files=1  api=yes  -> services/alpha",
-            "ui/home  kinds=ui_screen  files=2  api=no  -> domain/math, services/alpha, ui/resources, ui/theme",
-            "ui/theme  kinds=ui_foundation  files=1  api=no  -> -",
+            "app  kinds=shell  files=1  api=no  pure=no  -> services/alpha, ui/home",
+            "domain/math  kinds=domain  files=1  api=no  pure=no  -> -",
+            "native  kinds=native_api,native_dsp,native_impl,native_jni  files=4  api=yes  pure=no  -> -",
+            "services/alpha  kinds=service_api,service_impl  files=2  api=yes  pure=no  -> domain/math",
+            "services/beta  kinds=service_api  files=1  api=yes  pure=no  -> services/alpha",
+            "ui/home  kinds=ui_screen  files=2  api=no  pure=no  -> domain/math, services/alpha, ui/resources, ui/theme",
+            "ui/theme  kinds=ui_foundation  files=1  api=no  pure=no  -> -",
             "uncovered: 1",
+            "pure: 0 of 12 files",
         ])
+
+    def test_blocks_show_pure_per_block_and_count_the_pure_files(self) -> None:
+        self._add_blocks_extras()
+        self._pure_config(pure_kinds=("domain", "native_dsp"))
+        rc, data, err = run_cli(self.config_path, "blocks")
+        self.assertEqual(rc, 0, msg=err)
+        # native holds one pure kind and three impure ones, so it is not pure
+        self.assertEqual({b["block"]: b["pure"] for b in data["blocks"]}, {
+            "app": False, "domain/math": True, "native": False, "services/alpha": False,
+            "services/beta": False, "ui/home": False, "ui/theme": False,
+        })
+        self.assertEqual((data["pure_files"], data["covered_files"]), (2, 12))
+        rc, out, err = run_cli(self.config_path, "blocks", as_json=False)
+        self.assertEqual(rc, 0, msg=err)
+        self.assertIn("domain/math  kinds=domain  files=1  api=no  pure=yes  -> -", out.splitlines())
+        self.assertIn("native  kinds=native_api,native_dsp,native_impl,native_jni  files=4  api=yes  pure=no  -> -", out.splitlines())
+        self.assertEqual(out.splitlines()[-1], "pure: 2 of 12 files")
 
     # Two known findings of different modes: an uncovered file (cover) and a card matching no file (cards)
     ORPHAN_FILE = "core/src/commonMain/kotlin/com/example/orphan/Orphan.kt"
@@ -1172,6 +1191,87 @@ class ArchCheckFixtureTests(unittest.TestCase):
                 expected = (0, []) if name == "given" else (1, [("deps", "exemption-without-reason", "**/NoSuchFile.kt")])
                 self.assertEqual((rc, found), expected, msg=err)
 
+    DOMAIN_MODE = "core/src/commonMain/kotlin/com/example/domain/math/Mode.kt"
+
+    def _pure_config(
+        self,
+        pure_kinds: tuple[str, ...] = (),
+        impure: dict[str, list[str]] | None = None,
+        exemptions: tuple[dict, ...] = (),
+    ) -> None:
+        cfg = self._base_config()
+        for kind in cfg["kinds"]:
+            if kind["name"] in pure_kinds:
+                kind["pure"] = True
+        for lang, patterns in (impure or {}).items():
+            cfg["languages"][lang]["impure_imports"] = patterns
+        cfg["exemptions"].extend(exemptions)
+        write(self.config_path, json.dumps(cfg))
+
+    def test_pure_kind_import_of_an_impure_module_fails_once(self) -> None:
+        self._pure_config(pure_kinds=("domain",), impure={"kotlin": [r"^java\.io\."]})
+        write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\nimport java.io.File\nenum class Mode { Fast }\n")
+        rc, data, err = run_cli(self.config_path, "deps")
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual([(v["rule"], v["file"], v["detail"]) for v in data["violations"]], [
+            ("impure-import", self.DOMAIN_MODE,
+             "pure kind 'domain' imports 'java.io.File' (matched /^java\\.io\\./ of language 'kotlin')"),
+        ])
+
+    def test_the_same_import_in_a_kind_that_is_not_pure_passes(self) -> None:
+        self._pure_config(pure_kinds=("domain",), impure={"kotlin": [r"^java\.io\."]})
+        write(self.code / "ui/src/commonMain/kotlin/com/example/ui/home/HomeScreen.kt", "package com.example.ui.home\nimport java.io.File\nclass HomeScreen\n")
+        rc, data, err = run_cli(self.config_path, "deps")
+        self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+
+    def test_pure_kind_in_a_language_without_impure_imports_passes(self) -> None:
+        self._pure_config(pure_kinds=("domain",))
+        write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\nimport java.io.File\nenum class Mode { Fast }\n")
+        rc, data, err = run_cli(self.config_path, "deps")
+        self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+
+    def test_allow_impure_exemption_removes_the_finding_for_its_file_only(self) -> None:
+        self._pure_config(
+            pure_kinds=("domain",),
+            impure={"kotlin": [r"^java\.io\."]},
+            exemptions=({"glob": "**/domain/math/Other.kt", "reason": "JVM file bridge", "allow_impure": True},),
+        )
+        write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\nimport java.io.File\nenum class Mode { Fast }\n")
+        write(self.code / "core/src/commonMain/kotlin/com/example/domain/math/Other.kt", "package com.example.domain.math\nimport java.io.File\nclass Other\n")
+        rc, data, err = run_cli(self.config_path, "deps")
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual([(v["rule"], v["file"]) for v in data["violations"]], [("impure-import", self.DOMAIN_MODE)])
+
+    def test_repeated_impure_import_in_one_file_is_one_finding_naming_the_first_pattern(self) -> None:
+        self._pure_config(pure_kinds=("domain",), impure={"kotlin": [r"^java\.", r"^java\.io\."]})
+        write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\nimport java.io.File\nimport java.io.File\nenum class Mode { Fast }\n")
+        rc, data, err = run_cli(self.config_path, "deps")
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual([(v["rule"], v["detail"]) for v in data["violations"]], [
+            ("impure-import", "pure kind 'domain' imports 'java.io.File' (matched /^java\\./ of language 'kotlin')"),
+        ])
+
+    def test_forbidden_and_impure_import_matching_the_same_import_are_two_findings(self) -> None:
+        # The domain kind already forbids kotlinx.coroutines itself
+        self._pure_config(pure_kinds=("domain",), impure={"kotlin": [r"^kotlinx\.coroutines\."]})
+        write(self.code / self.DOMAIN_MODE, "package com.example.domain.math\nimport kotlinx.coroutines.Job\nenum class Mode { Fast }\n")
+        rc, data, err = run_cli(self.config_path, "deps")
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual(sorted((v["rule"], v["detail"]) for v in data["violations"]), [
+            ("forbidden-import", "kind 'domain' forbids import 'kotlinx.coroutines.Job' (matched /^kotlinx\\.coroutines\\./)"),
+            ("impure-import", "pure kind 'domain' imports 'kotlinx.coroutines.Job' (matched /^kotlinx\\.coroutines\\./ of language 'kotlin')"),
+        ])
+
+    def test_pure_kind_include_of_an_impure_header_fails(self) -> None:
+        # native_impl does not forbid <thread> itself: only the language's impure_imports name it
+        self._pure_config(pure_kinds=("native_impl",), impure={"cpp": [r"^<thread>$"]})
+        write(self.code / "native/core/engine.cpp", '#include <thread>\n#include "api/native.h"\n#include "dsp/kernel.h"\n')
+        rc, data, err = run_cli(self.config_path, "deps")
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual([(v["rule"], v["file"], v["detail"]) for v in data["violations"]], [
+            ("impure-import", "native/core/engine.cpp", "pure kind 'native_impl' imports '<thread>' (matched /^<thread>$/ of language 'cpp')"),
+        ])
+
 
 class PathResolverFixtureTests(unittest.TestCase):
     """A TypeScript-style tree: imports name files by path (relative, aliased, index files)."""
@@ -1357,6 +1457,16 @@ class PathResolverFixtureTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 write(self.code / "src/app/main.ts", f"import {{ root }} from '{raw}';\nexport const app = root;\n")
                 self.assertEqual(self._edges()["app"], ["root"])
+
+    def test_pure_kind_external_import_of_an_impure_module_fails(self) -> None:
+        cfg = self._ts_config()
+        cfg["languages"]["typescript"]["impure_imports"] = [r"^node:"]
+        next(k for k in cfg["kinds"] if k["name"] == "app")["pure"] = True
+        self._write_config(cfg)
+        write(self.code / "src/app/external.ts", "import fs from 'node:fs';\nexport const view = fs;\n")
+        self.assertEqual([(v["rule"], v["file"], v["detail"]) for v in self._deps()], [
+            ("impure-import", "src/app/external.ts", "pure kind 'app' imports 'node:fs' (matched /^node:/ of language 'typescript')"),
+        ])
 
 
 class ScriptLoadTests(unittest.TestCase):

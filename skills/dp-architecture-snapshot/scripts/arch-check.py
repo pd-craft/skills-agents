@@ -14,6 +14,7 @@ Config format (JSON, versioned):
         "package_regex": "^package\\s+([\\w.]+)",       // for package resolver
         "root_package": "com.example.app",              // optional prefix filter
         "import_regexes": ["^import\\s+([\\w.*]+)"],    // group 1 = raw import/include
+        "impure_imports": ["^java\\.io\\."],            // regexes matched like forbidden_imports; forbidden in the files of a pure kind (deps rule impure-import)
         "include_roots": ["native"],                    // for include resolver
         "aliases": {"@/": "src/"},                      // for path resolver: import prefix -> dir relative to repo root; the longest matching prefix wins
         "index_names": ["index"],                       // for path resolver: dir import tries <dir>/<name> + each extension
@@ -35,6 +36,7 @@ Config format (JSON, versioned):
         "may_import_same_kind_other_block": true,       // false forbids peer-block imports of the same kind
         "can_wire_impl": false,                         // true allows importing non-api targets of has_api_dir blocks and lifts api-imports-impl
         "forbidden_imports": ["^<jni\\.h>$"],           // regexes matched against raw import/include strings
+        "pure": false,                                  // true: the language's impure_imports are forbidden in this kind's files (deps rule impure-import)
         "forbidden_blocks": ["^services/audio$"],       // regexes matched against target block names
         "file_rules": [                                 // optional per-file restrictions within a kind
           {
@@ -50,6 +52,7 @@ Config format (JSON, versioned):
         "glob": "**/IntegrationRig.kt",
         "reason": "test rig wires the impl",                // required, non-empty: why the exception is intended
         "can_wire_impl": true,
+        "allow_impure": true,                           // the matched files get no impure-import finding
         "may_import_kinds": ["service_impl"]            // added to the kind's own list
       }
     ],
@@ -134,6 +137,7 @@ class KindSpec:
     forbidden_imports: list[re.Pattern[str]]
     forbidden_blocks: list[re.Pattern[str]]
     file_rules: list[dict[str, Any]]
+    pure: bool
 
 
 @dataclass
@@ -148,6 +152,7 @@ class SourceFile:
     raw_imports: list[str]
     can_wire_impl: bool = False
     extra_may_import_kinds: set[str] = field(default_factory=set)
+    allow_impure: bool = False
 
 
 @dataclass
@@ -226,6 +231,7 @@ def parse_kinds(raw_kinds: list[dict[str, Any]]) -> list[KindSpec]:
                 forbidden_imports=[re.compile(r) for r in k.get("forbidden_imports", [])],
                 forbidden_blocks=[re.compile(r) for r in k.get("forbidden_blocks", [])],
                 file_rules=file_rules,
+                pure=bool(k.get("pure", False)),
             )
         )
     return specs
@@ -260,6 +266,7 @@ def discover_files(
             compile_glob(e["glob"]),
             bool(e.get("can_wire_impl", False)),
             set(e.get("may_import_kinds", [])),
+            bool(e.get("allow_impure", False)),
         )
         for e in config.get("exemptions", [])
     ]
@@ -328,11 +335,14 @@ def discover_files(
 
                 can_wire = matched_kind.can_wire_impl if matched_kind else False
                 extra_kinds: set[str] = set()
-                for ex_glob, ex_wire, ex_kinds in exemptions:
+                allow_impure = False
+                for ex_glob, ex_wire, ex_kinds, ex_impure in exemptions:
                     if ex_glob.match(rel):
                         if ex_wire:
                             can_wire = True
                         extra_kinds |= ex_kinds
+                        if ex_impure:
+                            allow_impure = True
 
                 discovered.append(
                     SourceFile(
@@ -346,6 +356,7 @@ def discover_files(
                         raw_imports=raw_imports,
                         can_wire_impl=can_wire,
                         extra_may_import_kinds=extra_kinds,
+                        allow_impure=allow_impure,
                     )
                 )
     return discovered
@@ -581,6 +592,11 @@ def run_deps(
             )
     resolved, _ = resolve_imports(config, files, kinds)
     block_graph: dict[str, set[str]] = {}
+    impure_by_lang = {
+        lname: [re.compile(r) for r in lcfg.get("impure_imports", [])]
+        for lname, lcfg in config.get("languages", {}).items()
+    }
+    impure_reported: set[tuple[str, str]] = set()
 
     for sf, raw_imp, targets in resolved:
         k = sf.kind
@@ -595,6 +611,20 @@ def run_deps(
                         rule="forbidden-import",
                         file=sf.rel_path,
                         detail=f"kind '{k.name}' forbids import '{raw_imp}' (matched /{forb.pattern}/)",
+                    )
+                )
+
+        # 1b. A pure kind forbids its language's impure imports; a repeated raw import is one finding
+        if k.pure and not sf.allow_impure and (sf.rel_path, raw_imp) not in impure_reported:
+            hit = next((p for p in impure_by_lang.get(sf.language, []) if p.search(raw_imp)), None)
+            if hit is not None:
+                impure_reported.add((sf.rel_path, raw_imp))
+                violations.append(
+                    Violation(
+                        mode="deps",
+                        rule="impure-import",
+                        file=sf.rel_path,
+                        detail=f"pure kind '{k.name}' imports '{raw_imp}' (matched /{hit.pattern}/ of language '{sf.language}')",
                     )
                 )
 
@@ -720,13 +750,19 @@ def run_blocks(
     resolved, block_has_api = resolve_imports(config, files, kinds)
     blocks: dict[str, dict[str, Any]] = {}
     uncovered = 0
+    covered = 0
+    pure_files = 0
     for sf in files:
         if sf.kind is None or sf.block is None:
             uncovered += 1
             continue
-        entry = blocks.setdefault(sf.block, {"kinds": set(), "files": 0, "imports": set()})
+        covered += 1
+        if sf.kind.pure:
+            pure_files += 1
+        entry = blocks.setdefault(sf.block, {"kinds": set(), "files": 0, "imports": set(), "pure": True})
         entry["kinds"].add(sf.kind.name)
         entry["files"] += 1
+        entry["pure"] = entry["pure"] and sf.kind.pure
     # Unlike the cycle graph, exemption files count: the blocks report shows every import in the tree
     for sf, _raw_imp, targets in resolved:
         for tgt in targets:
@@ -739,11 +775,14 @@ def run_blocks(
                 "kinds": sorted(entry["kinds"]),
                 "files": entry["files"],
                 "has_api": block_has_api.get(name, False),
+                "pure": entry["pure"],
                 "imports": sorted(entry["imports"]),
             }
             for name, entry in sorted(blocks.items())
         ],
         "uncovered": uncovered,
+        "pure_files": pure_files,
+        "covered_files": covered,
     }
 
 
@@ -1265,10 +1304,12 @@ def main(argv: list[str] | None = None) -> int:
         else:
             for b in report["blocks"]:
                 api = "yes" if b["has_api"] else "no"
+                pure = "yes" if b["pure"] else "no"
                 imports = ", ".join(b["imports"]) or "-"
-                print(f"{b['block']}  kinds={','.join(b['kinds'])}  files={b['files']}  api={api}  -> {imports}")
+                print(f"{b['block']}  kinds={','.join(b['kinds'])}  files={b['files']}  api={api}  pure={pure}  -> {imports}")
             if report["uncovered"]:
                 print(f"uncovered: {report['uncovered']}")
+            print(f"pure: {report['pure_files']} of {report['covered_files']} files")
         return 0
 
     if args.mode == "status":
