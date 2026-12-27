@@ -300,14 +300,14 @@ def parse_text_rules(raw_rules: Any, where: str, scoped: bool) -> list[TextRule]
 
 
 def parse_import_extension_map(raw: Any, where: str) -> None:
-    """A language's import_extension_map: non-empty extension keys, each a non-empty list of non-empty extensions."""
+    """A language's import_extension_map: each key an extension, each value a non-empty list of extensions, all with their dot."""
+    # Without its dot an extension matches no import, or names no file, without a word
     valid = isinstance(raw, dict) and all(
-        isinstance(k, str) and k
-        and isinstance(v, list) and v and all(isinstance(e, str) and e for e in v)
+        isinstance(v, list) and v and all(isinstance(e, str) and e.startswith(".") for e in (k, *v))
         for k, v in raw.items()
     )
     if not valid:
-        config_error(f"{where} must map each written extension to a non-empty list of source extensions")
+        config_error(f"{where} must map each written extension to a non-empty list of source extensions, each with its dot")
 
 
 def parse_kinds(raw_kinds: list[dict[str, Any]], raw_languages: dict[str, Any] | None = None) -> list[KindSpec]:

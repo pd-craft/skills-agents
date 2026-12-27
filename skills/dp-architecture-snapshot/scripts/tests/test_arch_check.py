@@ -2106,6 +2106,16 @@ class PathResolverFixtureTests(unittest.TestCase):
         write(self.code / "src/app/mapped.ts", "import { store } from '../features/beta/impl/store.js';\nexport const mapped = store;\n")
         self.assertEqual(self._edges()["app"], ["alpha", "beta", "shared"])
 
+    def test_the_map_holds_for_an_alias_path_and_for_a_written_index_file(self) -> None:
+        cfg = self._ts_config()
+        cfg["languages"]["typescript"]["import_extension_map"] = {".js": [".ts", ".tsx"]}
+        self._write_config(cfg)
+        write(self.code / "src/features/gamma/api/index.ts", "export const gamma = 1;\n")
+        for written in ("@/features/beta/impl/store.js", "@/features/gamma/api/index.js"):
+            with self.subTest(written=written):
+                write(self.code / "src/app/mapped.ts", f"import {{ it }} from '{written}';\nexport const mapped = it;\n")
+                self.assertEqual(self._edges()["app"], sorted(["alpha", "shared", written.split("/")[2]]))
+
     def test_without_the_map_a_written_js_import_names_no_file(self) -> None:
         write(self.code / "src/app/mapped.ts", "import { store } from '../features/beta/impl/store.js';\nexport const mapped = store;\n")
         self.assertEqual(self._edges()["app"], ["alpha", "shared"])
@@ -2121,7 +2131,7 @@ class PathResolverFixtureTests(unittest.TestCase):
         self.assertIn("shared_js", self._edges()["app"])
 
     def test_a_malformed_import_extension_map_exits_two(self) -> None:
-        for bad in (".ts", {".js": ".ts"}, {".js": []}, {".js": [""]}, {".js": [1]}, {"": [".ts"]}):
+        for bad in (".ts", {".js": ".ts"}, {".js": []}, {".js": [""]}, {".js": [1]}, {"": [".ts"]}, {"js": [".ts"]}, {".js": ["ts"]}):
             with self.subTest(map=bad):
                 cfg = self._ts_config()
                 cfg["languages"]["typescript"]["import_extension_map"] = bad
@@ -2330,6 +2340,7 @@ class ShippedProfileTests(unittest.TestCase):
             "import_require": f"import alpha = require({source});\n",
             "dynamic": f"const alpha = await import({source});\n",
             "dynamic_split": f"const alpha = await import(\n  {source},\n);\n",
+            "written_js_extension": "import { a } from '@/features/alpha/api/alpha.js';\n",
             "dynamic_with_options": f"const alpha = await import({source}, {{ with: {{ type: 'json' }} }});\n",
         }
         unseen = {
