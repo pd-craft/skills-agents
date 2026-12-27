@@ -13,6 +13,20 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent.parent / "arch-check.py"
 
+# The caller's git settings (identity, signing, hooks), a GIT_DIR set by a git hook, or a git repo above the temp dir
+# must not reach the fixture repos or the script under test.
+ENV = {
+    **{name: value for name, value in os.environ.items() if not name.startswith("GIT_")},
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CEILING_DIRECTORIES": tempfile.gettempdir(),
+    "GIT_AUTHOR_NAME": "Test",
+    "GIT_AUTHOR_EMAIL": "t@e",
+    "GIT_COMMITTER_NAME": "Test",
+    "GIT_COMMITTER_EMAIL": "t@e",
+    "PYTHONDONTWRITEBYTECODE": "1",
+}
+
 
 def run_cli(
     config: Path,
@@ -24,7 +38,7 @@ def run_cli(
     cmd = [sys.executable, str(SCRIPT), "--config", str(config), mode, *extra]
     if as_json:
         cmd.append("--json")
-    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=ENV)
     if as_json and proc.stdout.strip():
         try:
             return proc.returncode, json.loads(proc.stdout), proc.stderr
@@ -482,24 +496,15 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(data["violations"], [])
 
     def test_stale_watch_diff_reports_and_exits_zero(self) -> None:
-        env = {**os.environ, "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "t@e"}
-        subprocess.run(["git", "-C", str(self.code), "init", "-q"], check=True, env=env)
-        subprocess.run(["git", "-C", str(self.code), "add", "."], check=True, env=env)
-        subprocess.run(["git", "-C", str(self.code), "commit", "-q", "-m", "base"], check=True, env=env)
-        base_sha = subprocess.check_output(["git", "-C", str(self.code), "rev-parse", "--short", "HEAD"], text=True).strip()
-
-        write(
-            self.docs / "docs/architecture/system.md",
-            f"---\nchecked: {base_sha}\nwatch:\n  - \"native/api/**\"\n---\n# System\n",
-        )
+        base = self._git_commit_code("base")
+        self._write_watched_doc("docs/architecture/system.md", base)
         rc, data, _ = run_cli(self.config_path, "stale")
         self.assertEqual(rc, 0)
         self.assertEqual(data["stale"], [])
 
         # Modify watched file and commit
         write(self.code / "native/api/native.h", "#pragma once\n#include <stdint.h>\nint version(void);\n")
-        subprocess.run(["git", "-C", str(self.code), "add", "native/api/native.h"], check=True, env=env)
-        subprocess.run(["git", "-C", str(self.code), "commit", "-q", "-m", "bump api"], check=True, env=env)
+        self._git_commit_code("bump api")
 
         rc, data, _ = run_cli(self.config_path, "stale")
         self.assertEqual(rc, 0)
@@ -510,14 +515,10 @@ class ArchCheckFixtureTests(unittest.TestCase):
     def test_stale_in_a_repo_dir_below_the_git_root_and_with_a_non_ascii_file_name(self) -> None:
         # One git repo holds the docs and, in a subdir, the code: `watch:` globs stay relative to the code dir
         self._configure(["docs/architecture/system.md"])
-        self._git(self.root, "init", "-q")
-        self._git(self.root, "add", "-A")
-        self._git(self.root, "commit", "-q", "-m", "base")
-        base = self._git(self.root, "rev-parse", "--short", "HEAD")
+        base = self._git_commit_code("base", repo=self.root)
         self._write_watched_doc("docs/architecture/system.md", base)
         write(self.code / "native/api/n\u00e9v.h", "#pragma once\n")
-        self._git(self.root, "add", "-A")
-        self._git(self.root, "commit", "-q", "-m", "watched file")
+        self._git_commit_code("watched file", repo=self.root)
         rc, data, err = run_cli(self.config_path, "stale")
         self.assertEqual(rc, 0, msg=err)
         self.assertEqual([r["changed"] for r in data["stale"]], [["native/api/n\u00e9v.h"]])
@@ -532,8 +533,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(list(self.root.glob("written*")), [])
 
     def _git(self, repo: Path, *args: str) -> str:
-        identity = ["-c", "user.name=Test", "-c", "user.email=t@e"]
-        return subprocess.run(["git", "-C", str(repo), *identity, *args], check=True, capture_output=True, text=True).stdout.strip()
+        return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, env=ENV).stdout.strip()
 
     def test_unsupported_config_version_exits_two(self) -> None:
         cfg = self._base_config()
@@ -748,14 +748,14 @@ class ArchCheckFixtureTests(unittest.TestCase):
 
     # --- stamp and status ---------------------------------------------------
 
-    def _git_commit_code(self, message: str) -> str:
-        """Commit the whole code tree (the repo is made on first use); returns its short HEAD."""
-        env = {**os.environ, "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "t@e"}
-        if not (self.code / ".git").exists():
-            subprocess.run(["git", "-C", str(self.code), "init", "-q"], check=True, env=env)
-        subprocess.run(["git", "-C", str(self.code), "add", "-A"], check=True, env=env)
-        subprocess.run(["git", "-C", str(self.code), "commit", "-q", "-m", message], check=True, env=env)
-        return subprocess.check_output(["git", "-C", str(self.code), "rev-parse", "--short", "HEAD"], text=True).strip()
+    def _git_commit_code(self, message: str, repo: Path | None = None) -> str:
+        """Commit the whole tree of the code dir, or of `repo` (made a git repo on first use); returns its short HEAD."""
+        repo = repo or self.code
+        if not (repo / ".git").exists():
+            self._git(repo, "init", "-q", "-b", "main")
+        self._git(repo, "add", "-A")
+        self._git(repo, "commit", "-q", "-m", message)
+        return self._git(repo, "rev-parse", "--short", "HEAD")
 
     def _configure(self, watched_globs: list[str], baseline: bool = False) -> None:
         cfg = self._base_config()
