@@ -46,7 +46,7 @@
       "in": "api"
     },
     {
-      "pattern": "^\\s+static\\s+(?![^=;{(]*\\bconst(?:expr)?\\b)[^=;{(]*[=;{]",
+      "pattern": "^\\s+(?:inline\\s+)?static\\s(?![^=;{(]*\\bconst(?:expr)?\\b)[^=;{(]*[=;{]",
       "message": "a mutable static is hidden state: keep it in the object that owns it",
       "in": "all"
     },

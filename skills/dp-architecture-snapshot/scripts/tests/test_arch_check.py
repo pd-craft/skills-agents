@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import time
 import unittest
 from pathlib import Path
 
@@ -2210,7 +2211,7 @@ class ShippedProfileTests(unittest.TestCase):
             ),
             "a mutable static is hidden state: keep it in the object that owns it": (
                 "api pure app",
-                ["  static int count = 0;", "  static std::vector<int> cache;", "    static Player player{1};"],
+                ["  static int count = 0;", "  static std::vector<int> cache;", "    static Player player{1};", "  inline static int count = 0;"],
                 ["  static const int kCount = 3;", "  static constexpr int kCount = 3;", "  static Player create(int rate);", "  static_assert(kCount == 3);",
                  "  static bool valid(int id) {", "  // static int count = 0;"],
             ),
@@ -2378,6 +2379,24 @@ class ShippedProfileTests(unittest.TestCase):
                     with self.subTest(language=name, rule=message, file=rel):
                         reported = [line for line in hits + misses if (rel, f"{message}: '{line.strip()}'") in found]
                         self.assertEqual(reported, hits if place in scope.split() else [])
+
+    def test_every_shipped_regex_reads_a_long_line_in_linear_time(self) -> None:
+        # A line that starts like a match and never ends as one: quadratic or worse backtracking takes over 0.1 s of CPU
+        starts = ("", "import", "import a", "export", "import {", "import(", "package", "val a: ", "val a: A?", "typealias", "#include", "#if _H",
+                  "  static", "  Clip*")
+        for name in self.LANGUAGES:
+            language = json.loads(self._shipped(name, "language.json"))
+            regexes = [*language["import_regexes"], *language["impure_imports"], *(p["pattern"] for p in language["forbidden_patterns"]),
+                       *(p["pattern"] for p in self._kind_patterns(name))]
+            for regex in regexes:
+                compiled = re.compile(regex, re.M)
+                for start in starts:
+                    for filler in (" ", " \t", "a", "a, ", "a.", "?", "*", "_H", "("):
+                        line = (start + filler * 4000)[:4000]
+                        with self.subTest(language=name, regex=regex, start=start, filler=filler):
+                            begin = time.process_time()
+                            compiled.search(line)
+                            self.assertLess(time.process_time() - begin, 0.1)
 
     def test_every_shipped_pattern_compiles_and_has_a_message(self) -> None:
         for name in self.LANGUAGES:
