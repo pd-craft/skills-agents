@@ -6,7 +6,7 @@ Read at set-up and when planning. Rules for writing the code: `cards/cpp.md`.
 - A block is a dir. Its API is the headers in `api/`; its implementation is all of `impl/`, headers included.
 - `api/` holds value types and, for a port, one abstract class with a virtual destructor. `impl/` holds the class that implements it and a factory function, which only the wiring includes.
 - Private members of a class in an API header expose their types and includes: use the abstract class, or hold a `std::unique_ptr` to a type defined in the `.cpp`.
-- All blocks share one include root, `src`, and every include is written from it: `#include "services/player/api/player.h"`. The dir in the path is what the resolver `include` and `globs` read. `include_roots` is `["src", "tests"]`.
+- All blocks share one include root, `src`, and every include is written from it: `#include "services/player/api/player.h"`. The dir in the path is what the resolver `include` and `globs` read. `include_roots` is `["src", "tests"]`, and `<own top dirs>` in `forbidden_patterns` becomes `app|domain|services`.
 - A shared library also hides its symbols: compiler setting `-fvisibility=hidden`, with an export macro on the API only.
 
 ## Greenfield layout
@@ -24,7 +24,7 @@ tests/
   services/<name>/api/fake_<name>_test.cpp     the contract on the fake
   services/<name>/impl/default_<name>_test.cpp the contract on the real one
 ```
-- A C interface for another language is its own API dir with a C header; its `impl/` turns null pointers and codes into the types of the blocks behind it.
+- A C interface for another language is its own API dir with a C header; its `impl/` turns null pointers and codes into the types of the blocks behind it. Its header needs raw pointers: give it an exemption with `allow_patterns` and that reason.
 
 Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for the composition root:
 ```json
@@ -44,6 +44,15 @@ Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for
 ```
 - Fakes lie in the API kind, so its text rules would hit them: add the exemption `{"glob": "tests/**", "reason": "test code", "allow_patterns": true}`.
 - Add the headers of the project's own IO libraries to `impure_imports`.
+
+## Patterns a project adds per kind
+The language entry reaches only pure, API or all kinds. Each kind without `is_api` gets this as its `forbidden_patterns`:
+```json
+[
+  {"pattern": "^\\s*virtual\\s",
+   "message": "a virtual function outside an API: call the type or function directly, or make it a port in api/"}
+]
+```
 
 ## Central config place
 `app/config/tunables.h` is the only file that holds tunables. No other kind may include `app`, so a block gets its values only through its config type (the sketch needs C++20).

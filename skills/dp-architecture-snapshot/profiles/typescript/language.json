@@ -16,5 +16,12 @@
   "impure_imports": [
     "^node:",
     "^(fs|fs/promises|net|http|https|child_process|worker_threads|os|process|timers|crypto|readline)$"
+  ],
+  "forbidden_patterns": [
+    {
+      "pattern": "^(?!\\s*/?\\*)(?:(?!//).)*?(?<![.\\w$])import\\(\\s*(?!['\\\"\\s]|$)(?![^()]*\\)\\s*[:{])",
+      "message": "the structure check does not see this dynamic import: put a quoted path right after the parenthesis",
+      "in": "all"
+    }
   ]
 }

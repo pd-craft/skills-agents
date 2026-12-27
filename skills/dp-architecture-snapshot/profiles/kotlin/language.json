@@ -26,5 +26,32 @@
     "^android\\.util\\.Log\\b",
     "^java\\.util\\.logging\\.",
     "^org\\.slf4j\\."
+  ],
+  "forbidden_patterns": [
+    {
+      "pattern": "^(?!\\s*(?:private\\b|/?\\*))(?:(?!//).)*?(?:[:<,(]|->)\\s*(?:\\w+\\.)*Mutable[A-Z]\\w*\\b(?!\\()",
+      "message": "a mutable type in an API: expose the read-only type (List, StateFlow)",
+      "in": "api"
+    },
+    {
+      "pattern": "^(?!\\s*/?\\*)(?!.*\\bfun equals\\()(?:(?!//).)*?[\\w>)]\\?(?=\\s*(?:[,)=>{;]|->|//|by\\b|get\\b|$))",
+      "message": "a nullable type: make absence a case of a sealed type",
+      "in": "api"
+    },
+    {
+      "pattern": "^(?!\\s*/?\\*)(?!.*\\bfun equals\\()(?:(?!//).)*?[\\w>)]\\?(?=\\s*(?:[,)=>{;]|->|//|by\\b|get\\b|$))",
+      "message": "a nullable type: make absence a case of a sealed type",
+      "in": "pure"
+    },
+    {
+      "pattern": "^\\s*(?:(?:public|internal|actual)\\s+)*typealias\\s",
+      "message": "a typealias in an API hides the block it points to: use the type itself",
+      "in": "api"
+    },
+    {
+      "pattern": "^(?!\\s*(?:package\\b|import\\b|/?\\*))(?:(?!//).)*?(?<![\\w.\\\"'])<root package>\\.",
+      "message": "an own name written in full hides the dependency from the structure check: import it",
+      "in": "all"
+    }
   ]
 }

@@ -21,5 +21,42 @@
     "^<unistd\\.h>$",
     "^<pthread\\.h>$",
     "^<sys/"
+  ],
+  "forbidden_patterns": [
+    {
+      "pattern": "^(?!\\s*(?:/\\*|\\*(?:\\s|/|$)))(?:(?!//).)*?\\b(?:nullptr|NULL)\\b",
+      "message": "a null pointer: say absence with std::optional or a named case",
+      "in": "api"
+    },
+    {
+      "pattern": "^(?!\\s*(?:/\\*|\\*(?:\\s|/|$)))(?:(?!//).)*?\\b(?:nullptr|NULL)\\b",
+      "message": "a null pointer: say absence with std::optional or a named case",
+      "in": "pure"
+    },
+    {
+      "pattern": "^(?!\\s*(?:/\\*|\\*(?:\\s|/|$)))(?:(?!//).)*?(?:[\\w>]\\*+(?:\\s*[,);&]|\\s+\\w)|(?<=[\\w>])(?<!return)\\s+\\*+\\w)",
+      "message": "a raw pointer in an API: take a reference, a value or gsl::not_null",
+      "in": "api"
+    },
+    {
+      "pattern": "^\\s+static\\s+(?![^=;{(]*\\bconst(?:expr)?\\b)[^=;{(]*[=;{]",
+      "message": "a mutable static is hidden state: keep it in the object that owns it",
+      "in": "all"
+    },
+    {
+      "pattern": "^\\s*#\\s*(?:el)?if(?:n?def)?\\b(?!.*_H(?:PP)?_*\\s*$).*(?<![A-Z0-9])(?:FEATURE|ENABLED?|DISABLED?|USE|WITH)(?![A-Z0-9])",
+      "message": "a feature behind #if: let the wiring pick the implementation",
+      "in": "all"
+    },
+    {
+      "pattern": "^\\s*#\\s*include\\s*<(?:<own top dirs>)/",
+      "message": "an own header in angle brackets is not checked: include it in quotes",
+      "in": "all"
+    },
+    {
+      "pattern": "^\\s*#(?!include\\s+[<\\\"])\\s*include\\b",
+      "message": "the structure check does not see this include: write `#include`, a space, then the path in quotes or brackets",
+      "in": "all"
+    }
   ]
 }

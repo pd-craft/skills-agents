@@ -46,6 +46,15 @@ Values for the kinds of `templates/arch-check.json`; `app` is a fourth kind, for
 - Fakes lie in the API kind, so its text rules would hit them: add the exemption `{"glob": "**/src/*{test,Test}*/**", "reason": "test code", "allow_patterns": true}`.
 - Add the project's own IO libraries (HTTP client, database) to `impure_imports`.
 
+## Patterns a project adds per kind
+The language entry reaches only pure, API or all kinds. Each kind that renders (screens, components, notifications) gets this as its `forbidden_patterns`:
+```json
+[
+  {"pattern": "(?:(?<!\\.)\\b(?:Text|BasicText)\\(\\s*|\\b(?:text|title|placeholder|contentDescription|stateDescription|onClickLabel)\\s*=\\s*)\"(?:\\$\\w+\\b|\\$\\{[^}]*\\}|[^\"$\\w]|[\\d_])*[^\\W\\d_]",
+   "message": "a text literal shown to the user: take it from a string resource"}
+]
+```
+
 ## Central config place
 `app/config/Tunables.kt` is the only file that holds tunables. No other kind may import `app`, so a block gets its values only through its config type.
 ```kotlin
@@ -60,6 +69,7 @@ val player: Player = DefaultPlayer(Tunables.player, clock)                 // ap
 | Code of the same package needs no import | One package per dir; never put `api` and `impl` code in one package |
 | A fully qualified name in the code (`<root package>.services.player.impl.X()`) is no import | Text gate: `<root package>.` on a line that is not a `package` or `import` line |
 | A wildcard import counts for its package, so block rules hold, but `java.util.*` does not match the impure `java.util.Random` | Linter rule, detekt `WildcardImport`, with its default exception for `java.util.*` emptied |
+| An import split before a dot (`import a.b`, next line `.c`) compiles, but only its first line is read | One line per import; no gate |
 | A `typealias` hides the block it points to: users import only the alias | Text gate: no `typealias` in API files |
 | A call chain reaches a third block without an import (`a.current().owner.name`) | An API's signatures use only its own and `domain` types |
 | `expect` and `actual` share one package, so an `expect` in `api` puts platform code into the API kind | Interface in `api`, platform class in `impl`, chosen in the wiring; `expect` only inside `impl` or for the wiring |

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -2109,7 +2110,8 @@ class PathResolverFixtureTests(unittest.TestCase):
 class ShippedProfileTests(unittest.TestCase):
     """Each shipped language entry, its placeholders filled in, resolves imports and forbids its impure ones in pure kinds."""
 
-    PLACEHOLDERS = {"<root package>": "example.app", "<source root>": "src", "<alias prefix>": "@/", "<alias dir>": "src/"}
+    PLACEHOLDERS = {"<root package>": "example.app", "<source root>": "src", "<own top dirs>": "core|features",
+                    "<alias prefix>": "@/", "<alias dir>": "src/"}
     # Per language: the file extension, the three files of the fixture, and one impure and one pure import line
     LANGUAGES = {
         "kotlin": {
@@ -2138,15 +2140,108 @@ class ShippedProfileTests(unittest.TestCase):
         },
     }
 
-    def _project(self, root: Path, name: str, core_pure: bool) -> Path:
-        """Writes a config with the language entry of the shipped profile and returns its path."""
-        text = (DEFAULT_PROFILES_DIR / name / "language.json").read_text(encoding="utf-8")
+    # Per language and message of a shipped pattern: the fixture dirs where it applies, lines it must
+    # report there, and similar lines it must not
+    PATTERN_LINES = {
+        "kotlin": {
+            "a mutable type in an API: expose the read-only type (List, StateFlow)": (
+                "api",
+                ["    val names: MutableList<String>", "fun all(): Map<String, MutableSet<Int>>", "typealias Fill = (Int) -> MutableList<Int>"],
+                ["    val names: List<String>", "    private val names: MutableList<String> = mutableListOf()",
+                 "    val state: StateFlow<Int> = MutableStateFlow(0)", " * Never returns a view of: MutableList<String>",
+                 "import kotlinx.coroutines.flow.MutableStateFlow"],
+            ),
+            "a nullable type: make absence a case of a sealed type": (
+                "api pure",
+                ["    fun find(id: Id): Item?", "data class Pick(val item: Item?, val at: Int)", "    val onHit: (() -> Unit)? = null",
+                 "    val items: List<Item?>", "    fun first(): List<Item>? {", "    val last: Item? // the newest"],
+                ["    val size = item?.size ?: 0", "    val item = other as? Item ?: Item.None", "    // is it (really) an Item?",
+                 " * Is there an Item?", '    val text = "Really?"', "    override fun equals(other: Any?): Boolean = other is Item"],
+            ),
+            "a typealias in an API hides the block it points to: use the type itself": (
+                "api",
+                ["typealias Sound = Clip", "public typealias Sound = Clip"],
+                ["private typealias Sound = Clip", "// typealias Sound = Clip", "val typealiasName = 1"],
+            ),
+            "an own name written in full hides the dependency from the structure check: import it": (
+                "api pure app",
+                ["    val beta = example.app.features.beta.api.Beta()", "class Alpha(val beta: example.app.features.beta.api.Beta)"],
+                ["package example.app.features.alpha.api", "import example.app.features.beta.api.Beta", " * See [example.app.features.beta.api.Beta]",
+                 '    val action = "example.app.features.OPEN"', "    val other = org.example.app.features.Beta()"],
+            ),
+            "a text literal shown to the user: take it from a string resource": (
+                "app",
+                ['    Text("Play")', '    Text(text = "Play")', '    Icon(icon, contentDescription = "3 items")', '    title = "$count items",'],
+                ["    Text(stringResource(Res.string.play))", '    Text("$count")', '    Text("${state.count} / 9")', '    text = "",',
+                 '    val row = Item.Text("Play")', '    val tag = "Play"'],
+            ),
+        },
+        "cpp": {
+            "a null pointer: say absence with std::optional or a named case": (
+                "api pure",
+                ["  const Clip* clip = nullptr;", "  if (clip == NULL) return;"],
+                ["  std::optional<Clip> clip;", "  bool operator==(std::nullptr_t) const;", "  int size = 0;  // never nullptr", " * Returns NULL on error"],
+            ),
+            "a raw pointer in an API: take a reference, a value or gsl::not_null": (
+                "api",
+                ["  void play(const Clip* clip, int pad);", "  void play(const Clip *clip);", "Clip* find(int id);", "  void fill(float*, int count);"],
+                ["  void play(const Clip& clip);", "  void play(gsl::not_null<Clip*> clip);", "  return width * height;", "  Clip clip() const { return *clip_; }",
+                 " * The Clip* of the caller", "  int area = width*height;"],
+            ),
+            "a mutable static is hidden state: keep it in the object that owns it": (
+                "api pure app",
+                ["  static int count = 0;", "  static std::vector<int> cache;", "    static Player player{1};"],
+                ["  static const int kCount = 3;", "  static constexpr int kCount = 3;", "  static Player create(int rate);", "  static_assert(kCount == 3);",
+                 "  static bool valid(int id) {", "  // static int count = 0;"],
+            ),
+            "a feature behind #if: let the wiring pick the implementation": (
+                "api pure app",
+                ["#if FEATURE_ECHO", "#ifdef ECHO_ENABLED", "#elif defined(USE_ECHO)", "#  ifndef DISABLE_ECHO"],
+                ["#if defined(__aarch64__)", "#ifdef NDEBUG", "#ifndef FEATURE_FLAGS_H_", "#if defined(HOUSE_RULES)", "#endif  // FEATURE_ECHO"],
+            ),
+            "an own header in angle brackets is not checked: include it in quotes": (
+                "api pure app",
+                ["#include <features/beta/api/beta.h>", "#include <core/core.h>"],
+                ['#include "features/beta/api/beta.h"', "#include <vector>", "#include <vendor/core/core.h>"],
+            ),
+            "the structure check does not see this include: write `#include`, a space, then the path in quotes or brackets": (
+                "api pure app",
+                ['#include"core/core.h"', '#  include "core/core.h"', "#include CORE_HEADER", "#include \\"],
+                ['#include "core/core.h"', "#include <vector>", "  #include <vector>", "#pragma once"],
+            ),
+            "a virtual function outside an API: call the type or function directly, or make it a port in api/": (
+                "app",
+                ["  virtual void play() = 0;", "  virtual ~Player() = default;"],
+                ["  void play() override;", "class Player : public virtual Base {", "  // virtual void play() = 0;"],
+            ),
+        },
+        "typescript": {
+            "the structure check does not see this dynamic import: put a quoted path right after the parenthesis": (
+                "api pure app",
+                ["const page = await import(name);", "const page = await import(`./pages/${name}`);", "import(/* chunk */ './page');"],
+                ["const page = await import('./page');", "const page = await import(", "  import(file: File): Promise<void>;", "  async import(file: File) {",
+                 "store.import(file);", "// import(name)", " * Use import(name)", "import { a } from './a';"],
+            ),
+        },
+    }
+
+    def _shipped(self, name: str, file: str) -> str:
+        text = (DEFAULT_PROFILES_DIR / name / file).read_text(encoding="utf-8")
         for placeholder, value in self.PLACEHOLDERS.items():
             text = text.replace(placeholder, value)
+        return text
+
+    def _kind_patterns(self, name: str) -> list[dict]:
+        """The patterns that the profile's layout.md hands to single kinds."""
+        _, heading, section = self._shipped(name, "layout.md").partition("## Patterns a project adds per kind\n")
+        return json.loads(section.split("```json\n", 1)[1].split("```", 1)[0]) if heading else []
+
+    def _project(self, root: Path, name: str, core_pure: bool) -> Path:
+        """Writes a config with the language entry of the shipped profile and returns its path."""
         config = {
             "config_version": 1,
             "repos": {"code": "code"},
-            "languages": {name: json.loads(text)},
+            "languages": {name: json.loads(self._shipped(name, "language.json"))},
             "kinds": [
                 {
                     "name": "feature_api", "repo": "code", "language": name, "globs": ["src/features/*/api/**"],
@@ -2156,6 +2251,10 @@ class ShippedProfileTests(unittest.TestCase):
                 {
                     "name": "core", "repo": "code", "language": name, "globs": ["src/core/**"],
                     "may_import_kinds": [], "pure": core_pure,
+                },
+                {
+                    "name": "app", "repo": "code", "language": name, "globs": ["src/app/**"],
+                    "forbidden_patterns": self._kind_patterns(name),
                 },
             ],
         }
@@ -2222,6 +2321,37 @@ class ShippedProfileTests(unittest.TestCase):
                     (1, [("impure-import", f"src/core/impure.{case['ext']}")]),
                     msg=err,
                 )
+
+    def test_every_shipped_pattern_reports_its_lines_in_its_scope_and_no_similar_line(self) -> None:
+        for name, rows in self.PATTERN_LINES.items():
+            ext = self.LANGUAGES[name]["ext"]
+            files = {"api": f"src/features/alpha/api/lines.{ext}", "pure": f"src/core/lines.{ext}", "app": f"src/app/lines.{ext}"}
+            shipped = json.loads(self._shipped(name, "language.json"))["forbidden_patterns"] + self._kind_patterns(name)
+            self.assertEqual({p["message"] for p in shipped}, set(rows), msg=f"{name}: each shipped pattern needs its lines here")
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                config_path = self._project(root, name, core_pure=True)
+                text = "".join(f"{line}\n" for _, hits, misses in rows.values() for line in hits + misses)
+                for rel in files.values():
+                    write(root / "code" / rel, text)
+                rc, data, err = run_cli(config_path, "text")
+                self.assertEqual(rc, 1, msg=err)
+            found = {(v["file"], v["detail"].rpartition(" (matched /")[0]) for v in data["violations"]}
+            for message, (scope, hits, misses) in rows.items():
+                for place, rel in files.items():
+                    with self.subTest(language=name, rule=message, file=rel):
+                        reported = [line for line in hits + misses if (rel, f"{message}: '{line.strip()}'") in found]
+                        self.assertEqual(reported, hits if place in scope.split() else [])
+
+    def test_every_shipped_pattern_compiles_and_has_a_message(self) -> None:
+        for name in self.LANGUAGES:
+            # Read raw: a pattern must compile with its placeholder still in it
+            shipped = json.loads((DEFAULT_PROFILES_DIR / name / "language.json").read_text(encoding="utf-8"))["forbidden_patterns"]
+            self.assertTrue(shipped)
+            for rule in shipped + self._kind_patterns(name):
+                with self.subTest(language=name, pattern=rule["pattern"]):
+                    re.compile(rule["pattern"])
+                    self.assertTrue(rule["message"].strip())
 
     def test_each_profile_card_matches_every_extension_fits_the_hook_and_passes_mode_cards(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

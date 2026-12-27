@@ -36,5 +36,5 @@ The C++ form of `conventions.md` § 5 and § 6.
 **Across blocks**
 - Text for the user leaves C++ as an enum or struct case that the UI maps to a key. Gate: none
 - A constant is `constexpr` in the unnamed namespace of its user's `.cpp`. Gate: linter rule, clang-tidy `cppcoreguidelines-avoid-magic-numbers`
-- The wiring picks the implementation of a switched feature; `#if` hides code from the compiler and the language server. Gate: text gate: `#if` on a feature macro
+- The wiring picks the implementation of a switched feature; `#if` hides code from the compiler and the language server. Gate: text gate: `#if` on a macro named with `FEATURE`, `ENABLE`, `DISABLE`, `USE` or `WITH`
 - A measure point is a scope object in the API function, an empty type when tracing is off. Gate: none
