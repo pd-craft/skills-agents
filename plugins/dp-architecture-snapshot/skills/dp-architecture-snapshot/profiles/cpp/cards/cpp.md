@@ -6,7 +6,7 @@ paths:
   - "**/*.cpp"
 ---
 # Card: C++ (`**/*.{h,hpp,c,cpp}`)
-How to write the code rules of `conventions.md` § 5 and § 6 in C++. A bracket names the gate that holds a line; a line without one is held by review. A plain ban is stated with the setting that holds it (`presets/`, `language.json`), not here.
+How to write the code rules of `conventions.md` § 5 and § 6 in C++. A bracket names the gate that reports a break of the line by itself; review checks every line. A plain ban is stated with the setting that holds it (`presets/`, `language.json`), not here.
 
 **Data and absence**
 - Data is a `struct` of values without setters. Its members are not `const` or references, which would remove assignment; the objects are `const` instead, locals too. [linter]
@@ -30,6 +30,6 @@ How to write the code rules of `conventions.md` § 5 and § 6 in C++. A bracket 
 
 **Across blocks**
 - Text for the user leaves C++ as an enum or struct case that the UI maps to a key.
-- A constant is `constexpr` in the unnamed namespace of its user's `.cpp`. [linter]
+- An implementation constant is `constexpr` in the unnamed namespace of its user's `.cpp`; a tunable is in the central config place. [linter]
 - The wiring picks the implementation of a switched feature, never an `#if` on a feature macro, which hides code from the compiler and the language server. [text gate]
 - A measure point is a scope object in the API function, an empty type when tracing is off.

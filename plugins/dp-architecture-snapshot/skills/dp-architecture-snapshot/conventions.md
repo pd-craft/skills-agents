@@ -1,6 +1,6 @@
 # Conventions: structure and code rules for every language
 
-Read when planning, when placing something a plan did not, and at review; while coding, the language card gives the form of § 5 and § 6. A project's own rule or recorded exception wins over a rule here. The bracket after a rule names its gate, which holds it once the project has turned it on: a part of the structure check, or "compiler or linter", whose setting is in the language profile's presets. A rule without a bracket is held by review.
+Read when planning, when placing something a plan did not, and at review; while coding, the language card gives the form of § 5 and § 6. A project's own rule or recorded exception wins over a rule here. The bracket after a rule names its gate, which reports a break by itself once the project has turned it on: a part of the structure check, or "compiler or linter", whose setting is in the language profile's presets. A gate sees only a part of a rule: review checks every rule, with or without a bracket.
 
 - **Block**: the files of one concern, in one dir. **Kind**: the role a block or a part of it plays, with its import rules.
 - **API**: the public part of a block, in a dir and kind of its own; the rest is its **implementation**. **Port**: an API in front of IO, the platform or another system.

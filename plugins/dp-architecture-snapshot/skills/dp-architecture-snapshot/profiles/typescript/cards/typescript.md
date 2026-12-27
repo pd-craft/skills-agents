@@ -6,7 +6,7 @@ paths:
   - "**/*.cts"
 ---
 # Card: TypeScript (`**/*.{ts,tsx,mts,cts}`)
-How to write the code rules of `conventions.md` § 5 and § 6 in TypeScript. A bracket names the gate that holds a line; a line without one is held by review. A plain ban is stated with the setting that holds it (`presets/`, `language.json`), not here.
+How to write the code rules of `conventions.md` § 5 and § 6 in TypeScript. A bracket names the gate that reports a break of the line by itself; review checks every line. A plain ban is stated with the setting that holds it (`presets/`, `language.json`), not here.
 
 **Data and absence**
 - Data is a type of `readonly` properties, `readonly T[]` and `ReadonlyMap`; state is plain objects, never a class with fields. [linter]
@@ -28,6 +28,6 @@ How to write the code rules of `conventions.md` § 5 and § 6 in TypeScript. A b
 
 **Across blocks**
 - Where the project has a UI, user-visible text comes from a key lookup, also in `title`, `alt`, `placeholder` and `aria-label`. [linter]
-- A constant is a `const` at the top of its user's module, a table is an object `as const`. [linter]
+- An implementation constant is a `const` at the top of its user's module, a table is an object `as const`; a tunable is in the central config place. [linter]
 - The wiring picks the implementation of a switched feature; `await import()` there keeps the other out of the start bundle.
 - A measure point is a function that takes the port and returns the same type, applied in the wiring.

@@ -3,7 +3,7 @@ paths:
   - "**/*.kt"
 ---
 # Card: Kotlin (`**/*.kt`)
-How to write the code rules of `conventions.md` § 5 and § 6 in Kotlin. A bracket names the gate that holds a line; a line without one is held by review. A plain ban is stated with the setting that holds it (`presets/`, `language.json`), not here.
+How to write the code rules of `conventions.md` § 5 and § 6 in Kotlin. A bracket names the gate that reports a break of the line by itself; review checks every line. A plain ban is stated with the setting that holds it (`presets/`, `language.json`), not here.
 
 **Data and absence**
 - Data is a `data class`, `value class` or sealed type with only `val`s; a change is a `copy()`. [linter]
@@ -25,6 +25,6 @@ How to write the code rules of `conventions.md` § 5 and § 6 in Kotlin. A brack
 
 **Across blocks**
 - Where the project has a UI, user-visible text comes from a resource lookup such as `stringResource(…)`, also in content descriptions, notifications and messages made from an exception. [text gate]
-- A constant is a `private const val` at the top of its user's file. [linter]
+- An implementation constant is a `private const val` at the top of its user's file; a tunable is in the central config place. [linter]
 - The wiring picks the real implementation or a `Disabled…` object; a block holds no `if (enabled)`.
 - A measure point is a wrapper by delegation, `class Traced(inner: Player) : Player by inner`, added in the wiring only when tracing is on.
