@@ -17,7 +17,8 @@ The Kotlin form of `conventions.md` § 5 and § 6.
 
 **Failure**
 - An expected failure is a case of a sealed result. No `runCatching`: it also swallows coroutine cancellation. Gate: linter rule, detekt `ForbiddenMethodCall`
-- The edge catches the narrowest type. `CancellationException` is an `IllegalStateException`: rethrow it before catching that. Gate: linter rule, detekt `TooGenericExceptionCaught`
+- The edge catches the narrowest type. Gate: linter rule, detekt `TooGenericExceptionCaught`
+- `CancellationException` is an `IllegalStateException`: rethrow it before catching that. Gate: none
 
 **Functional core and flow**
 - A pure function takes values (`now: Instant`, `roll: Int`), not a `Clock`, `Random` or `Flow`; a class with effects takes those in its constructor. Gate: structure check: pure kind
