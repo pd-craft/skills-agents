@@ -4,7 +4,7 @@ Read at set-up and before editing the check config. Patterns for writing the cod
 
 ## Block and API
 - A block is a dir. Its API is the dir `api/` with the entry `api/index.ts`; its implementation is `impl/`.
-- `api/` holds the interface, a type of functions, and the readonly types in its signatures. `impl/` exports one factory, `createPlayer(config, …): Player`, which only the wiring imports.
+- `api/` holds the interface (a type of functions) and the readonly types in its signatures. `impl/` exports one factory, `createPlayer(config, …): Player`, which only the wiring imports.
 - Others import the dir, never a file in it: `import type { Player } from '@/services/player/api'`. The resolver `path` finds its `index.ts`.
 - The language has no visibility between "this file" and "everyone": what a file exports, any file can import. Only the structure check keeps `impl/` private.
 - `aliases` in the config repeats `paths` of `tsconfig.json`: `{"@/": "src/", "@test/": "test/"}`.
@@ -26,7 +26,7 @@ test/                                  only what `code-rules.md` rule 4 asks for
   services/<name>/impl/<name>.test.ts        the real one, through its API
 ```
 
-Values for the kinds of `templates/arch-check.json` (`state_*` and `effect_*`: as `service_*`, with the dir `state` or `effects`; `state_api` is `pure` and holds the state type, the events and the transition), and `app` for the composition root:
+Values for the kinds of `templates/arch-check.json` (`state_*` and `effect_*`: as `service_*`, with the dir `state` or `effects`), and `app` for the composition root:
 ```json
 [
   {"name": "domain", "globs": ["{src,test}/domain/**"],

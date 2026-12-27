@@ -40,7 +40,7 @@ The header of `<S>/arch-check.py` is the one home of the config keys, their synt
 ## Languages and profiles
 - The check and the loader know no language. A language is a `languages` entry in the config, plus the cards of the profiles the config names.
 - A profile (`profiles/<name>/`; shipped: `kotlin`, `cpp`, `typescript`) is the place for the language's config entry (`language.json`), `layout.md` (how a block and its API are written, known traps, the language server and the command that proves it answers), a rule card, and compiler and linter presets.
-- A profile's card holds the language form of the rules of `code-rules.md`, which it includes, and nothing else: a line without a keyword, type, idiom or tool of the language only repeats a rule and is deleted. Any other language rule enters a profile only when it names no project noun, has a recorded reason, a second project has used it, and the owner said yes to it.
+- A profile's card holds the language form of the rules of `code-rules.md`, which it includes, and of `conventions.md` rule 1.14, and nothing else: a line without a keyword, type, idiom or tool of the language only repeats a rule and is deleted. Any other language rule enters a profile only when it names no project noun, has a recorded reason, a second project has used it, and the owner said yes to it.
 
 ## Files of this skill
 Beside those of `SKILL.md` § 8:

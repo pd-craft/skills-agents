@@ -29,5 +29,5 @@ The Kotlin form of the rules in `code-rules.md`, sent with this card; a line her
 - An implementation constant is a `private` top-level `val` of its user's file, `const` where its type allows. [linter]
 
 **Across blocks** (design)
-- A switched-off feature is a `Disabled…` object that the wiring picks; a block holds no `if (enabled)`.
-- A measure point is a wrapper by delegation, `class Traced(inner: Player) : Player by inner`, added in the wiring only when tracing is on.
+- A switched-off feature is a second factory, `fun disabledPlayer(): Player`, that the wiring picks; a block holds no `if (enabled)`.
+- A measure point is a wrapper by delegation, `private class Traced(inner: Player) : Player by inner` behind `fun traced(inner: Player): Player`, called in the wiring only when tracing is on.

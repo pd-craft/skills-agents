@@ -52,7 +52,7 @@ Trigger: each language found or planned. Source: `layout.md` § Language server 
 ## Phase 3: Propose
 Trigger: Phase 2 done. Writes only a draft in a scratch dir.
 
-**Greenfield**: the kinds of `templates/arch-check.json` with the values, the extra kind, the tree and the config place of `layout.md` (§ Greenfield layout, § Central config place). Drop a kind the project has no use for; add one only by `conventions.md` § 4.
+**Greenfield**: the kinds of `templates/arch-check.json` with the values, the extra kind, the tree and the config place of `layout.md` (§ Greenfield layout, § Central config place). Drop a kind the project has no use for, from every `may_import_kinds` too; add one only by `conventions.md` § 4.
 
 **Brownfield**:
 1. Draft config in the scratch dir: `repos` as absolute paths, `languages` from the profile (placeholders filled, see Phase 5), one kind per role seen in the existing dirs, `"baseline_file": null`, no `cards`. Never move a file to fit a kind.

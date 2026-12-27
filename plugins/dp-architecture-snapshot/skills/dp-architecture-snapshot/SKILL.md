@@ -38,7 +38,7 @@ A fact that can be derived is not described; a rule that can be checked is not l
 ## 3. Who reads what
 - **Planning** reads what § 4 lists, the coder's rules and cards too. It settles kinds, blocks and file places, who owns what, the types and contract of each new or changed API, and how the design rules apply (effects, state flow, tests, measuring), and writes that into the plan, so that implementing decides no structure. How a plan is written stays with the project's planning rules.
 - **Implementing** reads its plan step, what the loader brings for the files it edits (the block's and the language's card, `code-rules.md`), and the project's decisions doc for values. `gate` checks the result.
-- **Review** checks the code against the plan, the structure rules and the design rules (§ 4). A rule of `conventions.md` reaches the coder only through the plan: a break of one that the plan did not carry is a finding against the plan, not the code.
+- **Review** checks the code against the plan, the structure rules and the design rules (§ 4). A rule of `conventions.md` reaches the coder only through the plan or a card: a break of one that neither carried is a finding against the plan, not the code.
 - A fact needed only while editing one block goes to that block's card or to the decisions doc, never to the map.
 
 ## 4. Moments

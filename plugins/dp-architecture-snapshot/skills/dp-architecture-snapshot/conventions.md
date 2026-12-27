@@ -1,6 +1,6 @@
 # Conventions: structure rules for every language
 
-Read when planning, when placing something a plan did not, and at review; a coder gets them only through the plan. The rules for the code itself: `code-rules.md`. A project's own rule or recorded exception wins over a rule here. The bracket after a rule names its gate, a part of the structure check; review checks every rule.
+Read when planning, when placing something a plan did not, and at review; a coder gets them only through the plan, rule 1.14 also by the card. The rules for the code itself: `code-rules.md`. A project's own rule or recorded exception wins over a rule here. The bracket after a rule names its gate, a part of the structure check or the compiler; review checks every rule.
 
 - **Block**: the files of one concern, in one dir. **Kind**: the role a block or a part of it plays, with its import rules.
 - **API**: the public part of a block, in a dir and kind of its own where rule 1.4 asks for one; the rest is its **implementation**. **Port**: an API in front of IO, the platform or another system.
@@ -11,24 +11,24 @@ Read when planning, when placing something a plan did not, and at review; a code
 1. A source file belongs to exactly one block, and the block's parent dir names its kind. [structure check: coverage]
 2. A block has one concern, and so does a type: one sentence without "and" says what it is for.
 3. Holding state, rendering, IO and pure logic live in different kinds. [structure check: pure kind, import direction]
-4. A block with state or side effects, effects blocks too, has an API and is used only through it, even when only the composition root uses it. A block of pure logic needs no interface: its typed public functions are its API. [structure check: API boundary, coverage]
+4. A block that holds state others read or change, does IO or starts side effects has an API and is used only through it, even when only the composition root uses it. A block of pure logic or rendering needs no interface: its typed public functions are its API. [structure check: API boundary, coverage]
 5. An API imports nothing from its block's implementation. [structure check: API boundary]
 6. Imports point only where the project's kind table allows, and form no cycle. [structure check: import direction, cycles]
 7. Only the composition root and rigs import or build an implementation; all other code receives it as a parameter. [structure check: wiring]
-8. An API's signatures hold only its own types and types of pure logic. The state API holds the app-wide state type, the events and the transition, and is pure; its implementation holds the state; the type is never in pure logic or a service or effect API. [structure check: import direction, pure kind]
+8. An API's signatures hold only its own types, types of pure logic and the language's value, collection and stream types; a type that two APIs share is pure logic. The state API is pure: the app-wide state type, the events, the transition and the interface that shows the state and takes events; its implementation holds the state. The state type is never in pure logic or a service or effect API. [structure check: import direction, pure kind]
 9. A service does not import the state kind. An effect's implementation may: it turns state changes into calls and results into events. Logic worth reusing sits in a service or in pure logic. [structure check: import direction]
 10. An API is complete in types before its implementation starts: operations, inputs, results, failures as named cases. The plan step carries it. A later change starts at the API too.
 11. An API states what a signature cannot show, one line each and only where it matters: thread, call order, who owns or frees what, what a failure leaves behind.
-12. An API takes the smallest form that holds: one interface file is enough. An effect's API is the least that its starter and its event receiver need.
+12. An API takes the smallest form that holds: one interface file is enough. An effect's API is the least that its starter needs, often only start and stop; the state API and the services it uses are parameters of its factory.
 13. On a hot path an API passes primitives or existing objects: the boundary allocates nothing.
-14. Only a block's API is visible outside it: the type that implements an API is private to its file and leaves the block through one function whose return type is the API. The block's other files take the narrowest visibility the language has. [compiler]
+14. Only a block's API is visible outside it: a type that implements an API, a fake apart, is private to its file and leaves it through one function whose return type is the API. The block's other files take the narrowest visibility the language has. [compiler]
 
 ## 2. Placing: what a thing does decides its kind
 
 | It… | Goes to the kind for |
 |---|---|
 | computes a result from its inputs alone | pure logic |
-| holds state that other blocks read or change | state: a pure API with its type, events and transition; its implementation holds it, one owner per piece of state |
+| holds state that other blocks read or change | state, behind an API (rule 1.8): one owner per piece of state |
 | reads or writes a file, network, database, device, clock, random source or the platform | IO, behind a port |
 | starts a side effect because an event or a state change happened | effects, behind an API |
 | turns values into what the user sees | rendering |
