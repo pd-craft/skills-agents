@@ -24,7 +24,7 @@ How to write the code rules of `conventions.md` § 5 and § 6 in Kotlin. A brack
 - A port's contract tests are an abstract class with `abstract fun create()`, and one subclass each for the fake and the real implementation; coroutines run in `runTest`. [structure check: only that the files exist]
 
 **Across blocks**
-- User-visible text comes from a resource lookup such as `stringResource(…)`, also in content descriptions, notifications and messages made from an exception. [text gate]
+- Where the project has a UI, user-visible text comes from a resource lookup such as `stringResource(…)`, also in content descriptions, notifications and messages made from an exception. [text gate]
 - A constant is a `private const val` at the top of its user's file. [linter]
 - The wiring picks the real implementation or a `Disabled…` object; a block holds no `if (enabled)`.
 - A measure point is a wrapper by delegation, `class Traced(inner: Player) : Player by inner`, added in the wiring only when tracing is on.

@@ -38,7 +38,7 @@ Read when planning, when placing something a plan did not, and at review; while 
 
 ## 4. Adding
 - **A file**: find its kind in § 2, then the block of that kind whose one-sentence concern covers it. Code outside the block needs it: it goes to the API. No block covers it: add a block.
-- **A block**: write its concern in one sentence, make its dir under the kind's dir, write the API before the implementation when rule 1.4 asks for one, wire it in the composition root, add its tests.
+- **A block**: write its concern in one sentence, make its dir under the kind's dir, write the API before the implementation when rule 1.4 asks for one, wire it in the composition root, add its tests. The files the structure check requires of a block (an API with its fake and contract tests) go in one change.
 - **A kind**: only when the import rules of no existing kind fit, and with the project owner's yes. Its dir, import rules and placing rule are recorded in the same change as its first file.
 
 ## 5. Code

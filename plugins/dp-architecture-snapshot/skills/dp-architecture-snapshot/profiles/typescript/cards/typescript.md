@@ -27,7 +27,7 @@ How to write the code rules of `conventions.md` § 5 and § 6 in TypeScript. A b
 - A port's contract tests are a function `playerContract(create)` that the tests of the fake and of the real implementation call. [structure check: only that the files exist]
 
 **Across blocks**
-- User-visible text comes from a key lookup, also in `title`, `alt`, `placeholder` and `aria-label`. [linter]
+- Where the project has a UI, user-visible text comes from a key lookup, also in `title`, `alt`, `placeholder` and `aria-label`. [linter]
 - A constant is a `const` at the top of its user's module, a table is an object `as const`. [linter]
 - The wiring picks the implementation of a switched feature; `await import()` there keeps the other out of the start bundle.
 - A measure point is a function that takes the port and returns the same type, applied in the wiring.

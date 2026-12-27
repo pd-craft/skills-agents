@@ -1,6 +1,6 @@
 ---
 name: dp-architecture-snapshot
-description: Keeps a project's architecture snapshot true (block map printed from the code, structure rules checked at a commit gate, digest, map, flows and rule cards that say when they were last checked). Load before planning or designing against the architecture; before a step that adds, moves or removes a file, block, kind or boundary; before reviewing a block of commits or a pull request against the architecture; when a commit gate or `arch-check.py` reports a finding; when a session starts with "Architecture snapshot not clean" or a snapshot doc is stale; before editing a snapshot doc, a rule card or the check config; and when setting a project up with a snapshot.
+description: Keeps a project's architecture snapshot true (block map printed from the code, structure rules checked at a commit gate, digest, map, flows and rule cards that say when they were last checked). Load before planning or designing against the architecture; before a step that adds, moves or removes a file, block, kind or boundary that its plan does not name; before reviewing a block of commits or a pull request against the architecture; when a commit gate or `arch-check.py` reports a finding; when a session starts with "Architecture snapshot not clean" or a snapshot doc is stale; before editing a snapshot doc, a rule card or the check config; and when setting a project up with a snapshot.
 allowed-tools: Bash(arch-check.py:*)
 ---
 
@@ -27,7 +27,7 @@ A fact that can be derived is not described; a rule that can be checked is not l
 | Check config | The checked rules; exemptions, each with its reason | A finding that is still to be fixed |
 | Known list | Findings still to be fixed | Anything intended |
 | Digest (always loaded) | One row per kind: dir, boundary, what it may import; a pointer to the map | Reasons, values, block names |
-| Map | What places new work: rules across kinds; naming and placing rules; what adding a file, a block, a kind or a flow doc takes beyond `conventions.md`; who owns which state and thread; intended exceptions the config cannot express, with reasons; pointers to flows, cards and decisions | An inventory (blocks, files, symbols, state fields), a feature description, plan content, a finding, a value, a rule of `conventions.md` |
+| Map | What places new work: rules across kinds; naming and placing rules; what adding a file, a block, a kind or a flow doc takes beyond `conventions.md`; who owns which state and thread, once there is more than one owner; intended exceptions the config cannot express, with reasons; pointers to flows, cards and decisions | An inventory (blocks, files, symbols, state fields), a feature description, plan content, a finding, a value, a rule of `conventions.md` |
 | Flow (one per end-to-end path) | The hops between blocks and API dirs, the thread of each hop, the failure branches, the measuring points, the flow's budget or the pointer to it | Steps inside one block |
 | Card (one per block or language) | What matters only while editing the files its `paths:` match: contracts, traps, patterns to follow, each with its gate in brackets when it has one | Import rules, values that the project's decisions doc holds |
 
@@ -36,7 +36,7 @@ A fact that can be derived is not described; a rule that can be checked is not l
 - Size: only what is always loaded needs a cap (the digest, a skill's main file). Map, flows and cards get one only when the project sets it. A card must also fit the hook limit (`reference.md` § Card loader).
 
 ## 3. Who reads what
-- **Planning** reads the snapshot (digest, map, `blocks`, the flows it touches) and `conventions.md`. It settles which kinds and blocks change, who owns what and where each new file goes, and writes that into the plan, so that implementing decides no structure. How a plan is written stays with the project's planning rules.
+- **Planning** reads the snapshot (digest, map, `blocks`, the flows it touches), `conventions.md` and the cards of the blocks and languages it touches, since they hold the patterns the coder will follow. It settles which kinds and blocks change, who owns what and where each new file goes, and writes that into the plan, so that implementing decides no structure. How a plan is written stays with the project's planning rules.
 - **Implementing** reads its plan step, the cards of the files it edits, which the loader brings (the block's card, the language's card), and the project's decisions doc for values. `gate` checks the result.
 - **Review** reads the plan, the commits and `conventions.md`, and checks what no gate holds (§ 4).
 - A fact needed only while editing one block goes to that block's card or to the decisions doc, never to the map.
@@ -46,8 +46,8 @@ A fact that can be derived is not described; a rule that can be checked is not l
 | Trigger | Action |
 |---|---|
 | Session starts with "Architecture snapshot not clean: …" | Planning or structure work ahead: run `<check> all` for the details. Other work: go on |
-| Plan or design | 1. `<check> status`. 2. For each stale doc the plan rests on: refresh it (below). 3. Ground the plan in `<check> blocks`, the digest, the map and the flows it touches. 4. Read `conventions.md` of this skill dir. 5. Name in the plan each kind and block that is added, moved or removed, and the dir of each new file; a new kind or an exception goes to the project's owner |
-| A step adds, moves or removes a file, block, kind or boundary that its plan does not name | Place it by `conventions.md` § 2 to § 4 and the map. Edit the config and the docs that describe it in the same step; then `<check> all` |
+| Plan or design | 1. `<check> status`. 2. For each stale doc the plan rests on: refresh it (below). 3. Ground the plan in `<check> blocks`, the digest, the map and the flows it touches. 4. Read `conventions.md` of this skill dir and the cards of the blocks and languages the plan touches (a profile's: `profiles/<name>/cards/`). 5. Name in the plan each kind and block that is added, moved or removed, the dir of each new file, and the config and snapshot docs each step changes; a new kind or an exception goes to the project's owner |
+| A step adds, moves or removes a file, block, kind or boundary | Its plan names it: follow the plan. It does not: place it by `conventions.md` § 2 to § 4 and the map. Either way the config and the docs that describe it change in the same step; then `<check> all` |
 | Commit | `<check> gate`; commit only on exit 0. It reads the working tree, not the git index |
 | A block of commits or a pull request is reviewed | 1. `<check> all`. 2. Each file, block, kind and import between blocks that the commits add is one the plan names (`git diff --name-status <base>..<head>`, `<check> blocks`). 3. In the changed code, the rules that no gate holds (§ 6), in `conventions.md` and in the cards of the changed files |
 | Work closes | `<check> stale`; refresh each doc it names |
