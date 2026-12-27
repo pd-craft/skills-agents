@@ -8,7 +8,4 @@
 Before relying on `eslint.config.mjs`, write one violation per selector in a scratch file and see each reported.
 
 ## Card rules held elsewhere
-Each line of `cards/typescript.md` names its gate; those not in these files:
-- Structure check: none on the card.
-- Boundary test: a port's contract tests.
-- None, held by review: `?` only for a component's slots (the config allows it in all rendering dirs); a failure is a returned case; pure `reduce`; `sort()` on an argument; the wiring picks the implementation; the trace wrapper.
+A card rule whose gate is no compiler setting and no linter rule is not in these files; `cards/typescript.md` names its gate. The config allows `?` in all rendering dirs, not only for a component's slots.

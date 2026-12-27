@@ -8,8 +8,4 @@
 Two settings hold a rule that the card does not name: `CastNullableToNonNullableType` in `detekt.yml` (`conventions.md` § 5.3), and `allWarningsAsErrors` in `compiler.gradle.kts` (null misuse of an annotated Java value is an error).
 
 ## Card rules held elsewhere
-Each line of `cards/kotlin.md` names its gate; those not in these files:
-- Structure check (`language.json`, project config): pure code takes values; no mocking library.
-- Text gate (`forbidden_patterns`): no `Mutable…` type in an API; no `T?`; user-visible text from resources.
-- Boundary test: a port's contract tests.
-- None, held by review: nullable only for UI slots; pure `reduce`; the wiring picks the implementation; tracing by delegation; `CancellationException` rethrown before a catch of `IllegalStateException` (detekt sees only the types that are too generic).
+A card rule whose gate is no compiler setting and no linter rule is not in these files; `cards/kotlin.md` names its gate. No detekt rule holds the rethrow of `CancellationException`: `TooGenericExceptionCaught` sees only the types that are too generic.

@@ -6,9 +6,4 @@
 | `warnings.cmake` | `cmake/warnings.cmake`, included after `project()` | the compiler has no baseline: link `rule_warnings` to one target after the other | run on clang++ 23.1.7 and 21.0.0 and g++ 14.2.0 |
 
 ## Card rules held elsewhere
-Each line of `cards/cpp.md` names its gate; those not in these files:
-- Structure check (`language.json`, project config): time and random values as arguments; no mocking library.
-- Text gate (`forbidden_patterns`): no null pointer for absence; no raw pointer in an API; no mutable `static` in a function; `virtual` only in an API; no `#if` on a feature.
-- Boundary test: a port's contract tests.
-- None, held by review: one `std::visit` overload per case; `reduce`; no exception leaves an API; text leaves as a case; the trace scope object.
-- With gcc or a clang before 20 the hot-path rule has no gate either.
+A card rule whose gate is no compiler setting and no linter rule is not in these files; `cards/cpp.md` names its gate. With gcc or a clang before 20 the hot-path rule has no gate either.
