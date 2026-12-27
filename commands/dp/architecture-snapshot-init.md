@@ -32,7 +32,7 @@ Trigger: always. Writes nothing.
 | Repos | `git rev-parse --show-toplevel`; one repo, or a docs repo beside a code repo: ask when unclear |
 | Languages | `git ls-files -co --exclude-standard \| sed -n 's/.*\.//p' \| sort \| uniq -c \| sort -rn \| head -15`, matched with `extensions` in each profile's `language.json` |
 | Build, compiler and linter configs | the files that each `presets/README.md` names under "Goes to", the project's build files, CI files, `git rev-parse --git-path hooks/pre-commit` |
-| Import boundaries already held by a linter | its config; the owner chooses one gate per rule (`SKILL.md` § 6) |
+| Import boundaries already held by a linter | its config; propose to drop these linter rules, since the structure check holds import boundaries (`SKILL.md` § 6) |
 | Existing snapshot | `<config>`, or `git ls-files '*arch-check.json'`; the files it names |
 | Agent instructions | `CLAUDE.md`, `AGENTS.md`, `.claude/settings.json` in the dir where sessions start |
 
@@ -76,7 +76,7 @@ Trigger: the answers. Create only `missing` items, in this order; copy with `cp 
 | 2 | Known list | a file holding `[]` | it is a JSON list |
 | 3 | Digest | `templates/digest.md` | one row per kind of the config, under the size cap |
 | 4 | Map | `templates/map.md` | its front matter has a real `watch:` and `checked:` |
-| 5 | Cards | `templates/card.md`, one per kind that needs one | `<check> cards` exits 0 |
+| 5 | Cards | `templates/card.md`, one per block that needs one | `<check> cards` exits 0 |
 | 6 | Dirs and central config place (greenfield) | `layout.md` | the config place exists |
 | 7 | Presets the owner chose | `<skill>/profiles/<profile>/presets/`, to the places its `README.md` names | `diff` with the shipped file shows only filled placeholders |
 | 8 | Agent instructions | `templates/claude-md-lines.md` | every line is there, and the digest is imported |
@@ -91,13 +91,13 @@ Trigger: the answers. Create only `missing` items, in this order; copy with `cp 
 
 **2.** Create it before any `baseline` run: without the file, `baseline` records every finding unasked.
 
-**3–5.** Fill in only what was decided. A section without a decision keeps its `<!-- fill: … -->` line and goes into the report. Map `watch:`: the dirs of the API and wiring kinds. No card for a kind without a decided contract or trap.
+**3–5.** Fill in only what was decided. A section without a decision keeps its `<!-- fill: … -->` line and goes into the report. Map `watch:`: the dirs of the API and wiring kinds. No card for a block without a decided contract or trap.
 
 **6.** The config place is a source file with an empty object. It is needed for a green gate: with no source file, `cards` fails with `empty-card` for the profile card. git keeps no empty dir: name them in the report.
 
 **7.** Fill the placeholders from the kinds. Existing code adopts a preset as its `README.md` says, never through the known list.
 
-**8.** Beside the template lines add, on a line of its own and without backticks, `@<path of the digest, relative to this file>`: only that import makes the digest always loaded.
+**8.** The template's `@` line stays on a line of its own and without backticks: only that import makes the digest always loaded.
 
 **9.** In `.claude/settings.json` of the dir where sessions start; append to existing event lists:
 ```json
@@ -109,7 +109,7 @@ Trigger: the answers. Create only `missing` items, in this order; copy with `cp 
 ```
 `<loader>`: `python3 -I \"$HOME/.claude/skills/dp-architecture-snapshot/scripts/card-loader.py\"`; a skill found elsewhere: its absolute path. Config not at the default place below the session's dir: add `--config \"$CLAUDE_PROJECT_DIR/<path>\"`.
 
-**10.** The hook file is what `git rev-parse --git-path hooks/pre-commit` prints in the code repo; `chmod +x`. In it write the skill dir as `"$HOME/…"` and `<config>` from that repo's root. It is not committed: each clone repeats this item.
+**10.** The hook goes into the code repo. In it write the skill dir as `"$HOME/…"` and `<config>` from that repo's root. It is not committed: each clone repeats this item.
 
 ## Phase 6: Prove
 Trigger: Phase 5 done, or a config found in Phase 1. In the second case first compare every item of the Phase 5 table and run Phase 2 step 1; without `check`, a yes for a `missing` item runs its row of Phase 5.
@@ -131,10 +131,10 @@ Trigger: Phase 5 done, or a config found in Phase 1. In the second case first co
    ```
    Expected: the project cards that match, the profile card, `conventions.md` unless turned off; several calls are normal (`SKILL.md` § 8). Add the hook's `--config`, if it has one. The owner sees in `/hooks` that Claude Code loaded the hook; until then `unverified`.
 4. Commit hook: `git hook run pre-commit` exits as `gate` does.
-5. Not with `check`. With the owner's yes from Phase 4: commit the files by path, then `<check> stamp <map> <flow docs>` for each doc compared with the code in this run, and commit the stamp. Before the first commit `stamp` fails, and `stale` reports an error for the map. Without the yes both go to the owner's list.
+5. Not with `check`. With the owner's yes from Phase 4: commit the files by path, then `<check> stamp <map> <flow docs>` for each doc compared with the code in this run, and commit the stamp. The map before its first stamp: `templates/README.md`. Without the yes both go to the owner's list.
 
 ## Phase 7: Report
 1. One table, the language servers and the ten items of Phase 5: item → `ok` | `created` | `differs (left as is)` | `missing (owner said no)` | `unverified: <why>`.
-2. Open fill markers: `grep -rn 'fill:' <snapshot dir>`, and every `<…>` left in the config and presets. `<name>` in the digest's dir column and `(?P<block>` in the config are no markers.
+2. Open fill markers: `grep -rn 'fill:' <snapshot dir>`, and every `<…>` left in the config and presets. What stays by design: `templates/README.md`.
 3. Known list: count by rule, or empty.
 4. By hand: the sections to fill, a new session for plugins, the hook in each clone, unverified presets (`presets/README.md`, column Verified), commits and stamps left open.
