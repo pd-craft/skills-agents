@@ -8,7 +8,8 @@ The Kotlin form of `conventions.md` § 5 and § 6.
 **Data and absence**
 - Data is a `data class`, `value class` or sealed type with only `val`s; a change is a `copy()`. An array in a `data class` compares by identity: hold a `List`. Gate: linter rule, detekt `DataClassShouldBeImmutable`
 - A `List` can be a view of a `MutableList`: hand over `toList()`, and expose `List` or `StateFlow`, never the `Mutable…` type. Gate: text gate: a `Mutable…` type in an API file
-- Absence is a case of a sealed interface (`Selection.None`), never `T?`. A bare `<T>` admits null: write `<T : Any>`. Gate: text gate: `?` after a type in API and pure files
+- Absence is a case of a sealed interface (`Selection.None`), never `T?`. Gate: text gate: `?` after a type in API and pure files
+- A bare `<T>` admits null: write `<T : Any>`. Gate: none
 - A lookup that returns null (`firstOrNull()`, `map[key]`) becomes a case in the same expression, `?: Selection.None`; never `!!`. Gate: linter rule, detekt `UnsafeCallOnNullableType`
 - The compiler does not check null on a value from Java: write its type out, with `?` where Java may return null, and convert it there. Gate: linter rule, detekt `HasPlatformType`
 - No `lateinit`: take the value in the constructor, or make "not yet" a case. Gate: linter rule, detekt `LateinitUsage`
@@ -28,7 +29,8 @@ The Kotlin form of `conventions.md` § 5 and § 6.
 - It takes its `CoroutineScope` too, which the wiring cancels; no `GlobalScope`. Gate: linter rule, detekt `GlobalCoroutineUsage`
 
 **Boundary**
-- In a module that others depend on, `public` is written out and an implementation is `internal`. Gate: compiler setting `explicitApi()` in Gradle, `-Xexplicit-api=strict` elsewhere
+- In a module that others depend on, `public` is written out. Gate: compiler setting `explicitApi()` in Gradle, `-Xexplicit-api=strict` elsewhere
+- An implementation is `internal`. Gate: none
 - A fake is a plain class `Fake<Api>` that implements the API in memory; no mocking library. Gate: structure check: forbidden import
 - A port's contract tests are an abstract class with `abstract fun create()`, and one subclass each for the fake and the real implementation; coroutines run in `runTest`. Gate: boundary test
 
