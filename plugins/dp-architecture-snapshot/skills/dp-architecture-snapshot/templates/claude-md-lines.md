@@ -6,7 +6,7 @@
 
   | Moment | Who | What runs | Home |
   |---|---|---|---|
-  | Plan | <who plans> | reads the snapshot; settles kinds, blocks and file places in the plan | <planning rules> |
+  | Plan | <who plans> | reads the snapshot; settles kinds, blocks, APIs and file places in the plan | <planning rules> |
   | Code | <who codes> | the cards load when a file is opened | <coding rules> |
   | Commit | whoever wrote the code | the gate (next line) | <git rules> |
   | Review | <who reviews, and when> | structure and design rules; for a code convention only the gate's result | <review rules> |

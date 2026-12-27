@@ -34,7 +34,7 @@ Trigger: always. Writes nothing.
 | Repos | `git rev-parse --show-toplevel`; one repo, or a docs repo beside a code repo: ask when unclear |
 | Languages | `git ls-files -co --exclude-standard \| sed -n 's/.*\.//p' \| sort \| uniq -c \| sort -rn \| head -15`, matched with `extensions` in each profile's `language.json` |
 | Build, compiler and linter configs | the files that each `presets/README.md` names under "Goes to", the project's build files, CI files, `git rev-parse --git-path hooks/pre-commit` |
-| Import boundaries already held by a linter | its config; propose to drop these linter rules, since the structure check holds import boundaries (`SKILL.md` § 6) |
+| Import boundaries already held by a linter | its config; propose to drop these linter rules, since the structure check holds import boundaries (`conventions.md` § 6) |
 | Existing snapshot | `<config>`, or `git ls-files '*arch-check.json'`; the files it names |
 | Agent instructions | `CLAUDE.md`, `AGENTS.md`, `.claude/settings.json`, `.claude/settings.local.json`, `.claude/agents/` in the dir where sessions start |
 
@@ -62,7 +62,7 @@ Trigger: Phase 2 done. Writes only a draft in a scratch dir.
 ## Phase 4: Ask
 Trigger: a proposal. One numbered batch, each with a recommended answer; wait.
 
-1. Kinds: names, dirs, `may_import_kinds`, which are `pure`, which wire implementations.
+1. Kinds: names, dirs, `may_import_kinds` (the state API is a kind of its own), which are `pure`, which wire implementations.
 2. Exemptions, each with its reason.
 3. Presets and lint patterns to adopt now, each with the way existing code adopts it (`presets/README.md`; a lint pattern: the known list).
 4. `gates`: the project's compile, lint and test commands, in that order.

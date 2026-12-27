@@ -1,9 +1,9 @@
 # Conventions: structure rules for every language
 
-Read when planning, when placing something a plan did not, and at review; never sent while coding: the plan carries what a step needs of them. The rules for the code itself are `code-rules.md`, which a language card brings to the coder. A project's own rule or recorded exception wins over a rule here. The bracket after a rule names its gate, a part of the structure check; review checks every rule of this file, with or without a bracket.
+Read when planning, when placing something a plan did not, and at review; a coder gets them only through the plan. The rules for the code itself: `code-rules.md`. A project's own rule or recorded exception wins over a rule here. The bracket after a rule names its gate, a part of the structure check; review checks every rule.
 
 - **Block**: the files of one concern, in one dir. **Kind**: the role a block or a part of it plays, with its import rules.
-- **API**: the public part of a block, in a dir and kind of its own; the rest is its **implementation**. **Port**: an API in front of IO, the platform or another system.
+- **API**: the public part of a block, in a dir and kind of its own where rule 1.4 asks for one; the rest is its **implementation**. **Port**: an API in front of IO, the platform or another system.
 - **Composition root**: the one place that builds implementations and hands them out. **Rig**: a named test set-up that wires real implementations.
 - **Hot path**: code the project lists as such, with a limit on time or allocation.
 
@@ -11,24 +11,30 @@ Read when planning, when placing something a plan did not, and at review; never 
 1. A source file belongs to exactly one block, and the block's parent dir names its kind. [structure check: coverage]
 2. A block has one concern, and so does a type: one sentence without "and" says what it is for.
 3. State, rendering, IO and pure logic live in different kinds. [structure check: pure kind, import direction]
-4. A block with state or side effects is used only through its API. A block of pure logic may be used directly. [structure check: API boundary]
+4. A block with state or side effects, effects blocks too, has an API and is used only through it, even when only the composition root uses it. A block of pure logic needs no interface: its typed public functions are its API. [structure check: API boundary, coverage]
 5. An API imports nothing from its block's implementation. [structure check: API boundary]
 6. Imports point only where the project's kind table allows, and form no cycle. [structure check: import direction, cycles]
 7. Only the composition root and rigs import or build an implementation; all other code receives it as a parameter. [structure check: wiring]
+8. An API's signatures hold only its own types and types of pure logic. The app-wide state type is the state API's own: never in pure logic, nor in the API of a service or an effect. [structure check: import direction]
+9. A service does not import the state kind. An effect's implementation may: it turns state changes into calls and results into events. Logic worth reusing sits in a service or in pure logic. [structure check: import direction]
+10. An API is complete in types before its implementation starts: operations, inputs, results, failures as named cases. The plan step carries it. A later change starts at the API too.
+11. An API states what a signature cannot show, one line each and only where it matters: thread, call order, who owns or frees what, what a failure leaves behind.
+12. An API takes the smallest form that holds: one interface file is enough. An effect's API is the least that its starter and its event receiver need.
+13. On a hot path an API passes primitives or existing objects: the boundary allocates nothing.
 
 ## 2. Placing: what a thing does decides its kind
 
 | It… | Goes to the kind for |
 |---|---|
 | computes a result from its inputs alone | pure logic |
-| holds state that other blocks read or change | state: one owner per piece of state |
+| holds state that other blocks read or change | state, behind an API: one owner per piece of state, with its transition |
 | reads or writes a file, network, database, device, clock, random source or the platform | IO, behind a port |
-| starts a side effect because an event or a state change happened | effects |
+| starts a side effect because an event or a state change happened | effects, behind an API |
 | turns values into what the user sees | rendering |
 | builds and connects implementations | composition root |
 
 - Code that fits two rows is two things: split it.
-- A row for something the project does not have is skipped: a library without UI has no rendering kind.
+- A row for something the project does not have is skipped: no UI, no rendering kind; no state, no state kind.
 
 ## 3. Naming
 1. A dir path says the role first, then the topic.
@@ -38,7 +44,7 @@ Read when planning, when placing something a plan did not, and at review; never 
 
 ## 4. Adding
 - **A file**: find its kind in § 2, then the block of that kind whose one-sentence concern covers it. Code outside the block needs it: it goes to the API. No block covers it: add a block.
-- **A block**: write its concern in one sentence, make its dir under the kind's dir, write the API before the implementation when rule 1.4 asks for one, wire it in the composition root, test it as `code-rules.md` rule 4 says.
+- **A block**: write its concern in one sentence, make its dir under the kind's dir, write the API first when rule 1.4 asks for one, wire it in the composition root, test it as `code-rules.md` rule 4 says.
 - **A kind**: only when the import rules of no existing kind fit, and with the project owner's yes. Its dir, import rules and placing rule are recorded in the same change as its first file.
 
 ## 5. Across all blocks
@@ -50,7 +56,7 @@ Read when planning, when placing something a plan did not, and at review; never 
    - A value used across languages or by the build is generated from one source.
 3. **Measuring and tracing are part of the design.**
    - A flow with a budget names it in its flow doc.
-   - Each end of a flow records the values that cross it, so a defect is placed in one layer: a wrong value in, the caller; a right value in and a wrong value out, this pure code, reproduced by a test with the recorded input; a right value out and a wrong effect, the end.
+   - Each end of a flow records the values that cross it, so a defect is placed in one layer: wrong in, the caller; right in and wrong out, this pure code, reproduced by a test with the recorded input; right out and a wrong effect, the end.
    - A plan step that touches a flow with a budget names its measurement before code.
 
 ## 6. Gates
