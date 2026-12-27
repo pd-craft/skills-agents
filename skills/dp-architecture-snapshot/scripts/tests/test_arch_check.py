@@ -40,6 +40,20 @@ def write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def gate_tail_lines() -> int:
+    """GATE_TAIL_LINES of the script, read in a child process that runs with the test env (no bytecode written here)."""
+    code = (
+        "import importlib.util, sys\n"
+        "spec = importlib.util.spec_from_file_location('arch_check', sys.argv[1])\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "sys.modules['arch_check'] = module\n"
+        "spec.loader.exec_module(module)\n"
+        "print(module.GATE_TAIL_LINES)\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", code, str(SCRIPT)], capture_output=True, text=True, env=ENV, check=True)
+    return int(proc.stdout)
+
+
 class ArchCheckFixtureTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -1514,6 +1528,144 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self._required_config("**/{block}/api/*Fake.kt")
         rc, _, err = run_cli(self.config_path, "cover", as_json=False)
         self.assertEqual((rc, err.strip()), (2, "error: kind 'service_api' required_globs must be a list of non-empty glob strings"))
+
+
+    # Mode gate: the structure check, then the gates of the config in order, stopping at the first failure
+    def _gates_config(self, gates: object, baseline: bool = False, watched_globs: list[str] | None = None) -> None:
+        cfg = self._base_config()
+        cfg["gates"] = gates
+        if baseline:
+            cfg["baseline_file"] = "baseline.json"
+        if watched_globs is not None:
+            cfg["cards"]["watched_globs"] = watched_globs
+        write(self.config_path, json.dumps(cfg))
+
+    def _touch_gate(self, name: str, marker: Path) -> dict:
+        """A gate that creates `marker` (an absolute path) and prints nothing."""
+        return {"name": name, "command": [sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"], "cwd": "code"}
+
+    def _py_gate(self, name: str, code: str, cwd: str = "code") -> dict:
+        return {"name": name, "command": [sys.executable, "-c", code], "cwd": cwd}
+
+    def test_gate_without_a_gates_key_runs_the_structure_check_alone(self) -> None:
+        rc, out, err = run_cli(self.config_path, "gate", as_json=False)
+        self.assertEqual((rc, out.splitlines()), (0, ["gate structure: ok", "gate: ok (0 gates)"]), msg=err)
+
+    def test_a_structure_finding_fails_the_gate_and_no_command_runs(self) -> None:
+        marker = self.root / "gate-ran"
+        self._gates_config([self._touch_gate("mark", marker)])
+        write(self.code / self.ORPHAN_FILE, "package com.example.orphan\nclass Orphan\n")
+        rc, out, err = run_cli(self.config_path, "gate", as_json=False)
+        self.assertEqual(
+            (rc, out.splitlines()),
+            (1, [
+                f"[cover:uncovered-file] {self.ORPHAN_FILE}: source file (kotlin) matches no configured block kind",
+                "gate structure: failed (1 findings)",
+            ]),
+            msg=err,
+        )
+        self.assertFalse(marker.exists())
+
+    def test_a_known_finding_passes_the_structure_check_and_the_gates_run(self) -> None:
+        marker = self.root / "gate-ran"
+        self._gates_config([self._touch_gate("mark", marker)], baseline=True)
+        write(self.code / self.ORPHAN_FILE, "package com.example.orphan\nclass Orphan\n")
+        rc0, _, err0 = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual(rc0, 0, msg=err0)
+        rc, out, err = run_cli(self.config_path, "gate", as_json=False)
+        self.assertEqual((rc, out.splitlines()), (0, ["gate structure: ok", "gate mark: ok", "gate: ok (1 gates)"]), msg=err)
+        self.assertTrue(marker.exists())
+
+    def test_a_failing_gate_stops_the_list_and_shows_its_output_tail(self) -> None:
+        marker = self.root / "third-ran"
+        self._gates_config([
+            self._py_gate("one", "print('first output')"),
+            self._py_gate("two", "import sys\nprint('second output')\nsys.exit(3)"),
+            self._touch_gate("three", marker),
+        ])
+        rc, out, err = run_cli(self.config_path, "gate", as_json=False)
+        self.assertEqual(
+            (rc, out.splitlines()),
+            (3, ["gate structure: ok", "gate one: ok", "second output", "gate two: failed (exit 3)"]),
+            msg=err,
+        )
+        self.assertFalse(marker.exists())
+
+    def test_a_failing_gate_shows_only_the_last_gate_tail_lines(self) -> None:
+        tail = gate_tail_lines()
+        total = tail + 5
+        self._gates_config([
+            self._py_gate("long", f"import sys\nfor i in range({total}):\n    print('line', i)\nsys.exit(1)"),
+        ])
+        rc, out, err = run_cli(self.config_path, "gate", as_json=False)
+        self.assertEqual(
+            (rc, out.splitlines()),
+            (1, ["gate structure: ok", *[f"line {i}" for i in range(total - tail, total)], "gate long: failed (exit 1)"]),
+            msg=err,
+        )
+
+    def test_a_gate_program_that_does_not_exist_fails_with_127(self) -> None:
+        self._gates_config([{"name": "absent", "command": ["no-such-program-for-the-gate"], "cwd": "code"}])
+        rc, out, err = run_cli(self.config_path, "gate", as_json=False)
+        self.assertEqual(
+            (rc, out.splitlines()),
+            (127, ["gate structure: ok", "gate absent: failed (cannot start: no-such-program-for-the-gate)"]),
+            msg=err,
+        )
+
+    def test_a_gate_runs_in_the_dir_of_its_cwd_repo(self) -> None:
+        self._gates_config([self._py_gate("where", "open('cwd-mark', 'w').close()", cwd="docs")])
+        rc, out, err = run_cli(self.config_path, "gate", as_json=False)
+        self.assertEqual((rc, out.splitlines()), (0, ["gate structure: ok", "gate where: ok", "gate: ok (1 gates)"]), msg=err)
+        self.assertTrue((self.docs / "cwd-mark").exists())
+        self.assertFalse((self.code / "cwd-mark").exists())
+
+    def test_a_bad_gates_entry_exits_two_before_any_gate_runs(self) -> None:
+        marker = self.root / "gate-ran"
+        first = self._touch_gate("mark", marker)
+        py = sys.executable
+        cases = [
+            ("gates must be a list", first),
+            ("gates[1] must be an object with name, command and cwd", [first, "mark"]),
+            ("gates[1] has no name", [first, {"command": [py, "-c", "pass"], "cwd": "code"}]),
+            ("gates[1] has no name", [first, {"name": "", "command": [py, "-c", "pass"], "cwd": "code"}]),
+            ("gate 'x': command must be a non-empty list of strings", [first, {"name": "x", "command": f"{py} -c pass", "cwd": "code"}]),
+            ("gate 'x': command must be a non-empty list of strings", [first, {"name": "x", "command": [], "cwd": "code"}]),
+            ("gate 'x': command must be a non-empty list of strings", [first, {"name": "x", "command": [py, 3], "cwd": "code"}]),
+            ("gate 'x': cwd 'nope' is not a repo alias", [first, {"name": "x", "command": [py, "-c", "pass"], "cwd": "nope"}]),
+            ("gate 'x': cwd None is not a repo alias", [first, {"name": "x", "command": [py, "-c", "pass"]}]),
+            ("gate 'mark' is named twice", [first, self._touch_gate("mark", marker)]),
+        ]
+        for expected, gates in cases:
+            with self.subTest(expected=expected):
+                self._gates_config(gates)
+                rc, out, err = run_cli(self.config_path, "gate", as_json=False)
+                self.assertEqual((rc, out, err.strip()), (2, "", f"error: {expected}"))
+                self.assertFalse(marker.exists())
+
+    def test_a_stale_watched_doc_is_reported_and_does_not_fail_the_gate(self) -> None:
+        marker = self.root / "gate-ran"
+        self._gates_config([self._touch_gate("mark", marker)], watched_globs=["docs/architecture/system.md"])
+        base = self._git_commit_code("base")
+        self._write_watched_doc("docs/architecture/system.md", base)
+        write(self.code / "native/api/native.h", "#pragma once\n#include <stdint.h>\nint version(void);\n")
+        self._git_commit_code("bump api")
+        rc, out, err = run_cli(self.config_path, "gate", as_json=False)
+        self.assertEqual(
+            (rc, out.splitlines()),
+            (0, ["gate structure: ok", "gate stale: 1 of 1 watched docs (not a failure)", "gate mark: ok", "gate: ok (1 gates)"]),
+            msg=err,
+        )
+        self.assertTrue(marker.exists())
+
+    def test_a_passing_gate_prints_only_its_ok_line(self) -> None:
+        self._gates_config([self._py_gate("loud", "print('chatter that must not show')")])
+        rc, out, err = run_cli(self.config_path, "gate", as_json=False)
+        self.assertEqual((rc, out.splitlines()), (0, ["gate structure: ok", "gate loud: ok", "gate: ok (1 gates)"]), msg=err)
+
+    def test_gate_with_json_is_a_usage_error(self) -> None:
+        rc, out, err = run_cli(self.config_path, "gate", as_json=True)
+        self.assertEqual((rc, out, err.strip()), (2, "", "error: mode gate has no JSON form"))
 
 
 class PathResolverFixtureTests(unittest.TestCase):

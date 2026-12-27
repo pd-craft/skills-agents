@@ -70,6 +70,7 @@ Config format (JSON, versioned):
       "watched_globs": ["docs/architecture/system.md", "docs/architecture/flows/*.md"]
     },
     "profiles": ["<name>", ...],                        // optional: this skill's language profiles (profiles/<name>/cards/*.md) whose cards mode `cards` checks too (needs the cards section); a project card of the same file name replaces one
+    "gates": [{"name": "<short name>", "command": ["<program>", "<arg>", ...], "cwd": "<repo alias from repos>"}],  // optional, none by default: the commands of mode gate, run in order after its structure check
     "baseline_file": null                               // optional path to JSON list of known findings still to fix; never a rule; shrinks only
   }
 
@@ -77,7 +78,8 @@ Front matter of the docs repo's files: a card has `paths:` (globs in the code re
 (a commit), `watch:` (globs in its target repo) and optionally `repo:` (that repo's alias, default cards.code_repo).
 
 Modes `deps`, `cover`, `cards` and `text` check, `stale` reports watched docs whose `watch:` files changed since `checked:`,
-`blocks` reports the blocks found in the code; `all` runs deps, cover, cards, text and stale. `--json` works with every mode.
+`blocks` reports the blocks found in the code; `all` runs deps, cover, cards, text and stale. `--json` works with every mode
+but `gate`.
 Mode `text` reads each covered file that has an applicable forbidden pattern and reports each matching line once per
 (pattern, stripped line text): the finding carries no line number, so its known key holds while lines move.
 Mode `baseline` (not in `all`) writes baseline_file from the findings of deps, cover, cards and text: it creates the
@@ -85,13 +87,19 @@ file when missing, else drops the keys that no longer occur; `--add` also record
 fails on a known key of its own mode that no finding has any more (`baseline:fixed`).
 Mode `stamp <doc>...` (not in `all`) sets `checked:` of the named watched docs to the short HEAD of their target repo
 and changes no other line. Mode `status` (not in `all`) prints the snapshot's state on one line (`--json`: the counts).
+Mode `gate` (not in `all`) is the one entry point of a commit hook, CI and agents: it runs the check modes through the
+known list as `all` does and stops at a finding; else it runs each `gates` command in config order, with no shell, in the
+dir of its `cwd` repo, stdin closed, and stops at the first failure. A stale watched doc is reported and never fails it.
 
 Exit codes:
-  0  clean; always for a report (`stale`, `blocks`, `status`) that ran; `baseline` when it left nothing out; `stamp` when it stamped every doc
-  1  violations found (`deps`, `cover`, `cards`, `text`, `baseline:fixed`); `baseline` when it left findings out
+  0  clean; always for a report (`stale`, `blocks`, `status`) that ran; `baseline` when it left nothing out; `stamp` when it stamped every doc;
+     `gate` when every gate passed
+  1  violations found (`deps`, `cover`, `cards`, `text`, `baseline:fixed`); `baseline` when it left findings out; `gate` when
+     the structure check failed (no command ran)
   2  usage, config, or unsupported config_version error (a forbidden pattern without pattern or message, with a bad `in`
      or a regex that does not compile too); `baseline` without baseline_file; `stamp` with no doc,
-     an invalid doc or a failing git call; a file that cannot be written
+     an invalid doc or a failing git call; a file that cannot be written; `gate` with a bad `gates` entry or with --json
+  127 `gate` when a gate command cannot be started; otherwise `gate` exits with the failed gate's own code (1 when it is outside 1 to 255)
 """
 
 from __future__ import annotations
@@ -123,6 +131,9 @@ from arch_common import (
 )
 
 SUPPORTED_CONFIG_VERSION = 1
+
+# A failed gate shows the end of its output: the error is there, the rest would bury the gate line
+GATE_TAIL_LINES = 40
 
 
 # ---------------------------------------------------------------------------
@@ -189,6 +200,13 @@ class Violation:
 
     def format(self) -> str:
         return f"[{self.mode}:{self.rule}] {self.file}: {self.detail}"
+
+
+@dataclass(frozen=True)
+class GateSpec:
+    name: str
+    command: list[str]
+    root: Path
 
 
 # ---------------------------------------------------------------------------
@@ -1274,6 +1292,98 @@ def run_checks(
 
 
 # ---------------------------------------------------------------------------
+# Mode: gate (the structure check, then the project's own commands; not part of `all`)
+# ---------------------------------------------------------------------------
+
+def parse_gates(config: dict[str, Any], repos: dict[str, Path]) -> list[GateSpec]:
+    """The `gates` entries of the config, checked before anything runs; a bad entry exits 2."""
+    raw_gates = config.get("gates", [])
+    if not isinstance(raw_gates, list):
+        config_error("gates must be a list")
+    gates: list[GateSpec] = []
+    names: set[str] = set()
+    for i, raw in enumerate(raw_gates):
+        at = f"gates[{i}]"
+        if not isinstance(raw, dict):
+            config_error(f"{at} must be an object with name, command and cwd")
+        name = raw.get("name")
+        if not isinstance(name, str) or not name:
+            config_error(f"{at} has no name")
+        if name in names:
+            config_error(f"gate {name!r} is named twice")
+        names.add(name)
+        command = raw.get("command")
+        if not isinstance(command, list) or not command or not all(isinstance(arg, str) for arg in command):
+            config_error(f"gate {name!r}: command must be a non-empty list of strings")
+        alias = raw.get("cwd")
+        if not isinstance(alias, str) or alias not in repos:
+            config_error(f"gate {name!r}: cwd {alias!r} is not a repo alias")
+        gates.append(GateSpec(name=name, command=command, root=require_repo(repos, alias)))
+    return gates
+
+
+def run_gate_command(gate: GateSpec) -> int:
+    """Runs one gate and prints its line; 0 when it passed, else the exit code the gate mode stops with."""
+    try:
+        proc = subprocess.run(
+            gate.command,
+            cwd=str(gate.root),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
+    except OSError:
+        print(f"gate {gate.name}: failed (cannot start: {gate.command[0]})")
+        return 127
+    if proc.returncode == 0:
+        print(f"gate {gate.name}: ok")
+        return 0
+    lines = proc.stdout.splitlines()
+    for line in lines[max(0, len(lines) - GATE_TAIL_LINES):]:
+        print(line)
+    print(f"gate {gate.name}: failed (exit {proc.returncode})")
+    # A signal gives a negative code, which is no exit code of the script
+    return proc.returncode if 1 <= proc.returncode <= 255 else 1
+
+
+def run_gate(
+    config: dict[str, Any],
+    repos: dict[str, Path],
+    kinds: list[KindSpec],
+    baseline: set[str],
+    profiles_dir: Path,
+) -> int:
+    gates = parse_gates(config, repos)
+    files = discover_files(config, repos, kinds)
+    active, suppressed = run_checks(config, repos, kinds, files, baseline, CHECK_MODES, profiles_dir)
+    if active:
+        for v in active:
+            print(v.format())
+        if suppressed:
+            print(f"({len(suppressed)} known finding(s), still to fix)")
+        print(f"gate structure: failed ({len(active)} findings)")
+        return 1
+    print("gate structure: ok")
+
+    stale_reports = run_stale(config, repos)
+    for r in stale_reports:
+        if r["status"] != "stale":
+            print(f"[stale:error] {r['card']}: {r['detail']}")
+    stale_count = sum(1 for r in stale_reports if r["status"] == "stale")
+    if stale_count:
+        print(f"gate stale: {stale_count} of {len(watched_docs(config, repos))} watched docs (not a failure)")
+
+    for gate in gates:
+        code = run_gate_command(gate)
+        if code:
+            return code
+    print(f"gate: ok ({len(gates)} gates)")
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Mode: stamp (sets checked: of watched docs; writes files; not part of `all`)
 # ---------------------------------------------------------------------------
 
@@ -1422,7 +1532,7 @@ def format_status(status: dict[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Topology-agnostic architecture boundary and card checker.")
     parser.add_argument("--config", required=True, help="Path to architecture check JSON config.")
-    parser.add_argument("mode", choices=["deps", "cover", "cards", "text", "stale", "blocks", "all", "baseline", "stamp", "status"], help="Check mode to run.")
+    parser.add_argument("mode", choices=["deps", "cover", "cards", "text", "stale", "blocks", "all", "baseline", "stamp", "status", "gate"], help="Check mode to run.")
     parser.add_argument("docs", nargs="*", metavar="doc", help="With mode stamp: the watched docs to stamp (paths against the working directory).")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON.")
     parser.add_argument("--add", action="store_true", help="With mode baseline: also add the new findings to the known list.")
@@ -1434,6 +1544,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.docs and args.mode != "stamp":
         print(f"error: doc paths are only for mode stamp, not {args.mode}", file=sys.stderr)
+        return 2
+    if args.mode == "gate" and args.as_json:
+        print("error: mode gate has no JSON form", file=sys.stderr)
         return 2
 
     config_path = Path(args.config).resolve()
@@ -1450,6 +1563,8 @@ def main(argv: list[str] | None = None) -> int:
         violations, _ = run_checks(config, repos, kinds, files, set(), CHECK_MODES, profiles_dir)
         return run_baseline(config, config_path, violations, args.add, args.as_json)
     baseline = load_baseline(config, config_path)
+    if args.mode == "gate":
+        return run_gate(config, repos, kinds, baseline, profiles_dir)
 
     modes = [*CHECK_MODES, "stale"] if args.mode == "all" else [args.mode]
     need_files = any(m in ("deps", "cover", "text", "blocks", "status") for m in modes)
