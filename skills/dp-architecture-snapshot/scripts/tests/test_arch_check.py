@@ -903,6 +903,15 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rc, data, err = run_cli(self.config_path, "cards")
         self.assertEqual((rc, data["violations"]), (0, []), msg=err)
 
+    def test_a_long_card_without_paths_is_no_hook_limit_finding(self) -> None:
+        # The loader sends only cards that name paths: an index beside them is never sent
+        self._hook_limit_config()
+        profiles = self._profiles(["ts"])
+        for path in (self.docs / "docs/architecture/cards/INDEX.md", profiles / "ts/cards/notes.md"):
+            write(path, "x" * (LIMIT + 1))
+        rc, data, err = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(profiles)))
+        self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+
     def test_a_profile_card_one_character_over_the_hook_limit_is_a_finding(self) -> None:
         profiles = self._profiles(["ts"])
         card = "profile:ts/big.md"

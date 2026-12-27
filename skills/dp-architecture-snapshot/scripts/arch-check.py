@@ -80,7 +80,8 @@ Front matter of the docs repo's files: a card has `paths:` (globs in the code re
 Modes `deps`, `cover`, `cards` and `text` check, `stale` reports watched docs whose `watch:` files changed since `checked:`,
 `blocks` reports the blocks found in the code; `all` runs deps, cover, cards, text and stale. `--json` works with every mode
 but `gate`.
-Mode `cards` reports a card longer than the hook context limit (`card-over-hook-limit`): the loader can never send it.
+Mode `cards` reports a card with `paths:` that is longer than the hook context limit (`card-over-hook-limit`):
+the loader can never send it.
 Mode `text` reads each covered file that has an applicable forbidden pattern and reports each matching line once per
 (pattern, stripped line text): its known key is made of these two, so it holds while lines move or a message is reworded.
 Mode `baseline` (not in `all`) writes baseline_file from the findings of deps, cover, cards and text: it creates the
@@ -1074,13 +1075,13 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
             continue
         project_cards.append(rel)
         text = (docs_repo / rel).read_text(encoding="utf-8", errors="replace")
-        over_limit = _over_hook_limit(rel, text)
-        if over_limit is not None:
-            violations.append(over_limit)
         fm = parse_frontmatter(text)
         paths = front_matter_list(fm, "paths")
         if not paths:
             continue
+        over_limit = _over_hook_limit(rel, text)
+        if over_limit is not None:
+            violations.append(over_limit)
         pats = [compile_glob(p) for p in paths]
         matched = [cf for cf in code_files if match_any_glob(cf, pats)]
         if not matched:
@@ -1133,13 +1134,13 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
             )
     for card_id, path in profile_cards(profiles_dir, profiles, project_cards):
         text = path.read_text(encoding="utf-8", errors="replace")
-        over_limit = _over_hook_limit(card_id, text)
-        if over_limit is not None:
-            violations.append(over_limit)
         fm = parse_frontmatter(text)
         paths = front_matter_list(fm, "paths")
         if not paths:
             continue
+        over_limit = _over_hook_limit(card_id, text)
+        if over_limit is not None:
+            violations.append(over_limit)
         pats = [compile_glob(p) for p in paths]
         if not any(match_any_glob(cf, pats) for cf in code_files):
             violations.append(
