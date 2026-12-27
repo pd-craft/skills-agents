@@ -971,6 +971,15 @@ class ArchCheckFixtureTests(unittest.TestCase):
                 rc, data, err = run_cli(self.config_path, "cards", extra=extra)
                 self.assertEqual((rc, data["violations"]), (0, []), msg=err)
 
+    def test_a_conventions_value_that_is_no_boolean_exits_two(self) -> None:
+        for bad in ("false", 0, None):
+            with self.subTest(value=bad):
+                cfg = self._base_config()
+                cfg["cards"]["conventions"] = bad
+                write(self.config_path, json.dumps(cfg))
+                rc, out, err = run_cli(self.config_path, "cards", as_json=False)
+                self.assertEqual((rc, out, err.strip()), (2, "", f"error: cards.conventions must be true or false, not {bad!r}"))
+
     def test_a_known_hook_limit_finding_stays_known_when_the_card_grows(self) -> None:
         self._enable_baseline()
         self._hook_limit_config()

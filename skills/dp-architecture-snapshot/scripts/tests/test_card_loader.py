@@ -751,7 +751,7 @@ class CardLoaderTests(unittest.TestCase):
 
     # --- The skill's conventions.md as the last card -------------------------------------------
 
-    def _conventions(self, text: str | None, *, key: bool | None = None) -> None:
+    def _conventions(self, text: str | None, *, key: object = None) -> None:
         """conventions.md beside the fixture profiles dir (None: no file) and the config key (None: not in the config)."""
         if text is not None:
             _write(self.profiles.parent / "conventions.md", text)
@@ -785,6 +785,12 @@ class CardLoaderTests(unittest.TestCase):
         self.assertEqual(self._ids("sess-conv-off", self.code / MIXER), [])
         self._conventions("# Rules\n", key=True)
         self.assertEqual(self._ids("sess-conv-on", self.code / MIXER), [card_id("engine.md"), CONVENTIONS_CARD_ID])
+
+    def test_a_conventions_value_that_is_no_boolean_does_not_send_them_and_keeps_the_other_cards(self) -> None:
+        for n, bad in enumerate(("false", 0, [])):
+            with self.subTest(value=bad):
+                self._conventions("# Rules\n", key=bad)
+                self.assertEqual(self._ids(f"sess-conv-odd-{n}", self.code / MIXER), [card_id("engine.md")])
 
     def test_a_code_repo_file_that_no_card_matches_does_not_bring_the_conventions(self) -> None:
         self._conventions("# Rules\n")

@@ -101,7 +101,7 @@ Exit codes:
   1  violations found (`deps`, `cover`, `cards`, `text`, `baseline:fixed`); `baseline` when it left findings out; `gate` when
      the structure check failed (no command ran)
   2  usage, config, or unsupported config_version error (a kind without its language or repo, a forbidden pattern without pattern or message, with a bad `in`
-     or a regex that does not compile, a bad impure_imports, import_extension_map or required_globs too); `baseline` without baseline_file; `stamp` with no doc,
+     or a regex that does not compile, a bad impure_imports, import_extension_map, required_globs or cards.conventions too); `baseline` without baseline_file; `stamp` with no doc,
      an invalid doc or a failing git call; a file that cannot be written; `gate` with a bad `gates` entry or with --json
   127 `gate` when a gate command cannot be started; otherwise `gate` exits with the failed gate's own code (1 when it is outside 1 to 255)
 """
@@ -1048,6 +1048,8 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
     ccfg = config.get("cards", {})
     if not ccfg:
         return violations
+    if not isinstance(ccfg.get("conventions", True), bool):
+        config_error(f"cards.conventions must be true or false, not {ccfg['conventions']!r}")
 
     docs_repo = require_repo(repos, ccfg.get("repo"))
     code_repo = require_repo(repos, ccfg.get("code_repo"))

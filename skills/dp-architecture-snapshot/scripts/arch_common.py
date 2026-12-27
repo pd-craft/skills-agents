@@ -125,8 +125,8 @@ CONVENTIONS_CARD_ID = "skill://conventions.md"
 
 
 def conventions_text(profiles_dir: Path, cards_config: dict[str, Any]) -> str | None:
-    """conventions.md beside the profiles dir; None when `cards.conventions` is false or the file cannot be read."""
-    if cards_config.get("conventions") is False:
+    """conventions.md beside the profiles dir; None when `cards.conventions` is not true (its default) or the file cannot be read."""
+    if cards_config.get("conventions", True) is not True:
         return None
     try:
         return (profiles_dir.parent / "conventions.md").read_text(encoding="utf-8")
