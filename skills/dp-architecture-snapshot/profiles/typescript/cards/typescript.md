@@ -35,7 +35,7 @@ The TypeScript form of `conventions.md` § 5 and § 6.
 
 **Boundary**
 - A block's API is its `api/index.ts`, which names each export; `export *` publishes what is added later. Gate: linter rule, ESLint `no-restricted-syntax` (`export *`)
-- A test replaces only an API or a port at an end, by a function that returns the API type (`fakePlayer(): Player`) or the project's one mocking library, passed to the factory; never a pure function, a type of `impl/` or a module in the middle. Gate: none
+- A test replaces only an API or a port at an end, by a function `fakePlayer(): Player` or the project's one mocking library, passed to the factory; never a pure function, a type of `impl/` or a module in the middle. Gate: none
 - `vi.mock`, `jest.mock`, `mock.module` and `vi.stubGlobal` reach any code: only on an API, or on a package or global behind a port at an end. Gate: none
 - A port's contract tests are a function `playerContract(create)` that the tests of the fake and of the real implementation call. Gate: boundary test
 

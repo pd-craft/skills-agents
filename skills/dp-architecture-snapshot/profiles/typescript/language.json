@@ -1,15 +1,15 @@
 {
   "extensions": [".ts", ".tsx", ".mts", ".cts"],
-  "exclude_globs": ["**/node_modules/**", "**/dist/**", "**/build/**", "**/*.d.ts"],
+  "exclude_globs": ["**/node_modules/**", "**/dist/**", "**/build/**", "**/*.d.{ts,mts,cts}"],
   "resolver": "path",
   "aliases": {"<alias prefix>": "<alias dir>"},
   "index_names": ["index"],
   "import_regexes": [
-    "^[ \\t]*(?:import|export)\\b(?:(?!//)[^'\\\"\\n])*?(?:\\n\\s*)?\\bfrom\\s*['\\\"]([^'\\\"\\n]+)['\\\"]",
-    "^(?![ \\t]*(?:import|export)\\b)[\\w$ \\t,{]*\\}\\s*from\\s*['\\\"]([^'\\\"\\n]+)['\\\"]",
-    "^[ \\t]*import\\s*['\\\"]([^'\\\"\\n]+)['\\\"]",
-    "\\brequire\\(\\s*['\\\"]([^'\\\"\\n]+)['\\\"]\\s*\\)",
-    "\\bimport\\(\\s*['\\\"]([^'\\\"\\n]+)['\\\"]\\s*[,)]"
+    "^[ \\t]*(?:import|export)\\b(?:(?!//)[^'\\\"\\n])*?(?:\\n\\s*)?\\bfrom\\s*['\\\"]([^'\\\"\\n?]+)(?:\\?[^'\\\"\\n]*)?['\\\"]",
+    "^(?![ \\t]*(?:import|export)\\b)[\\w$ \\t,{]*\\}\\s*from\\s*['\\\"]([^'\\\"\\n?]+)(?:\\?[^'\\\"\\n]*)?['\\\"]",
+    "^[ \\t]*import\\s*['\\\"]([^'\\\"\\n?]+)(?:\\?[^'\\\"\\n]*)?['\\\"]",
+    "\\brequire\\(\\s*['\\\"]([^'\\\"\\n?]+)(?:\\?[^'\\\"\\n]*)?['\\\"]\\s*\\)",
+    "\\bimport\\(\\s*['\\\"]([^'\\\"\\n?]+)(?:\\?[^'\\\"\\n]*)?['\\\"]\\s*[,)]"
   ],
   "import_extension_map": {".js": [".ts", ".tsx"], ".mjs": [".mts"], ".cjs": [".cts"], ".jsx": [".tsx"]},
   "impure_imports": [

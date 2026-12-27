@@ -2354,6 +2354,9 @@ class ShippedProfileTests(unittest.TestCase):
             "dynamic_split": f"const alpha = await import(\n  {source},\n);\n",
             "written_js_extension": "import { a } from '@/features/alpha/api/alpha.js';\n",
             "dynamic_with_options": f"const alpha = await import({source}, {{ with: {{ type: 'json' }} }});\n",
+            "query": "import text from '@/features/alpha/api/alpha.ts?raw';\n",
+            "side_effect_query": "import '@/features/alpha/api/alpha?worker&inline';\n",
+            "dynamic_query": "const text = await import('@/features/alpha/api/alpha.ts?raw');\n",
         }
         unseen = {
             "string": f"const text = \"}} from {source}\";\n",
@@ -2377,6 +2380,15 @@ class ShippedProfileTests(unittest.TestCase):
                 (1, sorted(("direction", f"src/core/{name}.ts") for name in seen)),
                 msg=err,
             )
+
+    def test_typescript_declaration_files_are_not_listed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config_path = self._project(root, "typescript", core_pure=False)
+            for name in ("a.d.ts", "b.d.mts", "c.d.cts", "d.mts"):
+                write(root / f"code/src/other/{name}", "export {};\n")
+            rc, data, err = run_cli(config_path, "cover")
+            self.assertEqual((rc, [v["file"] for v in data["violations"]]), (1, ["src/other/d.mts"]), msg=err)
 
     def test_a_pure_kind_forbids_each_impure_import_and_allows_the_pure_ones(self) -> None:
         for name, case in self.LANGUAGES.items():
