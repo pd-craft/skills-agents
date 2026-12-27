@@ -47,6 +47,7 @@ Config format (JSON, versioned):
     "exemptions": [
       {
         "glob": "**/IntegrationRig.kt",
+        "reason": "test rig wires the impl",                // required, non-empty: why the exception is intended
         "can_wire_impl": true,
         "may_import_kinds": ["service_impl"]
       }
@@ -60,17 +61,17 @@ Config format (JSON, versioned):
       "size_caps": { "docs/architecture/digest.md": 1024 },
       "watched_globs": ["docs/architecture/system.md", "docs/architecture/flows/*.md"]
     },
-    "baseline_file": null                               // optional path to JSON list of accepted violation keys
+    "baseline_file": null                               // optional path to JSON list of known findings still to fix; never a rule; shrinks only
   }
 
 Mode `baseline` (not in `all`) writes baseline_file from the findings of deps, cover and cards: it creates the
-file when missing, else drops the keys that no longer occur; `--accept` also records new findings. A check mode
-fails on a baseline key of its own mode that no finding has any more (`baseline:fixed`).
+file when missing, else drops the keys that no longer occur; `--add` also records new findings. A check mode
+fails on a known key of its own mode that no finding has any more (`baseline:fixed`).
 Mode `stamp <doc>...` (not in `all`) sets `checked:` of the named watched docs to the short HEAD of their target repo
 and changes no other line. Mode `status` (not in `all`) prints the snapshot's state on one line (`--json`: the counts).
 
 Exit codes:
-  0  clean (or a report: `stale`, `map`, `status`); `baseline` when it left nothing out; `stamp` when it stamped every doc
+  0  clean (or a report: `stale`, `blocks`, `status`); `baseline` when it left nothing out; `stamp` when it stamped every doc
   1  violations found (`deps`, `cover`, `cards`, `baseline:fixed`); `baseline` when it left findings out
   2  usage, config, or unsupported config_version error; `baseline` without baseline_file; `stamp` with no doc,
      an invalid doc or a failing git call
@@ -667,6 +668,18 @@ def run_deps(
     kinds: list[KindSpec],
 ) -> list[Violation]:
     violations: list[Violation] = []
+    # Checked per entry, matched or not: an exemption is an intended exception and must say why
+    for ex in config.get("exemptions", []):
+        reason = ex.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            violations.append(
+                Violation(
+                    mode="deps",
+                    rule="exemption-without-reason",
+                    file=ex["glob"],
+                    detail="exemption has no reason: an intended exception says why",
+                )
+            )
     resolved, _ = resolve_imports(config, files, kinds)
     block_graph: dict[str, set[str]] = {}
 
@@ -797,10 +810,10 @@ def run_deps(
 
 
 # ---------------------------------------------------------------------------
-# Mode: map (report only, always exit 0)
+# Mode: blocks (report only, always exit 0)
 # ---------------------------------------------------------------------------
 
-def run_map(
+def run_blocks(
     config: dict[str, Any],
     files: list[SourceFile],
     kinds: list[KindSpec],
@@ -815,7 +828,7 @@ def run_map(
         entry = blocks.setdefault(sf.block, {"kinds": set(), "files": 0, "imports": set()})
         entry["kinds"].add(sf.kind.name)
         entry["files"] += 1
-    # Unlike the cycle graph, exemption files count: the map shows every import in the tree
+    # Unlike the cycle graph, exemption files count: the blocks report shows every import in the tree
     for sf, _raw_imp, targets in resolved:
         for tgt in targets:
             if tgt.block != sf.block:
@@ -1033,14 +1046,14 @@ def run_baseline(
     config: dict[str, Any],
     config_path: Path,
     violations: list[Violation],
-    accept: bool,
+    add: bool,
 ) -> int:
     path = (config_path.parent / config["baseline_file"]).resolve()
     current = {v.key() for v in violations}
     creating = not path.exists()
     old = set() if creating else load_baseline(config, config_path)
     new = current - old
-    added = new if (accept or creating) else set()
+    added = new if (add or creating) else set()
     left_out = sorted(new - added)
     written = sorted((old & current) | added)
     removed = old - current
@@ -1054,7 +1067,7 @@ def run_baseline(
         tmp.unlink(missing_ok=True)
 
     for key in left_out:
-        print(f"not accepted: {key}")
+        print(f"not in the known list: {key}")
     print(f"baseline: {len(written)} key(s) ({len(added)} added, {len(removed)} removed)")
     return 1 if left_out else 0
 
@@ -1073,7 +1086,7 @@ def run_checks(
 ) -> tuple[list[Violation], list[Violation]]:
     """Findings of the check modes in `modes`, split by the baseline into (active, suppressed).
 
-    Active also holds a baseline:fixed finding for each accepted key of these modes that no finding has any more.
+    Active also holds a baseline:fixed finding for each known key of these modes that no finding has any more.
     """
     violations: list[Violation] = []
     if "cover" in modes:
@@ -1086,7 +1099,7 @@ def run_checks(
     # Filter baseline (Stage 2 brownfield support; empty set when baseline_file is null)
     active = [v for v in violations if v.key() not in baseline]
     suppressed = [v for v in violations if v.key() in baseline]
-    # An accepted key of a mode run here that no finding has any more fails the check: the baseline only shrinks.
+    # A known key of a mode run here that no finding has any more fails the check: the baseline only shrinks.
     current_keys = {v.key() for v in violations}
     for key in sorted(baseline - current_keys):
         parts = key.split("|", 3)
@@ -1096,7 +1109,7 @@ def run_checks(
                     mode="baseline",
                     rule="fixed",
                     file=parts[2] if len(parts) > 2 else key,
-                    detail=f"accepted finding no longer occurs; rewrite the baseline (mode `baseline`): {key}",
+                    detail=f"known finding no longer occurs; rewrite the known list (mode `baseline`): {key}",
                 )
             )
     return active, suppressed
@@ -1224,7 +1237,7 @@ def run_status(
     modes = {
         m: {
             "new": sum(1 for v in active if v.mode == m),
-            "accepted": sum(1 for v in suppressed if v.mode == m),
+            "known": sum(1 for v in suppressed if v.mode == m),
         }
         for m in STATUS_MODES
     }
@@ -1245,9 +1258,9 @@ def format_status(status: dict[str, Any]) -> str:
             f"arch: deps {modes['deps']['new']}, cover {modes['cover']['new']}, cards {modes['cards']['new']}, "
             f"fixed {status['fixed']}, stale {stale} of {watched}"
         )
-    accepted = sum(m["accepted"] for m in modes.values())
-    if accepted:
-        line += f" · {accepted} accepted"
+    known = sum(m["known"] for m in modes.values())
+    if known:
+        line += f" · {known} known"
     return line
 
 
@@ -1258,10 +1271,10 @@ def format_status(status: dict[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Topology-agnostic architecture boundary and card checker.")
     parser.add_argument("--config", required=True, help="Path to architecture check JSON config.")
-    parser.add_argument("mode", choices=["deps", "cover", "cards", "stale", "map", "all", "baseline", "stamp", "status"], help="Check mode to run.")
+    parser.add_argument("mode", choices=["deps", "cover", "cards", "stale", "blocks", "all", "baseline", "stamp", "status"], help="Check mode to run.")
     parser.add_argument("docs", nargs="*", metavar="doc", help="With mode stamp: the watched docs to stamp (paths against the working directory).")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON.")
-    parser.add_argument("--accept", action="store_true", help="With mode baseline: also record the new findings.")
+    parser.add_argument("--add", action="store_true", help="With mode baseline: also add the new findings to the known list.")
     args = parser.parse_args(argv)
 
     if args.mode == "stamp" and not args.docs:
@@ -1282,15 +1295,15 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         files = discover_files(config, repos, kinds)
         violations = run_cover(files) + run_deps(config, files, kinds) + run_cards(config, repos)
-        return run_baseline(config, config_path, violations, args.accept)
+        return run_baseline(config, config_path, violations, args.add)
     baseline = load_baseline(config, config_path)
 
     modes = ["deps", "cover", "cards", "stale"] if args.mode == "all" else [args.mode]
-    need_files = any(m in ("deps", "cover", "map", "status") for m in modes)
+    need_files = any(m in ("deps", "cover", "blocks", "status") for m in modes)
     files = discover_files(config, repos, kinds) if need_files else []
 
-    if args.mode == "map":
-        report = run_map(config, files, kinds)
+    if args.mode == "blocks":
+        report = run_blocks(config, files, kinds)
         if args.as_json:
             print(json.dumps(report, indent=2))
         else:
@@ -1328,7 +1341,7 @@ def main(argv: list[str] | None = None) -> int:
         for v in active_violations:
             print(v.format())
         if suppressed:
-            print(f"({suppressed} baseline-suppressed violation(s))")
+            print(f"({suppressed} known finding(s), still to fix)")
         for r in stale_reports:
             if r["status"] == "stale":
                 print(f"[stale] {r['card']} (since {r['checked']}): {len(r['changed'])} watched file(s) changed, e.g. {r['changed'][0]}")

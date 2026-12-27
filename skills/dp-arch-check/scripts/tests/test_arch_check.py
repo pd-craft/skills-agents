@@ -190,6 +190,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "exemptions": [
                 {
                     "glob": "**/AllocRigTests.kt",
+                    "reason": "test rig wires the impl",
                     "can_wire_impl": True,
                     "may_import_kinds": ["service_impl"],
                 }
@@ -483,9 +484,9 @@ class ArchCheckFixtureTests(unittest.TestCase):
         )
         write(self.code / "core/src/commonMain/kotlin/com/example/orphan/Orphan.kt", "package com.example.orphan\nclass Orphan\n")
 
-    def test_map_json_lists_blocks_kinds_api_and_edges(self) -> None:
+    def test_blocks_json_lists_blocks_kinds_api_and_edges(self) -> None:
         self._add_map_extras()
-        rc, data, err = run_cli(self.config_path, "map")
+        rc, data, err = run_cli(self.config_path, "blocks")
         self.assertEqual(rc, 0, msg=err)
         self.assertEqual(data["uncovered"], 1)
         # ui/resources is a virtual package: an edge target, not a block of the tree
@@ -499,9 +500,9 @@ class ArchCheckFixtureTests(unittest.TestCase):
             {"block": "ui/theme", "kinds": ["ui_foundation"], "files": 1, "has_api": False, "imports": []},
         ])
 
-    def test_map_text_prints_one_line_per_block(self) -> None:
+    def test_blocks_text_prints_one_line_per_block(self) -> None:
         self._add_map_extras()
-        rc, out, err = run_cli(self.config_path, "map", as_json=False)
+        rc, out, err = run_cli(self.config_path, "blocks", as_json=False)
         self.assertEqual(rc, 0, msg=err)
         self.assertEqual(out.splitlines(), [
             "app  kinds=shell  files=1  api=no  -> services/alpha, ui/home",
@@ -514,7 +515,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "uncovered: 1",
         ])
 
-    # Two accepted findings of different modes: an uncovered file (cover) and a card matching no file (cards)
+    # Two known findings of different modes: an uncovered file (cover) and a card matching no file (cards)
     ORPHAN_FILE = "core/src/commonMain/kotlin/com/example/orphan/Orphan.kt"
     ORPHAN_KEY = f"cover|uncovered-file|{ORPHAN_FILE}|source file (kotlin) matches no configured block kind"
     GHOST_KEY = "cards|empty-card|docs/architecture/cards/ghost.md|paths ['does/not/exist/**'] match no files in repo 'code'"
@@ -531,7 +532,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         write(self.code / self.ORPHAN_FILE, "package com.example.orphan\nclass Orphan\n")
         write(self.docs / "docs/architecture/cards/ghost.md", "---\npaths:\n  - \"does/not/exist/**\"\n---\n# Ghost\n")
 
-    def test_baseline_mode_creates_file_and_check_passes_with_suppressed_count(self) -> None:
+    def test_baseline_mode_creates_file_and_check_passes_with_known_count(self) -> None:
         baseline = self._enable_baseline()
         self._add_findings()
         rc, out, err = run_cli(self.config_path, "baseline", as_json=False)
@@ -545,6 +546,8 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(rc2, 0)
         self.assertEqual(data["violations"], [])
         self.assertEqual(data["suppressed"], 2)
+        _, out_all, _ = run_cli(self.config_path, "all", as_json=False)
+        self.assertIn("(2 known finding(s), still to fix)", out_all.splitlines())
 
     def test_finding_added_after_baseline_fails_and_is_the_only_one_reported(self) -> None:
         self._enable_baseline()
@@ -571,7 +574,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual((fixed["mode"], fixed["rule"], fixed["file"]), ("baseline", "fixed", self.ORPHAN_FILE))
         self.assertEqual(
             fixed["detail"],
-            f"accepted finding no longer occurs; rewrite the baseline (mode `baseline`): {self.ORPHAN_KEY}",
+            f"known finding no longer occurs; rewrite the known list (mode `baseline`): {self.ORPHAN_KEY}",
         )
         self.assertEqual(data["suppressed"], 1)
 
@@ -585,7 +588,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(data2["violations"], [])
         self.assertEqual(data2["suppressed"], 1)
 
-    def test_baseline_on_existing_file_leaves_new_finding_out_until_accept(self) -> None:
+    def test_baseline_on_existing_file_leaves_new_finding_out_until_add(self) -> None:
         baseline = self._enable_baseline()
         write(self.code / self.ORPHAN_FILE, "package com.example.orphan\nclass Orphan\n")
         rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False)
@@ -596,11 +599,11 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(
             out.splitlines(),
-            [f"not accepted: {self.SECOND_KEY}", "baseline: 1 key(s) (0 added, 0 removed)"],
+            [f"not in the known list: {self.SECOND_KEY}", "baseline: 1 key(s) (0 added, 0 removed)"],
         )
         self.assertEqual(json.loads(baseline.read_text(encoding="utf-8")), [self.ORPHAN_KEY])
 
-        rc2, out2, _ = run_cli(self.config_path, "baseline", as_json=False, extra=("--accept",))
+        rc2, out2, _ = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
         self.assertEqual(rc2, 0)
         self.assertEqual(out2.splitlines(), ["baseline: 2 key(s) (1 added, 0 removed)"])
         self.assertEqual(
@@ -776,16 +779,16 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual(data, {
             "clean": False,
             "modes": {
-                "deps": {"new": 1, "accepted": 0},
-                "cover": {"new": 1, "accepted": 0},
-                "cards": {"new": 1, "accepted": 0},
+                "deps": {"new": 1, "known": 0},
+                "cover": {"new": 1, "known": 0},
+                "cards": {"new": 1, "known": 0},
             },
             "fixed": 0,
             "stale": 1,
             "watched": 2,
         })
 
-    def test_status_of_a_tree_with_everything_accepted_is_clean_with_the_accepted_count(self) -> None:
+    def test_status_of_a_tree_with_everything_known_is_clean_with_the_known_count(self) -> None:
         self._configure(["docs/architecture/system.md"], baseline=True)
         self._add_findings()
         self._add_deps_finding()
@@ -797,49 +800,112 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rc, out, err = run_cli(self.config_path, "status", as_json=False)
         self.assertEqual(
             (rc, out.splitlines()),
-            (0, ["arch: clean (deps 0, cover 0, cards 0, stale 0 of 1) · 3 accepted"]),
+            (0, ["arch: clean (deps 0, cover 0, cards 0, stale 0 of 1) · 3 known"]),
             msg=err,
         )
         _, data, _ = run_cli(self.config_path, "status")
         self.assertEqual(data, {
             "clean": True,
             "modes": {
-                "deps": {"new": 0, "accepted": 1},
-                "cover": {"new": 0, "accepted": 1},
-                "cards": {"new": 0, "accepted": 1},
+                "deps": {"new": 0, "known": 1},
+                "cover": {"new": 0, "known": 1},
+                "cards": {"new": 0, "known": 1},
             },
             "fixed": 0,
             "stale": 0,
             "watched": 1,
         })
 
-    def test_status_counts_an_accepted_key_that_no_longer_occurs_as_fixed(self) -> None:
+    def test_status_counts_a_known_key_that_no_longer_occurs_as_fixed(self) -> None:
         self._configure(["docs/architecture/system.md"], baseline=True)
         self._add_findings()
         base = self._git_commit_code("base")
         self._write_watched_doc("docs/architecture/system.md", base)
         rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False)
         self.assertEqual(rc0, 0)
-        (self.code / self.ORPHAN_FILE).unlink()  # the accepted cover key no longer occurs
+        (self.code / self.ORPHAN_FILE).unlink()  # the known cover key no longer occurs
 
         rc, out, err = run_cli(self.config_path, "status", as_json=False)
         self.assertEqual(
             (rc, out.splitlines()),
-            (0, ["arch: deps 0, cover 0, cards 0, fixed 1, stale 0 of 1 · 1 accepted"]),
+            (0, ["arch: deps 0, cover 0, cards 0, fixed 1, stale 0 of 1 · 1 known"]),
             msg=err,
         )
         _, data, _ = run_cli(self.config_path, "status")
         self.assertEqual(data, {
             "clean": False,
             "modes": {
-                "deps": {"new": 0, "accepted": 0},
-                "cover": {"new": 0, "accepted": 0},
-                "cards": {"new": 0, "accepted": 1},
+                "deps": {"new": 0, "known": 0},
+                "cover": {"new": 0, "known": 0},
+                "cards": {"new": 0, "known": 1},
             },
             "fixed": 1,
             "stale": 0,
             "watched": 1,
         })
+
+    def test_map_is_refused_as_a_mode(self) -> None:
+        rc, _, err = run_cli(self.config_path, "map", as_json=False)
+        self.assertEqual(rc, 2)
+        self.assertIn("invalid choice: 'map'", err)
+
+    def test_accept_flag_is_refused_and_add_records_the_new_finding(self) -> None:
+        baseline = self._enable_baseline()
+        write(self.code / self.ORPHAN_FILE, "package com.example.orphan\nclass Orphan\n")
+        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual(rc0, 0)
+        write(self.code / self.SECOND_FILE, "package com.example.orphan\nclass Second\n")
+
+        rc, _, err = run_cli(self.config_path, "baseline", as_json=False, extra=("--accept",))
+        self.assertEqual(rc, 2)
+        self.assertIn("--accept", err)
+        self.assertEqual(json.loads(baseline.read_text(encoding="utf-8")), [self.ORPHAN_KEY])
+
+        rc2, out, _ = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
+        self.assertEqual((rc2, out.splitlines()), (0, ["baseline: 2 key(s) (1 added, 0 removed)"]))
+        self.assertEqual(
+            json.loads(baseline.read_text(encoding="utf-8")),
+            sorted([self.ORPHAN_KEY, self.SECOND_KEY]),
+        )
+
+    def test_exemption_without_a_reason_is_one_deps_finding_and_one_with_a_reason_is_none(self) -> None:
+        entry = {"glob": "**/AllocRigTests.kt", "can_wire_impl": True, "may_import_kinds": ["service_impl"]}
+        cases = {
+            "missing": {},
+            "empty": {"reason": ""},
+            "whitespace": {"reason": "   "},
+            "not text": {"reason": 5},
+            "given": {"reason": "test rig wires the impl"},
+        }
+        for name, extra in cases.items():
+            with self.subTest(reason=name):
+                cfg = self._base_config()  # the glob matches no file of the clean fixture
+                cfg["exemptions"] = [{**entry, **extra}]
+                write(self.config_path, json.dumps(cfg))
+                rc, data, err = run_cli(self.config_path, "deps")
+                self.assertIn(rc, (0, 1), msg=err)
+                found = [(v["mode"], v["file"], v["detail"]) for v in data["violations"] if v["rule"] == "exemption-without-reason"]
+                expected = [] if name == "given" else [
+                    ("deps", "**/AllocRigTests.kt", "exemption has no reason: an intended exception says why"),
+                ]
+                self.assertEqual(found, expected)
+
+    def test_status_json_counts_known_findings_under_known_and_has_no_accepted_key(self) -> None:
+        self._configure(["docs/architecture/system.md"], baseline=True)
+        self._add_findings()  # one uncovered file (cover) and one empty card (cards)
+        base = self._git_commit_code("base")
+        self._write_watched_doc("docs/architecture/system.md", base)
+        rc0, _, _ = run_cli(self.config_path, "baseline", as_json=False)
+        self.assertEqual(rc0, 0)
+
+        rc, data, err = run_cli(self.config_path, "status")
+        self.assertEqual(rc, 0, msg=err)
+        self.assertEqual(data["modes"], {
+            "deps": {"new": 0, "known": 0},
+            "cover": {"new": 0, "known": 1},
+            "cards": {"new": 0, "known": 1},
+        })
+        self.assertNotIn("accepted", json.dumps(data))
 
 
 class PathResolverFixtureTests(unittest.TestCase):
@@ -934,7 +1000,7 @@ class PathResolverFixtureTests(unittest.TestCase):
         return data["violations"]
 
     def _edges(self) -> dict[str, list[str]]:
-        rc, data, err = run_cli(self.config_path, "map")
+        rc, data, err = run_cli(self.config_path, "blocks")
         self.assertEqual(rc, 0, msg=err)
         return {b["block"]: b["imports"] for b in data["blocks"]}
 
