@@ -65,7 +65,7 @@ that is up is no reason.
 
 ## 4. Size and split
 
-Source tokens ≈ bytes / 4 (`wc -c`). Past its ceiling a session compacts and loses detail.
+Source tokens ≈ bytes / 4 (`wc -c`). The ceiling is the peak a run stays under; `Source per session` is the guide that keeps it there, not a limit of its own. A session that compacts (the harness's threshold) loses detail.
 
 | Worker | Peak context | Source per session |
 |---|---|---|
@@ -77,6 +77,7 @@ Source tokens ≈ bytes / 4 (`wc -c`). Past its ceiling a session compacts and l
 | Code | one subtask or module per call, in dependency order |
 | The same job on many files | one brief, one result file per piece (`<slug>-p01`, …); shared labels or terms fixed in the brief, or written by a first session |
 | A view across files | one worker per file with fixed fields, then one over the result files only |
+| Inputs the job needs whole do not fit one worker | split, never thin: no brief asks a worker to sample or to read only the key parts; a result names what it left unread |
 | Splitting loses the view the task needs | don't split: Opus |
 
 Merge with a script when the fields are fixed (`cat`, `sort`, `jq`), else with a worker that reads only the result files.
