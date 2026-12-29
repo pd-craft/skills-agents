@@ -1,0 +1,1 @@
+../skills/dp-architecture-snapshot/scripts/arch-review.py
