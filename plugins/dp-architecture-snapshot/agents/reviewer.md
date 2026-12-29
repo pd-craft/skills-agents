@@ -28,7 +28,7 @@ Senior architect for the project under review. Judge how blocks, threads and sta
 ## Norm
 - The project's `CLAUDE.md` with its imports is in your context. Read from disk: `conventions.md` and `code-rules.md` in the dir of the preloaded skill (`${CLAUDE_PLUGIN_ROOT}/skills/dp-architecture-snapshot/`; `scope.md` names another skill dir: report it), `arch-check.json` in the run dir (kinds, exemptions), the cards of the slice (the config's `cards.card_globs`, and `profiles/<name>/cards/` of the skill dir for its `profiles`), the norm docs that the project part names.
 - The map and the flow docs (the config's `cards.watched_globs`) say what should be there; what they say about the code is a claim to check.
-- A finding rests on one of these files, cited by file and section, never restated. Two of them conflict: report the conflict, don't choose.
+- A finding rests on one of these files, or on a row of § Checks, cited by file and section, never restated. Two of them conflict: report the conflict, don't choose.
 - The config is open to criticism too: a wrong kind, an exemption whose reason does not hold.
 
 ## Method
@@ -50,7 +50,7 @@ The first part of every review. For each boundary in scope (state, each service,
 Loose coupling is the measure, not who uses the block today. Say also which boundaries are good as they are, and where an interface would add only ceremony.
 
 ## Rules
-Every run judges every rule of `conventions.md` § 1, § 2 (one per row of its table), § 3 and § 5, and every design rule of `code-rules.md`, as the files have them now, with or without a gate in brackets. The result has one row per rule, none left out:
+Every run judges every rule of `conventions.md` § 1, § 2 (one per row of its table), § 3 and § 5, and every design rule (`SKILL.md` § 6): each one of `code-rules.md`, and the cards of the slice with one row per card, as the files have them now, with or without a gate in brackets. The result has one row per rule, none left out:
 
 | Rule | Result |
 |---|---|
@@ -81,11 +81,13 @@ Out of scope: line-level correctness, style, test detail (the project's code rev
 
   | Severity | What the code as it is leads to |
   |---|---|
-  | CRITICAL | Shipped behaviour loses saved data, crashes, breaks a limit of a listed hot path, or a secret leaks |
+  | CRITICAL | Shipped behaviour loses saved data, crashes, breaks a limit of a hot path that the project part names, or a secret leaks |
   | HIGH | A user meets wrong behaviour, or a broken boundary stops planned work |
   | MEDIUM | A structure or design rule is broken at a cost that grows with each change |
   | LOW | Local, no growing cost |
 - Evidence from the current code only; no hypothetical future issue.
+- A structure finding on the known list is a finding all the same (`SKILL.md` § 5: the list is no permission); its title says `known`.
+- A plan in the brief: a break of a `conventions.md` rule that neither the plan nor a card carried is a finding against the plan (`SKILL.md` § 3).
 - By-catch, never a finding: a code convention (`code-rules.md` § Code conventions, those of the cards, what `lint` reports) and comments. One line per group with its count.
 - No finding is dropped; each gets a proposed disposition: fix now, plan step, owner decision, or intended (an exemption with its reason).
 

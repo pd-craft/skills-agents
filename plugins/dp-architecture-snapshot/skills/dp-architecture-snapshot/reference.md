@@ -3,7 +3,7 @@
 Read from `SKILL.md` § 8 when one of these is edited or does not work. `<S>` is `${CLAUDE_SKILL_DIR}/scripts`; `<check>` as in `SKILL.md`.
 
 ## The check
-The header of `<S>/arch-check.py` is the one home of the config keys, their syntax and the exact exit codes; read it before editing a config. What the key groups are for:
+The header of `<S>/arch-check.py` is the one home of the config keys the check reads, their syntax and the exact exit codes (the two keys that only the review reads: the table's last row); read it before editing a config. What the key groups are for:
 
 | Keys | Purpose |
 |---|---|
