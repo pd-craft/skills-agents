@@ -3,7 +3,7 @@
 <!-- fill: only what names this project; the method, the rules, the generic checks and the severity are in the plugin `dp-architecture-snapshot` (`commands/review.md`, `agents/reviewer.md`). A section without content is deleted, and so is this line -->
 
 ## Norm docs
-Beyond the snapshot, `conventions.md` and `code-rules.md`:
+Beyond the snapshot and the rule files of the skill (`SKILL.md` § 8):
 <!-- fill: one row per doc a finding may rest on; delete this line -->
 
 | File | Sections in scope |

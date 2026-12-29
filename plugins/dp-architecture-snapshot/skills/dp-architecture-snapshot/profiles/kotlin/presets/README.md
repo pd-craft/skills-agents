@@ -6,4 +6,4 @@
 | `compiler.gradle.kts` | the block goes into each module's `build.gradle.kts` | the compiler has no baseline: start with `explicitApiWarning()` and without `allWarningsAsErrors`, fix, then switch to the lines as shipped | run on the Kotlin compiler and Gradle plugin 2.5.0 |
 
 ## Rules held elsewhere
-A rule that no compiler setting and no linter rule holds is not in these files: the text gates and lint patterns are in `language.json` and `layout.md`, and what no gate holds is a line without a bracket in `code-rules.md` or `cards/kotlin.md`.
+A rule that no compiler setting and no linter rule holds is not in these files: the text gates and lint patterns are in `language.json` and `layout.md`, and what no gate holds is a line without a bracket in `code-rules.md`, `architecture-code-rules.md`, `code-conventions.md` or `cards/kotlin.md`.

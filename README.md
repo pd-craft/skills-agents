@@ -30,7 +30,7 @@ Plugin (`plugins/`):
 
 | Plugin | Purpose |
 |---|---|
-| `dp-architecture-snapshot` | Rule cards on read and edit, structure check at the commit gate, init command for a project, architecture review (`/dp-architecture-snapshot:review`, agent `dp-architecture-snapshot:reviewer`). Skill: `plugins/dp-architecture-snapshot/skills/dp-architecture-snapshot/`. |
+| `dp-architecture-snapshot` | Rule cards on read and edit, structure check at the commit gate, init command for a project, architecture review (`/dp-architecture-snapshot:review`, agent `dp-architecture-snapshot:reviewer`). Skill: `plugins/dp-architecture-snapshot/skills/dp-architecture-snapshot/`. Its parts and how they connect to a project: `plugins/dp-architecture-snapshot/README.md`. |
 
 ## Install
 
@@ -142,7 +142,7 @@ How a change reaches the projects:
 
 What a change must not break:
 
-- A card as sent stays under the hook limit `HOOK_CONTEXT_LIMIT_CHARS` (`reference.md` § Card loader).
+- A card as sent should stay under the hook limit `HOOK_CONTEXT_LIMIT_CHARS`: of a longer one the loader sends only the path (`reference.md` § Card loader).
 - Known-findings keys stay stable: a changed key turns a project's known findings into new ones and stale entries (SKILL.md § 5; mode `baseline` in § 7).
 - Both test commands above pass before a commit.
 

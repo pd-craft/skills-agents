@@ -1,10 +1,10 @@
 ---
 paths:
   - "**/*.kt"
-include: code-rules.md
+include: [code-rules.md, architecture-code-rules.md, code-conventions.md]
 ---
 # Card: Kotlin (`**/*.kt`)
-The Kotlin form of the rules in `code-rules.md`, sent with this card; a line here adds only what the language adds. Groups, brackets and what review checks: as there.
+The Kotlin form of the rules in `code-rules.md`, `architecture-code-rules.md` and `code-conventions.md`, sent with this card; a line here adds only what the language adds. Groups, brackets and what review checks: as there.
 
 **Data and absence** (code conventions)
 - Data is a `data class`, `value class` or sealed type with only `val`s; a change is a `copy()`. [linter]

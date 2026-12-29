@@ -1,0 +1,41 @@
+{
+  "extensions": [".py"],
+  "exclude_globs": ["**/.venv/**", "**/venv/**", "**/__pycache__/**", "**/build/**", "**/dist/**", "**/.tox/**", "**/node_modules/**"],
+  "resolver": "module",
+  "module_roots": ["<source root>"],
+  "index_names": ["__init__"],
+  "import_regexes": [
+    "^[ \\t]*import[ \\t]+(?P<list>[\\w.]+(?:[ \\t]+as[ \\t]+\\w+)?(?:[ \\t]*,[ \\t]*[\\w.]+(?:[ \\t]+as[ \\t]+\\w+)?)*)[ \\t]*(?:[#;]|$)",
+    "^[ \\t]*from[ \\t]+(?P<module>\\.+[\\w.]*|\\w[\\w.]*)[ \\t]+import[ \\t]+(?P<names>\\([^)]*\\)|[^\\n#;]*)"
+  ],
+  "impure_imports": [
+    "^(?:os|sys|shutil|tempfile|glob|fileinput|subprocess|socket|ssl|select|selectors|signal|mmap|sqlite3|dbm|shelve|ftplib|smtplib|imaplib|poplib|socketserver|webbrowser|asyncio|threading|multiprocessing|concurrent|queue|sched|time|random|secrets|logging|getpass|importlib|atexit|ctypes)(?:\\.|$)",
+    "^io(?:$|\\.(?!(?:StringIO|BytesIO)$))",
+    "^pathlib(?:$|\\.(?!Pure))",
+    "^urllib\\.request(?:\\.|$)",
+    "^http\\.(?:client|server|cookiejar)(?:\\.|$)"
+  ],
+  "forbidden_patterns": [
+    {
+      "pattern": "^(?!\\s*#)(?:(?!#).)*?\\b(?:import_module|__import__)\\(",
+      "message": "the structure check does not see this dynamic import: import the module by a statement",
+      "in": "all"
+    },
+    {
+      "pattern": "^(?!\\s*#)(?:(?!#).)*?\\b(?:(?:datetime|date)\\.(?:now|utcnow|today)|uuid\\.uuid[14]|uuid[14])\\(",
+      "message": "pure code reads the clock or makes a random id: take the value as a parameter",
+      "in": "pure"
+    },
+    {
+      "pattern": "^(?!\\s*#)(?:(?!#).)*?(?<![.\\w])(?<!def )(?:open|print|input)\\(",
+      "message": "pure code opens a file, prints or reads input: do it at an end and pass the value in",
+      "in": "pure"
+    },
+    {
+      "pattern": "^(?!\\s*#)(?:(?!#).)*?(?:\\bOptional\\[|\\|[ \\t]*None\\b|\\bNone[ \\t]*\\|)",
+      "message": "a nullable type: make absence a named case of a union",
+      "in": ["api", "pure"],
+      "lint": true
+    }
+  ]
+}

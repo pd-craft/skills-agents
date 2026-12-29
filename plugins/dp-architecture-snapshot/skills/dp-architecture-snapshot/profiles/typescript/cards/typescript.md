@@ -4,10 +4,10 @@ paths:
   - "**/*.tsx"
   - "**/*.mts"
   - "**/*.cts"
-include: code-rules.md
+include: [code-rules.md, architecture-code-rules.md, code-conventions.md]
 ---
 # Card: TypeScript (`**/*.{ts,tsx,mts,cts}`)
-The TypeScript form of the rules in `code-rules.md`, sent with this card; a line here adds only what the language adds. Groups, brackets and what review checks: as there.
+The TypeScript form of the rules in `code-rules.md`, `architecture-code-rules.md` and `code-conventions.md`, sent with this card; a line here adds only what the language adds. Groups, brackets and what review checks: as there.
 
 **Data and absence** (code conventions)
 - Data is a type of `readonly` properties, `readonly T[]` and `ReadonlyMap`; state is plain objects, never a class with fields. [linter]

@@ -95,6 +95,26 @@ def match_any_glob(rel_path: str, patterns: list[re.Pattern[str]]) -> bool:
 # ---------------------------------------------------------------------------
 
 # The parent of this scripts dir (real path), so a symlinked start still finds the skill's profiles.
+def is_foreign_repo(path: str | os.PathLike[str]) -> bool:
+    """True for a dir that is a repository of its own inside the one being walked: a clone (its `.git` is a dir) or a linked
+    worktree (its `.git` file points into a `worktrees` dir). A submodule is part of the project: it is no foreign repo."""
+    marker = os.path.join(path, ".git")
+    if os.path.isdir(marker):
+        return True
+    try:
+        with open(marker, encoding="utf-8", errors="replace") as handle:
+            head = handle.readline()
+    except OSError:
+        return False
+    return head.startswith("gitdir:") and "/worktrees/" in head.replace("\\", "/")
+
+
+def own_dirs(dirpath: str | os.PathLike[str], dirnames: Iterable[str]) -> list[str]:
+    """The sub-dirs of `dirpath` that a walk of a repo goes into: not its git dir, and no clone or worktree that lies in it
+    (the run dir of an architecture review holds a clone; agents keep worktrees under the repo)."""
+    return [d for d in dirnames if d != ".git" and not is_foreign_repo(os.path.join(dirpath, d))]
+
+
 DEFAULT_PROFILES_DIR = Path(__file__).resolve().parent.parent / "profiles"
 
 
@@ -239,3 +259,15 @@ def card_includes(fm: dict[str, Any], profiles_dir: Path) -> list[tuple[str, Pat
 def card_portion(card_id: str, text: str) -> str:
     """One card as the loader's hook sends it: its id header, then its text stripped."""
     return f"<!-- card: {card_id} -->\n{text.strip()}"
+
+
+def hook_text(card_id: str, text: str, path: Path) -> str:
+    """What the loader's hook sends of a card or an included file: its text, or, when its portion alone is longer than
+    the hook limit, one line that names the file, for the reader to open."""
+    size = len(card_portion(card_id, text))
+    if size <= HOOK_CONTEXT_LIMIT_CHARS:
+        return text
+    return (
+        f"Longer than one hook call carries ({size} characters, limit {HOOK_CONTEXT_LIMIT_CHARS}): "
+        f"read it at {path} before you edit a file it covers."
+    )

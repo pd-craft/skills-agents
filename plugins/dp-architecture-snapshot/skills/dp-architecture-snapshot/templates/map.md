@@ -8,7 +8,7 @@ watch:
 > Holds only what places new work: directory level, never file level, and no fact that another snapshot file or the code shows (`dp-architecture-snapshot` SKILL.md § 2).
 
 ## Rules across kinds
-<!-- fill: the project's rules that span kinds and that conventions.md does not state (generic rules by pointer only), and the intended exceptions that the config cannot express, each with its reason; delete this line -->
+<!-- fill: the project's rules that span kinds and that conventions.md and architecture-conventions.md do not state (generic rules by pointer only), and the intended exceptions that the config cannot express, each with its reason; delete this line -->
 
 ## Naming
 <!-- fill: the prefix or suffix each type role takes, and the naming rules that only this project has; generic rules: conventions.md § 3; delete this line -->

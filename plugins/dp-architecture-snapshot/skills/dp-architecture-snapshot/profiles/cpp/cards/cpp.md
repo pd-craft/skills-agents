@@ -4,10 +4,10 @@ paths:
   - "**/*.hpp"
   - "**/*.c"
   - "**/*.cpp"
-include: code-rules.md
+include: [code-rules.md, architecture-code-rules.md, code-conventions.md]
 ---
 # Card: C++ (`**/*.{h,hpp,c,cpp}`)
-The C++ form of the rules in `code-rules.md`, sent with this card; a line here adds only what the language adds. Groups, brackets and what review checks: as there.
+The C++ form of the rules in `code-rules.md`, `architecture-code-rules.md` and `code-conventions.md`, sent with this card; a line here adds only what the language adds. Groups, brackets and what review checks: as there.
 
 **Data and absence** (code conventions)
 - Data is a `struct` of values without setters. Its members are not `const` or references, which would remove assignment; the objects are `const` instead, locals too. [linter]

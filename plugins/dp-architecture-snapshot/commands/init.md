@@ -23,7 +23,7 @@ Stop the run when: this host does not know the marketplace (Phase 1, first row; 
 - `<check> <mode>`: `arch-check.py --config <config> <mode>`, by bare name: the plugin's `bin/` is on the Bash tool's PATH.
 - Common repo: the repo that holds this plugin; its `README.md` § Install sets a host up.
 
-Read before Phase 1: `<skill>/SKILL.md`, `conventions.md`, `code-rules.md`, `reference.md`, `templates/README.md`, and the docstring of `scripts/arch-check.py` (config keys). Before Phase 3: `layout.md` and `presets/README.md` of each profile in question.
+Read before Phase 1: `<skill>/SKILL.md`, `conventions.md`, `architecture-conventions.md`, `code-rules.md`, `architecture-code-rules.md`, `code-conventions.md`, `reference.md`, `templates/README.md`, and the docstring of `scripts/arch-check.py` (config keys). Before Phase 3: `layout.md` and `presets/README.md` of each profile in question.
 
 ## Phase 1: Look
 Trigger: always. Writes nothing.
@@ -128,7 +128,7 @@ Trigger: Phase 5 done, or a config found in Phase 1. In the second case first co
    D=$(mktemp -d); F=<file>
    while out=$(printf '{"session_id":"init","hook_event_name":"PreToolUse","tool_name":"Read","cwd":"%s","tool_input":{"file_path":"%s"}}' "$PWD" "$(realpath "$F")" | CLAUDE_PROJECT_DIR="$PWD" python3 -I <skill>/scripts/card-loader.py --state-dir "$D"); [ -n "$out" ]; do echo call; printf '%s\n' "$out" | grep -o '<!-- card: [^>]*-->'; done
    ```
-   Expected: the project cards that match, then `include:code-rules.md` and the profile card; a second call only when they pass the hook limit (`reference.md` § Card loader). Config elsewhere (item 9): set `DP_ARCHITECTURE_SNAPSHOT_CONFIG` for the call too. This proves the script, not the plugin: test item 9 again, and the owner sees in `/hooks` of a new session that the plugin's loader is there; until then `unverified`.
+   Expected: the project cards that match, then `include:code-rules.md`, `include:architecture-code-rules.md`, `include:code-conventions.md` and the profile card; a second call only when they pass the hook limit (`reference.md` § Card loader). Config elsewhere (item 9): set `DP_ARCHITECTURE_SNAPSHOT_CONFIG` for the call too. This proves the script, not the plugin: test item 9 again, and the owner sees in `/hooks` of a new session that the plugin's loader is there; until then `unverified`.
 4. Commit hook, without the plugin's `bin/` on PATH, as it runs outside a session. It exits as `gate` does; `arch-check.py: not found`: the link is missing (§ Install of the common repo):
    ```sh
    PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF '${CLAUDE_PLUGIN_ROOT}/bin' | paste -sd:) git hook run pre-commit

@@ -10,15 +10,16 @@ Config format (JSON, versioned):
       "<lang>": {
         "extensions": [".ext", ...],
         "exclude_globs": ["**/build/**", ...],
-        "resolver": "package" | "include" | "path",     // default "package"
+        "resolver": "package" | "include" | "path" | "module",  // default "package"
         "package_regex": "^package\\s+([\\w.]+)",       // for package resolver
         "root_package": "com.example.app",              // optional prefix filter
-        "import_regexes": ["^import\\s+([\\w.*]+)"],    // group 1 = raw import/include
+        "import_regexes": ["^import\\s+([\\w.*]+)"],    // group 1 (or a group named `module`) = raw import/include; a group named `names` lists what is taken from it, each a raw import of its own (`from a.b import c, d`: a.b.c and a.b.d; `*`: a.b); a group named `list` holds several imports (`import a, b as c`: a and b). In both lists brackets, line joins, `#` comments and ` as <alias>` are dropped
         "impure_imports": ["^java\\.io\\."],            // regexes matched like forbidden_imports; forbidden in the files of a pure kind (deps rule impure-import)
         "forbidden_patterns": [{"pattern": "<regex>", "message": "<text>", "in": "pure"}],  // as a kind's, for the language's covered files of pure kinds ("pure"), of is_api kinds ("api") or of all ("all", the default); "in" may be a list of these; "lint" as in a kind's
         "include_roots": ["native"],                    // for include resolver
         "aliases": {"@/": "src/"},                      // for path resolver: import prefix -> dir relative to repo root; the longest matching prefix wins
-        "index_names": ["index"],                       // for path resolver: dir import tries <dir>/<name> + each extension
+        "index_names": ["index"],                       // for path and module resolver: dir import tries <dir>/<name> + each extension
+        "module_roots": ["src", ""],                    // for module resolver: the dirs, relative to the repo root, under which a dotted import is a path (a.b.c: <root>/a/b/c + each extension, or <root>/a/b/c/<index name> + each extension); default [""], the repo root. The longest prefix of the import that is a file wins (a.b.name: the module a.b). Leading dots: relative to the importing file's dir, one dir up per further dot
         "import_extension_map": {".js": [".ts"]},       // for path resolver: a written import extension -> source extensions tried after the written name (TypeScript imports './foo.js' for foo.ts); absent: no effect
         "virtual_packages": {                           // optional generated packages
           "com.example.gen": {"block": "gen", "kind": "foundation", "is_api": true}
@@ -78,11 +79,15 @@ Config format (JSON, versioned):
 Front matter of the docs repo's files: a card has `paths:` (globs in the code repo); a watched doc has `checked:`
 (a commit), `watch:` (globs in its target repo) and optionally `repo:` (that repo's alias, default cards.code_repo).
 
+A walk of a repo leaves out its `.git` dir and each clone or linked worktree inside it (a dir with a `.git` dir of its own, or
+with a `.git` file that points into a `worktrees` dir): the run dir of an architecture review, an agent's worktree. A
+submodule is walked.
+
 Modes `deps`, `cover`, `cards` and `text` check, `stale` reports watched docs whose `watch:` files changed since `checked:`,
-`blocks` reports the blocks found in the code; `all` runs deps, cover, cards, text and stale: the structure. `--json` works
+`blocks` reports the blocks found in the code (`--json`: each listed file too, with its kind and block); `all` runs deps, cover, cards, text and stale: the structure. `--json` works
 with every mode but `gate`.
-Mode `cards` reports a card with `paths:` that is longer than the hook
-context limit (`card-over-hook-limit`): the loader can never send it. The same holds for a file its `include:` names;
+Mode `cards` names as advice, no finding, a card with `paths:` that is longer than the hook
+context limit (`card-over-hook-limit`): the loader sends its path instead of its text. The same holds for a file its `include:` names;
 a name there that is no Markdown file of this skill's dir is `unknown-include`.
 Mode `text` reads each covered file that has an applicable forbidden pattern and reports each matching line once per
 (pattern, stripped line text): its known key is made of these two, so it holds while lines move or a message is reworded.
@@ -142,6 +147,7 @@ from arch_common import (
     compile_glob,
     front_matter_list,
     match_any_glob,
+    own_dirs,
     parse_frontmatter,
     profile_cards,
 )
@@ -404,6 +410,30 @@ def load_baseline(config: dict[str, Any], config_path: Path) -> set[str]:
         config_error(f"invalid baseline_file {p}: {exc}")
 
 
+_IMPORT_COMMENT = re.compile(r"#[^\n]*")
+_IMPORT_NOISE = re.compile(r"[()\\]")
+_IMPORT_ALIAS = re.compile(r"\s+as\s+\w+$")
+
+
+def _import_items(text: str) -> list[str]:
+    """The items of the comma list of an import statement, without brackets, line joins, `#` comments and aliases."""
+    items = (_IMPORT_ALIAS.sub("", item.strip()) for item in _IMPORT_NOISE.sub(" ", _IMPORT_COMMENT.sub("", text)).split(","))
+    return [item for item in items if item]
+
+
+def raw_imports_of(match: re.Match[str]) -> list[str]:
+    """The raw imports that one match of an import regex names (the config format says how its groups are read)."""
+    groups = match.re.groupindex
+    if "list" in groups:
+        return _import_items(match.group("list"))
+    module = match.group("module") if "module" in groups else match.group(1)
+    if "names" not in groups:
+        return [module]
+    joint = "" if module.endswith(".") else "."
+    names = _import_items(match.group("names"))
+    return [module if name == "*" else f"{module}{joint}{name}" for name in names] or [module]
+
+
 def dir_globs(exclude_globs: Iterable[str]) -> list[re.Pattern[str]]:
     """Patterns of the dirs whose whole content the exclude globs name (`<dir>/**`): a walk need not enter them."""
     return [compile_glob(g[:-len("/**")]) for g in exclude_globs if g.endswith("/**")]
@@ -447,11 +477,11 @@ def discover_files(
         repo_root = require_repo(repos, repo_alias)
         for dirpath, dirnames, filenames in os.walk(repo_root):
             prefix = _rel_prefix(dirpath, repo_root)
-            # Prune the git dir and each dir that every language of the repo excludes
-            dirnames[:] = sorted(
+            # Prune the git dir, each dir that every language of the repo excludes, and a clone or worktree inside the repo
+            dirnames[:] = sorted(own_dirs(dirpath, (
                 d for d in dirnames
-                if d != ".git" and not all(match_any_glob(prefix + d, lang_meta[lname]["exclude_dirs"]) for lname in active_langs)
-            )
+                if not all(match_any_glob(prefix + d, lang_meta[lname]["exclude_dirs"]) for lname in active_langs)
+            )))
             for fname in sorted(filenames):
                 abs_p = Path(dirpath) / fname
                 rel = prefix + fname
@@ -491,7 +521,7 @@ def discover_files(
                 raw_imports: list[str] = []
                 for imp_re in lm["imp_res"]:
                     for im in imp_re.finditer(text):
-                        raw_imports.append(im.group(1))
+                        raw_imports.extend(raw_imports_of(im))
 
                 can_wire = matched_kind.can_wire_impl if matched_kind else False
                 extra_kinds: set[str] = set()
@@ -708,6 +738,41 @@ def _resolve_path_import(
     return None
 
 
+def _resolve_module_import(
+    raw_imp: str,
+    importer_rel: str,
+    lcfg: dict[str, Any],
+    fidx: dict[str, TargetInfo | None],
+) -> TargetInfo | None:
+    """Return the covered file that a dotted module import names, or None when it is external or names a file of no kind.
+
+    `fidx` holds every file of the repo that the check lists, a file of no kind as None: the longest prefix of the
+    import that is a file decides, so `a.b.name` is the module a.b, and a module of no kind is never taken for its package.
+    """
+    exts: list[str] = lcfg.get("extensions", [])
+    index_names: list[str] = lcfg.get("index_names", [])
+    dots = len(raw_imp) - len(raw_imp.lstrip("."))
+    parts = [part for part in raw_imp[dots:].split(".") if part]
+    if dots:
+        base = posixpath.dirname(importer_rel)
+        for _ in range(dots - 1):
+            if not base:
+                return None
+            base = posixpath.dirname(base)
+        bases, shortest = [base], 0  # no part left: the package itself
+    else:
+        bases, shortest = [root.strip("/") for root in lcfg.get("module_roots", [""])], 1
+    for cut in range(len(parts), shortest - 1, -1):
+        for base in bases:
+            stem = posixpath.join(base, *parts[:cut])
+            candidates = [stem + ext for ext in exts] if cut else []
+            candidates += [posixpath.join(stem, name) + ext for name in index_names for ext in exts]
+            for cand in candidates:
+                if cand in fidx:
+                    return fidx[cand]
+    return None
+
+
 def resolve_imports(
     config: dict[str, Any],
     files: list[SourceFile],
@@ -729,6 +794,8 @@ def resolve_imports(
     path_index: dict[str, dict[str, TargetInfo]] = {}
     # 3. block -> has_api_dir (True if ANY kind mapping to that block has has_api_dir=True)
     block_has_api: dict[str, bool] = {}
+    # 4. rel_path -> TargetInfo, or None for a file of no kind (per repo): the module resolver
+    file_index: dict[str, dict[str, TargetInfo | None]] = {}
 
     for sf in files:
         if sf.kind is None or sf.block is None:
@@ -742,6 +809,7 @@ def resolve_imports(
             # fall back to a shorter ancestor package (e.g. root_package shell).
             if sf.package:
                 pkg_index.setdefault((sf.repo, sf.language), {}).setdefault(sf.package, set())
+            file_index.setdefault(sf.repo, {})[sf.rel_path] = None
             continue
         ti = TargetInfo(
             block=sf.block,
@@ -750,6 +818,7 @@ def resolve_imports(
             is_api=sf.kind.is_api,
         )
         path_index.setdefault(sf.repo, {})[sf.rel_path] = ti
+        file_index.setdefault(sf.repo, {})[sf.rel_path] = ti
         if sf.package:
             pkg_index.setdefault((sf.repo, sf.language), {}).setdefault(sf.package, set()).add(ti)
 
@@ -772,7 +841,7 @@ def resolve_imports(
             continue
         lcfg = languages[sf.language]
         resolver = lcfg.get("resolver", "package")
-        if resolver not in ("package", "include", "path"):
+        if resolver not in ("package", "include", "path", "module"):
             config_error(f"language {sf.language!r}: unknown resolver {resolver!r}")
         for raw_imp in sf.raw_imports:
             targets: set[TargetInfo] = set()
@@ -809,8 +878,50 @@ def resolve_imports(
                 hit = _resolve_path_import(raw_imp, sf.rel_path, lcfg, path_index.get(sf.repo, {}))
                 if hit is not None:
                     targets = {hit}
+            elif resolver == "module":
+                hit = _resolve_module_import(raw_imp, sf.rel_path, lcfg, file_index.get(sf.repo, {}))
+                if hit is not None:
+                    targets = {hit}
             resolved.append((sf, raw_imp, targets))
     return resolved, block_has_api
+
+
+# A language with fewer covered files may well import nothing of its own
+UNRESOLVED_MIN_FILES = 5
+
+
+def _unresolved_languages(
+    config: dict[str, Any],
+    files: list[SourceFile],
+    resolved: list[tuple[SourceFile, str, set[TargetInfo]]],
+) -> list[Violation]:
+    """One finding per language none of whose imports names a file of the project: the check then tests no boundary of
+    it, whatever the kinds say (a placeholder left in root_package, a resolver that does not fit the language)."""
+    imports: dict[str, int] = {}
+    hits: dict[str, int] = {}
+    for sf, _raw_imp, targets in resolved:
+        imports[sf.language] = imports.get(sf.language, 0) + 1
+        hits[sf.language] = hits.get(sf.language, 0) + bool(targets)
+    findings: list[Violation] = []
+    for lname in sorted(imports):
+        covered = [sf for sf in files if sf.language == lname and sf.kind is not None and sf.block is not None]
+        blocks = {sf.block for sf in covered}
+        if hits[lname] or len(covered) < UNRESOLVED_MIN_FILES or len(blocks) < 2:
+            continue
+        resolver = config["languages"][lname].get("resolver", "package")
+        findings.append(
+            Violation(
+                mode="deps",
+                rule="nothing-resolved",
+                file=f"language {lname}",
+                detail=(
+                    f"{imports[lname]} imports in {len(covered)} files of {len(blocks)} blocks, none names a file of the project: "
+                    f"no boundary of this language is checked; fit its resolver settings to the code (resolver '{resolver}')"
+                ),
+                key_detail="no import names a file of the project",  # the counts are not in the key
+            )
+        )
+    return findings
 
 
 def run_deps(
@@ -962,6 +1073,8 @@ def run_deps(
                     )
                 )
 
+    violations.extend(_unresolved_languages(config, files, resolved))
+
     # Cycle check across blocks
     for cyc in _find_cycles(block_graph):
         violations.append(
@@ -1021,6 +1134,19 @@ def run_blocks(
         "uncovered": uncovered,
         "pure_files": pure_files,
         "covered_files": covered,
+        # Every file the check lists, a file of no kind too (kind and block null): what the review script cuts slices from
+        "files": [
+            {
+                "path": sf.rel_path,
+                "repo": sf.repo,
+                "language": sf.language,
+                "kind": sf.kind.name if sf.kind else None,
+                "block": sf.block if sf.kind else None,
+                "api": bool(sf.kind and sf.kind.is_api),
+                "wires": bool(sf.kind and sf.kind.can_wire_impl),
+            }
+            for sf in files
+        ],
     }
 
 
@@ -1046,13 +1172,13 @@ def _list_repo_files(repo_root: Path, exclude_globs: tuple[str, ...]) -> tuple[s
     out: list[str] = []
     for dirpath, dirnames, filenames in os.walk(repo_root):
         prefix = _rel_prefix(dirpath, repo_root)
-        dirnames[:] = sorted(d for d in dirnames if d != ".git" and not match_any_glob(prefix + d, exclude_dirs))
+        dirnames[:] = sorted(own_dirs(dirpath, (d for d in dirnames if not match_any_glob(prefix + d, exclude_dirs))))
         out.extend(prefix + fname for fname in sorted(filenames) if not match_any_glob(prefix + fname, excludes))
     return tuple(out)
 
 
 def _over_hook_limit(card_id: str, text: str) -> Violation | None:
-    """The finding for a card whose portion, as the loader sends it, is longer than the hook limit alone."""
+    """The advice for a card whose portion, as the loader would send it, is longer than the hook limit alone."""
     size = len(card_portion(card_id, text))
     if size <= HOOK_CONTEXT_LIMIT_CHARS:
         return None
@@ -1060,13 +1186,14 @@ def _over_hook_limit(card_id: str, text: str) -> Violation | None:
         mode="cards",
         rule="card-over-hook-limit",
         file=card_id,
-        detail=f"{size} characters as sent by the hook, limit {HOOK_CONTEXT_LIMIT_CHARS}: the card can never load",
-        key_detail="longer than the hook limit",  # the measured size is not in the key: the card keeps its known key as it grows
+        detail=f"{size} characters as sent by the hook, limit {HOOK_CONTEXT_LIMIT_CHARS}: the loader sends its path, not its text",
     )
 
 
-def _include_findings(card_id: str, fm: dict[str, Any], profiles_dir: Path, seen: set[str]) -> list[Violation]:
-    """The findings for what a card's `include:` names; `seen` keeps a file named by several cards to one size finding."""
+def _include_findings(
+    card_id: str, fm: dict[str, Any], profiles_dir: Path, seen: set[str], advice: list[Violation] | None
+) -> list[Violation]:
+    """The findings for what a card's `include:` names; a file over the hook limit goes to `advice`, once (`seen`)."""
     findings: list[Violation] = []
     for include_id, path in card_includes(fm, profiles_dir):
         if path is None:
@@ -1082,12 +1209,14 @@ def _include_findings(card_id: str, fm: dict[str, Any], profiles_dir: Path, seen
         elif include_id not in seen:
             seen.add(include_id)
             over_limit = _over_hook_limit(include_id, path.read_text(encoding="utf-8", errors="replace"))
-            if over_limit is not None:
-                findings.append(over_limit)
+            if over_limit is not None and advice is not None:
+                advice.append(over_limit)
     return findings
 
 
-def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path) -> list[Violation]:
+def run_cards(
+    config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path, advice: list[Violation] | None = None
+) -> list[Violation]:
     violations: list[Violation] = []
     ccfg = config.get("cards", {})
     if not ccfg:
@@ -1149,9 +1278,9 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
         if not paths:
             continue
         over_limit = _over_hook_limit(rel, text)
-        if over_limit is not None:
-            violations.append(over_limit)
-        violations.extend(_include_findings(rel, fm, profiles_dir, seen_includes))
+        if over_limit is not None and advice is not None:
+            advice.append(over_limit)
+        violations.extend(_include_findings(rel, fm, profiles_dir, seen_includes, advice))
         pats = [compile_glob(p) for p in paths]
         matched = [cf for cf in code_files if match_any_glob(cf, pats)]
         if not matched:
@@ -1209,9 +1338,9 @@ def run_cards(config: dict[str, Any], repos: dict[str, Path], profiles_dir: Path
         if not paths:
             continue
         over_limit = _over_hook_limit(card_id, text)
-        if over_limit is not None:
-            violations.append(over_limit)
-        violations.extend(_include_findings(card_id, fm, profiles_dir, seen_includes))
+        if over_limit is not None and advice is not None:
+            advice.append(over_limit)
+        violations.extend(_include_findings(card_id, fm, profiles_dir, seen_includes, advice))
         pats = [compile_glob(p) for p in paths]
         if not any(match_any_glob(cf, pats) for cf in code_files):
             violations.append(
@@ -1376,8 +1505,11 @@ def run_checks(
     baseline: set[str],
     modes: list[str],
     profiles_dir: Path,
+    advice: list[Violation] | None = None,
 ) -> tuple[list[Violation], list[Violation]]:
     """Findings of the check modes and lint in `modes`, split by the baseline into (active, suppressed).
+
+    What a mode only advises (a card over the hook limit) goes to `advice`: no finding, no exit code, no known list.
 
     Active also holds a baseline:fixed finding for each known key of these modes that no finding has any more.
     """
@@ -1388,7 +1520,7 @@ def run_checks(
     if "deps" in modes:
         violations.extend(run_deps(config, files, kinds))
     if "cards" in modes:
-        violations.extend(run_cards(config, repos, profiles_dir))
+        violations.extend(run_cards(config, repos, profiles_dir, advice))
     for mode in ("text", LINT_MODE):
         if mode in modes:
             violations.extend(run_text(files, mode))
@@ -1731,7 +1863,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     stale_reports = run_stale(config, repos) if "stale" in modes else []
-    active_violations, suppressed_violations = run_checks(config, repos, kinds, files, baseline, modes, profiles_dir)
+    advice: list[Violation] = []
+    active_violations, suppressed_violations = run_checks(config, repos, kinds, files, baseline, modes, profiles_dir, advice)
     suppressed = len(suppressed_violations)
 
     if args.as_json:
@@ -1742,6 +1875,7 @@ def main(argv: list[str] | None = None) -> int:
             ],
             "suppressed": suppressed,
             "stale": stale_reports,
+            "advice": [{"mode": v.mode, "rule": v.rule, "file": v.file, "detail": v.detail} for v in advice],
         }
         print(json.dumps(payload, indent=2))
     else:
@@ -1754,6 +1888,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"[stale] {r['card']} (since {r['checked']}): {len(r['changed'])} watched file(s) changed, e.g. {r['changed'][0]}")
             else:
                 print(f"[stale:error] {r['card']}: {r['detail']}")
+        for v in advice:
+            print(f"[{v.mode}:advice] {v.file}: {v.detail}")
         if not active_violations and not stale_reports:
             print(f"OK ({', '.join(modes)})")
 

@@ -25,6 +25,7 @@ from arch_common import (  # noqa: E402
     compile_glob,
     front_matter_list,
     match_any_glob,
+    own_dirs,
     parse_frontmatter,
 )
 
@@ -892,45 +893,42 @@ class ArchCheckFixtureTests(unittest.TestCase):
         text = f'---\npaths:\n  - "{paths}"\n---\n# Sized\nx'  # the last character is not a space: strip() keeps it
         return text + "x" * (portion_chars - len(card_portion(card_id, text)))
 
-    def test_a_card_one_character_over_the_hook_limit_is_a_finding(self) -> None:
+    def test_a_card_one_character_over_the_hook_limit_is_advice_and_no_finding(self) -> None:
         self._hook_limit_config()
         card = "docs/architecture/cards/big.md"
         write(self.docs / card, self._sized_card(card, LIMIT + 1))
         rc, data, err = run_cli(self.config_path, "cards")
-        self.assertEqual(rc, 1, msg=err)
-        self.assertEqual(data["violations"], [{
-            "mode": "cards",
-            "rule": "card-over-hook-limit",
-            "file": card,
-            "detail": f"{LIMIT + 1} characters as sent by the hook, limit {LIMIT}: the card can never load",
-            "key": f"cards|card-over-hook-limit|{card}|longer than the hook limit",
-        }])
+        self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+        detail = f"{LIMIT + 1} characters as sent by the hook, limit {LIMIT}: the loader sends its path, not its text"
+        self.assertEqual(data["advice"], [{"mode": "cards", "rule": "card-over-hook-limit", "file": card, "detail": detail}])
+        rc, out, err = run_cli(self.config_path, "cards", as_json=False)
+        self.assertEqual((rc, out.splitlines()), (0, [f"[cards:advice] {card}: {detail}", "OK (cards)"]), msg=err)
 
     def test_a_card_exactly_at_the_hook_limit_passes(self) -> None:
         self._hook_limit_config()
         card = "docs/architecture/cards/big.md"
         write(self.docs / card, self._sized_card(card, LIMIT))
         rc, data, err = run_cli(self.config_path, "cards")
-        self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+        self.assertEqual((rc, data["violations"], data["advice"]), (0, [], []), msg=err)
 
-    def test_a_long_card_without_paths_is_no_hook_limit_finding(self) -> None:
+    def test_a_long_card_without_paths_gets_no_hook_limit_advice(self) -> None:
         # The loader sends only cards that name paths: an index beside them is never sent
         self._hook_limit_config()
         profiles = self._profiles(["ts"])
         for path in (self.docs / "docs/architecture/cards/INDEX.md", profiles / "ts/cards/notes.md"):
             write(path, "x" * (LIMIT + 1))
         rc, data, err = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(profiles)))
-        self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+        self.assertEqual((rc, data["violations"], data["advice"]), (0, [], []), msg=err)
 
-    def test_a_profile_card_one_character_over_the_hook_limit_is_a_finding(self) -> None:
+    def test_a_profile_card_one_character_over_the_hook_limit_is_advice_and_no_finding(self) -> None:
         profiles = self._profiles(["ts"])
         card = "profile:ts/big.md"
         write(profiles / "ts/cards/big.md", self._sized_card(card, LIMIT + 1, paths="**/*.kt"))
         rc, data, err = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(profiles)))
-        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual((rc, data["violations"]), (0, []), msg=err)
         self.assertEqual(
-            [(v["rule"], v["file"], v["detail"]) for v in data["violations"]],
-            [("card-over-hook-limit", card, f"{LIMIT + 1} characters as sent by the hook, limit {LIMIT}: the card can never load")],
+            [(v["rule"], v["file"], v["detail"]) for v in data["advice"]],
+            [("card-over-hook-limit", card, f"{LIMIT + 1} characters as sent by the hook, limit {LIMIT}: the loader sends its path, not its text")],
         )
 
     def test_a_profile_card_exactly_at_the_hook_limit_passes(self) -> None:
@@ -955,7 +953,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
             [("unknown-include", "profile:ts/lang.md", name) for name in ("missing.md", "notes.txt", "ts/cards/lang.md")],
         )
 
-    def test_an_included_file_over_the_hook_limit_is_one_finding_for_all_its_cards(self) -> None:
+    def test_an_included_file_over_the_hook_limit_is_one_advice_for_all_its_cards(self) -> None:
         profiles = self._profiles(["ts"])
         include = "include:shared.md"
         text = "# Shared\nx"
@@ -963,19 +961,19 @@ class ArchCheckFixtureTests(unittest.TestCase):
         for name in ("a.md", "b.md"):
             write(profiles / "ts/cards" / name, '---\npaths:\n  - "**/*.kt"\ninclude: shared.md\n---\n# Card\n')
         rc, data, err = run_cli(self.config_path, "cards", extra=("--profiles-dir", str(profiles)))
-        self.assertEqual(rc, 1, msg=err)
-        self.assertEqual([(v["rule"], v["file"]) for v in data["violations"]], [("card-over-hook-limit", include)])
+        self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+        self.assertEqual([(v["rule"], v["file"]) for v in data["advice"]], [("card-over-hook-limit", include)])
 
-    def test_a_known_hook_limit_finding_stays_known_when_the_card_grows(self) -> None:
-        self._enable_baseline()
+    def test_hook_limit_advice_never_goes_on_the_known_list(self) -> None:
+        baseline_path = self._enable_baseline()
         self._hook_limit_config()
         card = "docs/architecture/cards/big.md"
         write(self.docs / card, self._sized_card(card, LIMIT + 1))
         rc0, out0, err0 = run_cli(self.config_path, "baseline", as_json=False, extra=("--add",))
         self.assertEqual(rc0, 0, msg=err0)
-        write(self.docs / card, self._sized_card(card, LIMIT + 5))
+        self.assertEqual(json.loads(baseline_path.read_text(encoding="utf-8")), [])
         rc, data, err = run_cli(self.config_path, "cards")
-        self.assertEqual((rc, data["violations"], data["suppressed"]), (0, [], 1), msg=err)
+        self.assertEqual((rc, data["violations"], data["suppressed"], len(data["advice"])), (0, [], 0, 1), msg=err)
 
     # --- stamp and status ---------------------------------------------------
 
@@ -2273,6 +2271,244 @@ class PathResolverFixtureTests(unittest.TestCase):
                 self.assertIn("import_extension_map", err)
 
 
+class ModuleResolverFixtureTests(unittest.TestCase):
+    """A Python-style tree: imports name modules by dotted path, absolute from a root or relative with leading dots."""
+
+    IMPORT_REGEXES = [
+        r"^[ \t]*import[ \t]+(?P<list>[^\n#;]+)",
+        r"^[ \t]*from[ \t]+(?P<module>\.*[\w.]*)[ \t]+import[ \t]+(?P<names>\([^)]*\)|[^\n#;]*)",
+    ]
+    CLEAN_FILES = {
+        "src/shop/__init__.py": "",
+        "src/shop/domain/__init__.py": "",
+        "src/shop/domain/pricing.py": "def total(prices):\n    return sum(prices)\n",
+        "src/shop/services/__init__.py": "",
+        "src/shop/services/billing/__init__.py": "from typing import Protocol\n\n\nclass Billing(Protocol): ...\n",
+        "src/shop/services/billing/_stripe.py": "from shop.services.billing import Billing\nfrom ...domain import pricing\n",
+        "src/shop/services/catalog/__init__.py": "from typing import Protocol\n\n\nclass Catalog(Protocol): ...\n",
+        "src/shop/services/catalog/_db.py": "from shop.domain.pricing import total\nfrom shop.services.billing import Billing\n",
+        "src/shop/app/__init__.py": "",
+        "src/shop/app/wiring.py": "import shop.services.billing._stripe as stripe, shop.services.catalog._db\n",
+    }
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.code = self.root / "code"
+        self.config_path = self.root / "arch-check.json"
+        for rel, text in self.CLEAN_FILES.items():
+            write(self.code / rel, text)
+        self._write_config(self._py_config())
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _write_config(self, config: dict) -> None:
+        write(self.config_path, json.dumps(config, indent=2))
+
+    def _py_config(self) -> dict:
+        block = r"^src/shop/(?P<block>services/[^/]+)/"
+        return {
+            "config_version": 1,
+            "repos": {"code": "code"},
+            "languages": {
+                "python": {
+                    "extensions": [".py"],
+                    "resolver": "module",
+                    "module_roots": ["src"],
+                    "index_names": ["__init__"],
+                    "import_regexes": self.IMPORT_REGEXES,
+                    "impure_imports": [r"^os(\.|$)"],
+                },
+            },
+            "kinds": [
+                {"name": "domain", "repo": "code", "language": "python", "globs": ["src/shop/domain/**"], "pure": True,
+                 "may_import_kinds": ["domain"]},
+                {"name": "service_api", "repo": "code", "language": "python", "globs": ["src/shop/services/*/__init__.py"],
+                 "block_regex": block, "has_api_dir": True, "is_api": True, "may_import_kinds": ["domain", "service_api"]},
+                {"name": "service_impl", "repo": "code", "language": "python", "globs": ["src/shop/services/*/**"],
+                 "block_regex": block, "has_api_dir": True, "may_import_kinds": ["domain", "service_api"]},
+                {"name": "app", "repo": "code", "language": "python", "globs": ["src/shop/app/**"], "can_wire_impl": True,
+                 "may_import_kinds": ["*"]},
+            ],
+        }
+
+    def _deps(self) -> list[tuple[str, str]]:
+        rc, data, err = run_cli(self.config_path, "deps")
+        self.assertIn(rc, (0, 1), msg=err)
+        return [(v["rule"], v["file"]) for v in data["violations"]]
+
+    def _edges(self) -> dict[str, list[str]]:
+        rc, data, err = run_cli(self.config_path, "blocks")
+        self.assertEqual(rc, 0, msg=err)
+        return {b["block"]: b["imports"] for b in data["blocks"]}
+
+    def test_absolute_relative_and_listed_imports_give_the_block_edges(self) -> None:
+        self.assertEqual(self._deps(), [])
+        self.assertEqual(self._edges(), {
+            "app": ["services/billing", "services/catalog"],
+            "domain": [],
+            "services/billing": ["domain"],
+            "services/catalog": ["domain", "services/billing"],
+        })
+
+    def test_an_import_of_another_blocks_private_module_fails_api_boundary_in_every_form(self) -> None:
+        forms = {
+            "from shop.services.billing._stripe import charge\n": "shop.services.billing._stripe.charge",
+            "from shop.services.billing import _stripe\n": "shop.services.billing._stripe",
+            "import shop.services.billing._stripe\n": "shop.services.billing._stripe",
+            "from ..billing import _stripe\n": "..billing._stripe",
+            "from ..billing._stripe import (\n    charge,  # the card\n    refund as give_back,\n)\n": "..billing._stripe.charge",
+        }
+        for text, raw in forms.items():
+            with self.subTest(text=text):
+                write(self.code / "src/shop/services/catalog/_db.py", text)
+                rc, data, err = run_cli(self.config_path, "deps")
+                self.assertEqual(rc, 1, msg=err)
+                found = [(v["rule"], v["file"], v["detail"]) for v in data["violations"]]
+                self.assertEqual({(rule, file) for rule, file, _ in found}, {("api-boundary", "src/shop/services/catalog/_db.py")})
+                self.assertIn(f"'{raw}'", found[0][2])
+
+    def test_a_name_taken_from_a_package_is_its_api_file(self) -> None:
+        # Billing is no module: the import names the package, whose __init__.py is the API
+        write(self.code / "src/shop/services/catalog/_db.py", "from shop.services.billing import Billing, Missing\nfrom .. import billing\n")
+        self.assertEqual(self._deps(), [])
+        self.assertEqual(self._edges()["services/catalog"], ["services/billing"])
+
+    def test_an_api_file_that_imports_its_own_private_module_is_a_finding(self) -> None:
+        write(self.code / "src/shop/services/billing/__init__.py", "from ._stripe import charge\n")
+        self.assertEqual(self._deps(), [("api-imports-impl", "src/shop/services/billing/__init__.py")])
+
+    def test_an_import_inside_a_function_or_under_a_condition_counts(self) -> None:
+        write(
+            self.code / "src/shop/domain/pricing.py",
+            "from __future__ import annotations\nfrom typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n"
+            "    from shop.services.billing import Billing\n\n\ndef total(prices):\n    import os.path\n    return sum(prices)\n",
+        )
+        self.assertEqual(self._deps(), [
+            ("impure-import", "src/shop/domain/pricing.py"),
+            ("direction", "src/shop/domain/pricing.py"),
+            ("cycle", "domain -> services/billing -> domain"),  # an import under TYPE_CHECKING closes a cycle like any other
+        ])
+
+    def test_a_relative_import_above_the_repo_root_and_a_foreign_package_resolve_to_nothing(self) -> None:
+        write(self.code / "src/shop/domain/pricing.py", "from ..... import nothing\nimport requests, json as j\nfrom . import pricing\n")
+        self.assertEqual(self._deps(), [])
+        self.assertEqual(self._edges()["domain"], [])
+
+    def test_the_first_module_root_that_holds_the_module_wins(self) -> None:
+        cfg = self._py_config()
+        cfg["languages"]["python"]["module_roots"] = ["lib", "src"]
+        cfg["kinds"].append({"name": "lib", "repo": "code", "language": "python", "globs": ["lib/**"], "may_import_kinds": []})
+        cfg["kinds"][0]["may_import_kinds"] = ["domain", "lib"]
+        self._write_config(cfg)
+        write(self.code / "lib/money/__init__.py", "")
+        write(self.code / "lib/money/rounding.py", "def half_up(x):\n    return x\n")
+        write(self.code / "src/shop/domain/pricing.py", "from money.rounding import half_up\nfrom shop.domain import pricing\n")
+        self.assertEqual(self._deps(), [])
+        self.assertEqual(self._edges()["domain"], ["lib"])
+
+    def test_a_module_of_no_kind_is_not_taken_for_its_package(self) -> None:
+        # scripts/tool.py is listed (its language) and covered by no kind: an import of it is no import of the package above
+        cfg = self._py_config()
+        cfg["kinds"][1]["globs"] = ["src/shop/services/*/__init__.py"]
+        cfg["kinds"][2]["globs"] = ["src/shop/services/*/_*.py"]
+        self._write_config(cfg)
+        write(self.code / "src/shop/services/billing/tool.py", "x = 1\n")
+        write(self.code / "src/shop/services/catalog/_db.py", "from shop.services.billing.tool import x\n")
+        self.assertEqual(self._deps(), [])
+        self.assertEqual(self._edges()["services/catalog"], [])
+
+    def test_a_language_whose_imports_all_stay_unresolved_is_a_finding(self) -> None:
+        cfg = self._py_config()
+        cfg["languages"]["python"]["module_roots"] = ["lib"]  # the code is under src: no absolute import finds its file
+        self._write_config(cfg)
+        for name in ("billing/_stripe.py", "catalog/_db.py"):
+            write(self.code / "src/shop/services" / name, "from shop.domain.pricing import total\n")
+        rc, data, err = run_cli(self.config_path, "deps")
+        self.assertEqual(rc, 1, msg=err)
+        self.assertEqual(
+            [(v["rule"], v["file"], v["key"]) for v in data["violations"]],
+            [("nothing-resolved", "language python", "deps|nothing-resolved|language python|no import names a file of the project")],
+        )
+        self.assertIn("6 imports in 8 files of 4 blocks", data["violations"][0]["detail"])
+        self.assertIn("resolver 'module'", data["violations"][0]["detail"])
+
+    def test_a_handful_of_files_or_a_single_block_with_no_own_import_is_no_finding(self) -> None:
+        cfg = self._py_config()
+        cfg["languages"]["python"]["module_roots"] = ["lib"]
+        self._write_config(cfg)
+        for name in ("billing/_stripe.py", "catalog/_db.py"):
+            write(self.code / "src/shop/services" / name, "from shop.domain.pricing import total\n")
+        for rel in list(self.CLEAN_FILES)[:6]:  # four covered files are left, in three blocks
+            (self.code / rel).unlink()
+        self.assertEqual(self._deps(), [])
+        one_block = self._py_config()
+        one_block["languages"]["python"]["module_roots"] = ["lib"]
+        one_block["kinds"] = [{"name": "all", "repo": "code", "language": "python", "globs": ["src/**"], "may_import_kinds": []}]
+        self._write_config(one_block)
+        for rel, text in self.CLEAN_FILES.items():
+            write(self.code / rel, text)
+        self.assertEqual(self._deps(), [])
+
+    def test_the_blocks_report_lists_each_file_with_its_kind_block_and_marks(self) -> None:
+        write(self.code / "tools/run.py", "import shop\n")
+        rc, data, err = run_cli(self.config_path, "blocks")
+        self.assertEqual(rc, 0, msg=err)
+        files = {f["path"]: f for f in data["files"]}
+        self.assertEqual(len(files), len(self.CLEAN_FILES) + 1)
+        common = {"repo": "code", "language": "python"}
+        self.assertEqual(files["src/shop/services/billing/__init__.py"], {
+            "path": "src/shop/services/billing/__init__.py", **common, "kind": "service_api", "block": "services/billing",
+            "api": True, "wires": False})
+        self.assertEqual(files["src/shop/app/wiring.py"], {
+            "path": "src/shop/app/wiring.py", **common, "kind": "app", "block": "app", "api": False, "wires": True})
+        self.assertEqual(files["tools/run.py"], {
+            "path": "tools/run.py", **common, "kind": None, "block": None, "api": False, "wires": False})
+        self.assertEqual(data["uncovered"], 3)  # tools/run.py and the __init__.py of shop and of shop.services
+
+
+class NestedRepoTests(unittest.TestCase):
+    """A clone or a worktree that lies inside a repo is not that repo's code: the run dir of an architecture review holds a
+    clone, and agents keep worktrees under the repo. A submodule is part of the project."""
+
+    def _tree(self, root: Path) -> None:
+        write(root / "code/src/a.txt", "")
+        write(root / "code/.arch-review/run/code/.git/HEAD", "ref: refs/heads/main\n")
+        write(root / "code/.arch-review/run/code/src/a.txt", "")
+        write(root / "code/.arch-review/run/code/odd/b.txt", "")
+        write(root / "code/.claude/worktrees/w/.git", "gitdir: /somewhere/.git/worktrees/w\n")
+        write(root / "code/.claude/worktrees/w/odd/c.txt", "")
+        write(root / "code/vendor/lib/.git", "gitdir: ../../.git/modules/vendor/lib\n")
+        write(root / "code/vendor/lib/d.txt", "")
+
+    def test_a_walk_leaves_out_the_git_dir_a_clone_and_a_worktree_and_keeps_a_submodule(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            self._tree(Path(tmp))
+            code = Path(tmp) / "code"
+            write(code / ".git/HEAD", "ref: refs/heads/main\n")
+            self.assertEqual(sorted(own_dirs(code, os.listdir(code))), [".arch-review", ".claude", "src", "vendor"])
+            self.assertEqual(own_dirs(code / ".arch-review/run", ["code"]), [])
+            self.assertEqual(own_dirs(code / ".claude/worktrees", ["w"]), [])
+            self.assertEqual(own_dirs(code / "vendor", ["lib"]), ["lib"])
+
+    def test_the_check_lists_no_file_of_a_clone_or_worktree_inside_the_repo(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._tree(root)
+            config = {
+                "config_version": 1,
+                "repos": {"code": "code"},
+                "languages": {"text": {"extensions": [".txt"], "resolver": "path"}},
+                "kinds": [{"name": "core", "repo": "code", "language": "text", "globs": ["src/**"]}],
+            }
+            write(root / "arch-check.json", json.dumps(config))
+            rc, data, err = run_cli(root / "arch-check.json", "cover")
+            self.assertEqual((rc, [v["file"] for v in data["violations"]]), (1, ["vendor/lib/d.txt"]), msg=err)
+            _, data, _ = run_cli(root / "arch-check.json", "blocks")
+            self.assertEqual([entry["path"] for entry in data["files"]], ["src/a.txt", "vendor/lib/d.txt"])
+
+
 class ShippedProfileTests(unittest.TestCase):
     """Each shipped language entry, its placeholders filled in, resolves imports and forbids its impure ones in pure kinds."""
 
@@ -2309,6 +2545,18 @@ class ShippedProfileTests(unittest.TestCase):
             "import": "import * as it from '{}';\n",
             "impure": ["node:fs", "fs", "fs/promises", "node:timers/promises", "timers/promises", "http2", "dns", "node:test", "node:crypto", "worker_threads"],
             "pure": ["node:path", "path", "node:url", "node:assert/strict", "node:util", "os-locale"],
+        },
+        "python": {
+            "ext": "py",
+            "alpha": "from features.beta.api.beta import Beta\n\n\nclass Alpha:\n    beta: Beta\n",
+            "beta": "class Beta:\n    pass\n",
+            "core": "from features.alpha.api.alpha import Alpha\n\n\nclass Core:\n    alpha: Alpha\n",
+            "import": "import {}\n",
+            "impure": ["os", "os.path", "sys", "io", "io.TextIOWrapper", "pathlib", "pathlib.Path", "shutil", "tempfile", "subprocess", "socket", "sqlite3",
+                       "urllib.request", "http.client", "asyncio", "threading", "multiprocessing", "concurrent.futures", "queue", "time", "random",
+                       "secrets", "logging", "logging.handlers", "importlib", "importlib.resources"],
+            "pure": ["dataclasses", "typing", "collections.abc", "math", "datetime", "decimal", "enum", "functools", "itertools", "re", "json", "uuid",
+                     "urllib.parse", "posixpath", "http", "http.HTTPStatus", "io.StringIO", "io.BytesIO", "pathlib.PurePosixPath", "timeit_helpers", "oslo", "iox"],
         },
     }
 
@@ -2396,6 +2644,34 @@ class ShippedProfileTests(unittest.TestCase):
                  "store.import(file);", "// import(name)", " * Use import(name)", "import { a } from './a';"],
             ),
         },
+        "python": {
+            "the structure check does not see this dynamic import: import the module by a statement": (
+                "text", "api pure app",
+                ["    module = importlib.import_module(name)", 'plugin = import_module(f"plugins.{name}")', "    plugin = __import__(name)"],
+                ["# module = importlib.import_module(name)", "from importlib import import_module", "    limit = 3  # never import_module(name)",
+                 "def import_module_later(name: str) -> None:", "    reimport_module(name)"],
+            ),
+            "pure code reads the clock or makes a random id: take the value as a parameter": (
+                "text", "pure",
+                ["    stamp = datetime.now()", "    stamp = datetime.datetime.utcnow()", "    today = date.today()", "    key = uuid.uuid4()",
+                 "    key = str(uuid4())"],
+                ["    stamp = clock.now()", "# stamp = datetime.now()", "    key = uuid.uuid5(NAMESPACE, name)", "def today(now: datetime) -> date:",
+                 "    day = update.today()", "    stamp = now  # not datetime.now()"],
+            ),
+            "pure code opens a file, prints or reads input: do it at an end and pass the value in": (
+                "text", "pure",
+                ["    text = open(path).read()", "    with open(path) as file:", "    print(total)", '    name = input("Name: ")'],
+                ["    self.open(path)", "def open(self, path: str) -> None:", "    reopen(path)", "# print(total)", "    blueprint(total)",
+                 "    total = 1  # print(total)", "    printer.print(total)"],
+            ),
+            "a nullable type: make absence a named case of a union": (
+                "lint", "api pure",
+                ["    def find(self, key: Key) -> Item | None: ...", "    item: Optional[Item]", "    item: None | Item", "    last: typing.Optional[Item] = NO_ITEM",
+                 "def first(items: Sequence[Item]) -> Item|None:"],
+                ["    def close(self) -> None: ...", "    if item is None:", "    return None", "# item: Item | None", "    flags = READ | WRITE",
+                 "    item: Item = NO_ITEM  # never Item | None", "    none_or_more = NoneType"],
+            ),
+        },
     }
 
     def _shipped(self, name: str, file: str) -> str:
@@ -2451,6 +2727,95 @@ class ShippedProfileTests(unittest.TestCase):
                     (1, [("direction", f"src/core/core.{case['ext']}")]),
                     msg=err,
                 )
+
+    # The greenfield tree of profiles/python/layout.md: path -> text
+    PYTHON_TREE = {
+        "src/shop/__init__.py": "",
+        "src/shop/app/__init__.py": "",
+        "src/shop/app/config/__init__.py": "",
+        "src/shop/app/config/tunables.py": "from shop.services.clock.api import ClockConfig\n\nCLOCK = ClockConfig(0)\n",
+        "src/shop/app/wiring.py": "from shop.app.config import tunables\nfrom shop.services.clock.impl.clock import create_clock\n\nclock = create_clock(tunables.CLOCK)\n",
+        "src/shop/domain/__init__.py": "",
+        "src/shop/domain/pricing/__init__.py": "from shop.domain.pricing.price import is_due\n\n__all__ = [\"is_due\"]\n",
+        "src/shop/domain/pricing/price.py": "from datetime import datetime\n\n\ndef is_due(due: datetime, now: datetime) -> bool:\n    return now >= due\n",
+        "src/shop/services/__init__.py": "",
+        "src/shop/services/clock/__init__.py": "",
+        "src/shop/services/clock/api/__init__.py": "from .types import Clock, ClockConfig\n\n__all__ = [\"Clock\", \"ClockConfig\"]\n",
+        "src/shop/services/clock/api/types.py": "from typing import Protocol\n\n\nclass ClockConfig:\n    pass\n\n\nclass Clock(Protocol):\n    pass\n",
+        "src/shop/services/clock/impl/__init__.py": "",
+        "src/shop/services/clock/impl/clock.py": "from datetime import datetime\n\nfrom shop.services.clock.api import Clock, ClockConfig\n\n\ndef create_clock(config: ClockConfig) -> Clock:\n    return datetime.now()\n",
+        "tests/conftest.py": "from shop.app import wiring\n",
+        "tests/domain/pricing/test_price.py": "from shop.domain.pricing import is_due\n",
+        "tests/services/clock/api/fake/fake_clock.py": "from shop.services.clock.api import Clock\n",
+        "tests/services/clock/api/clock_contract.py": "from shop.services.clock.api import Clock\n",
+        "tests/services/clock/api/test_fake_clock.py": "from tests.services.clock.api.clock_contract import clock_contract\nfrom tests.services.clock.api.fake.fake_clock import fake_clock\n",
+        "tests/services/clock/impl/test_clock.py": "import time\n\nfrom shop.services.clock.impl.clock import create_clock\nfrom tests.services.clock.api.clock_contract import clock_contract\n",
+    }
+
+    def _python_layout_project(self, root: Path) -> Path:
+        """The shipped config template with the kinds of the Python layout, package `shop`, and the layout's tree under `root`."""
+        layout = self._shipped("python", "layout.md").replace("<package>", "shop")
+        values = {kind["name"]: kind for kind in json.loads(layout.split("```json\n", 1)[1].split("```", 1)[0])}
+        config = json.loads((SCRIPT.parent.parent / "templates" / "arch-check.json").read_text(encoding="utf-8"))
+        kinds = [values["package"]]
+        for kind in config["kinds"]:
+            role, _, part = kind["name"].partition("_")
+            # state_* and effect_* are as service_*, with the dir `state` or `effects`
+            source = json.dumps(values["domain" if role == "domain" else f"service_{part}"])
+            own_dir = {"state": "state", "effect": "effects"}.get(role, "services")
+            kinds.append({**kind, "language": "python", **json.loads(source.replace("services", own_dir)), "name": kind["name"]})
+        kinds.append(values["app"])
+        language = json.loads(self._shipped("python", "language.json"))
+        language["module_roots"] = ["src", ""]
+        exemption = json.loads(layout.split("Test code gets the exemption `", 1)[1].split("`", 1)[0])
+        config_path = root / "arch-check.json"
+        write(config_path, json.dumps({"config_version": 1, "repos": {"code": "."}, "languages": {"python": language}, "kinds": kinds,
+                                       "exemptions": [exemption]}))
+        for rel, text in self.PYTHON_TREE.items():
+            write(root / rel, text)
+        return config_path
+
+    def test_the_python_layout_checks_clean_on_its_own_tree_with_every_edge_seen(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = self._python_layout_project(Path(tmp))
+            for mode in ("deps", "cover", "text", "lint"):
+                with self.subTest(mode=mode):
+                    rc, data, err = run_cli(config_path, mode)
+                    self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+            _, data, _ = run_cli(config_path, "blocks")
+            edges = {block["block"]: block["imports"] for block in data["blocks"]}
+            self.assertEqual(edges, {"app": ["services/clock"], "domain/pricing": [], "package": [], "services/clock": []})
+
+    def test_a_python_package_file_above_the_blocks_may_import_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = self._python_layout_project(Path(tmp))
+            write(Path(tmp) / "src/shop/services/__init__.py", "from shop.services.clock.api import Clock\n")
+            write(Path(tmp) / "src/shop/__init__.py", "from shop.domain.pricing import is_due\n")
+            rc, data, err = run_cli(config_path, "deps")
+            self.assertEqual(
+                (rc, [(v["rule"], v["file"]) for v in data["violations"]]),
+                (1, [("direction", "src/shop/__init__.py"), ("direction", "src/shop/services/__init__.py")]),
+                msg=err,
+            )
+
+    def test_the_python_layout_reports_each_break_of_a_boundary_and_of_purity(self) -> None:
+        breaks = {
+            "src/shop/domain/pricing/late.py": "import os\n\nfrom shop.services.clock.api import Clock\n",
+            "src/shop/services/mail/__init__.py": "",
+            "src/shop/services/mail/api/__init__.py": "from ..impl.mail import create_mail\n",
+            "src/shop/services/mail/impl/mail.py": "from shop.services.clock.impl.clock import create_clock\n",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = self._python_layout_project(Path(tmp))
+            for rel, text in breaks.items():
+                write(Path(tmp) / rel, text)
+            rc, data, err = run_cli(config_path, "deps")
+            self.assertEqual(
+                (rc, sorted((v["rule"], v["file"]) for v in data["violations"])),
+                (1, [("api-boundary", "src/shop/services/mail/impl/mail.py"), ("api-imports-impl", "src/shop/services/mail/api/__init__.py"),
+                     ("direction", "src/shop/domain/pricing/late.py"), ("impure-import", "src/shop/domain/pricing/late.py")]),
+                msg=err,
+            )
 
     def test_each_form_of_a_typescript_import_is_seen_once_and_ordinary_lines_are_not(self) -> None:
         source = "'@/features/alpha/api/alpha'"
@@ -2555,7 +2920,8 @@ class ShippedProfileTests(unittest.TestCase):
     def test_every_shipped_regex_reads_a_long_line_in_linear_time(self) -> None:
         # A line that starts like a match and never ends as one: quadratic or worse backtracking takes over 0.1 s of CPU
         starts = ("", "import", "import a", "export", "import {", "import(", "package", "val a: ", "val a: A?", "typealias", "#include", "#if _H",
-                  "  static", "  Clip*")
+                  "  static", "  Clip*", "from", "from a", "from a import", "from a import (", "from .", "import a as", "    a = datetime", "    a: A |",
+                  "    a: None")
         for name in self.LANGUAGES:
             language = json.loads(self._shipped(name, "language.json"))
             regexes = [*language["import_regexes"], *language["impure_imports"], *(p["pattern"] for p in language["forbidden_patterns"]),

@@ -15,7 +15,8 @@ repo is no git repository, a file under its dir counts. Any other file gets noth
 
 The cards of one call go out as one context string of at most `HOOK_CONTEXT_LIMIT_CHARS` characters
 (`arch_common.py`): in card order, each card that fits together with those before it. A card that
-does not fit waits for the next matching call; a card longer than the limit alone is never sent.
+does not fit waits for the next matching call; of a card or an included file longer than the limit alone only the
+path is sent, for the reader to open.
 
 Per session and agent the injected cards are kept in a state dir, which SessionStart and
 PreCompact clear: one agent's when the payload names it, else all of the session. A failure is
@@ -52,7 +53,9 @@ from arch_common import (
     child_env,
     compile_glob,
     front_matter_list,
+    hook_text,
     match_any_glob,
+    own_dirs,
     parse_frontmatter,
     profile_cards,
 )
@@ -87,6 +90,7 @@ class Card:
     card_id: str  # docs-repo-relative path, the key for the dedup state and the context header
     patterns: list[re.Pattern[str]]
     text: str
+    path: Path  # the card's file
     includes: list[tuple[str, Path]]  # (id, file) of what the card's `include:` names
 
 
@@ -125,7 +129,7 @@ def _walk_files(base: Path) -> list[Path]:
     files: list[Path] = []
     if base.is_dir():
         for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = [d for d in dirnames if d != ".git"]
+            dirnames[:] = own_dirs(dirpath, dirnames)
             files.extend(Path(dirpath, name) for name in filenames)
     return files
 
@@ -140,14 +144,15 @@ def _literal_base(docs_root: Path, glob: str) -> Path:
     return docs_root.joinpath(*parts)
 
 
-def _make_card(card_id: str, text: str, profiles_dir: Path) -> Card | None:
-    """The card, or None when it names no paths: such a card is never injected by path."""
+def _make_card(card_id: str, path: Path, profiles_dir: Path) -> Card | None:
+    """The card of a file, or None when it names no paths: such a card is never injected by path."""
+    text = path.read_text(encoding="utf-8")
     fm = parse_frontmatter(text)
     paths = front_matter_list(fm, "paths")
     if not paths:
         return None
     includes = [(include_id, path) for include_id, path in card_includes(fm, profiles_dir) if path is not None]
-    return Card(card_id, [compile_glob(g) for g in paths], text, includes)
+    return Card(card_id, [compile_glob(g) for g in paths], text, path, includes)
 
 
 def load_cards(setup: Setup, profiles_dir: Path) -> list[Card]:
@@ -160,11 +165,11 @@ def load_cards(setup: Setup, profiles_dir: Path) -> list[Card]:
                 card_ids.add(rel)
     cards: list[Card] = []
     for card_id in sorted(card_ids):
-        card = _make_card(card_id, (setup.docs_root / card_id).read_text(encoding="utf-8"), profiles_dir)
+        card = _make_card(card_id, setup.docs_root / card_id, profiles_dir)
         if card is not None:
             cards.append(card)
     for card_id, path in profile_cards(profiles_dir, setup.profiles, card_ids):
-        card = _make_card(card_id, path.read_text(encoding="utf-8"), profiles_dir)
+        card = _make_card(card_id, path, profiles_dir)
         if card is not None:
             cards.append(card)
     return cards
@@ -407,8 +412,8 @@ def handle_payload(
     for card in matched:
         for include_id, path in card.includes:
             if include_id not in texts:
-                texts[include_id] = path.read_text(encoding="utf-8")
-        texts[card.card_id] = card.text
+                texts[include_id] = hook_text(include_id, path.read_text(encoding="utf-8"), path)
+        texts[card.card_id] = hook_text(card.card_id, card.text, card.path)
     portions = [(item_id, card_portion(item_id, text)) for item_id, text in texts.items()]
     injected_ids = claim_cards(state_dir, session_id, agent_id, portions)
 

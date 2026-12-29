@@ -738,13 +738,33 @@ class CardLoaderTests(unittest.TestCase):
         self.assertLessEqual(len(second["hookSpecificOutput"]["additionalContext"]), LIMIT)
         self.assertIsNone(self._probe("sess-portions"))
 
-    def test_a_card_longer_than_the_limit_is_never_sent_and_the_others_still_go_out(self) -> None:
+    def test_of_a_card_longer_than_the_limit_only_the_path_is_sent_and_the_others_go_out_whole(self) -> None:
         ids = self._sized_cards({"size-1.md": LIMIT + 1, "size-2.md": SMALL})
-        self.assertEqual(_card_ids(self._probe("sess-long")), [ids[1]])
-        self.assertIsNone(self._probe("sess-long"))  # never marked, so no later call sends it either
+        first = self._probe("sess-long")
+        self.assertEqual(_card_ids(first), ids)
+        context = first["hookSpecificOutput"]["additionalContext"]
+        self.assertLessEqual(len(context), LIMIT)
+        self.assertRegex(
+            context,
+            rf"Longer than one hook call carries \({LIMIT + 1} characters, limit {LIMIT}\): "
+            r"read it at /\S*/size-1\.md before you edit a file it covers\.",
+        )
+        self.assertIsNone(self._probe("sess-long"))  # marked as sent: the line comes once
         records = self._log_records()
         self.assertEqual(records[0]["matched"], ids)
-        self.assertEqual(records[0]["injected"], [ids[1]])
+        self.assertEqual(records[0]["injected"], ids)
+
+    def test_of_an_included_file_longer_than_the_limit_only_the_path_is_sent(self) -> None:
+        ts = self.code / "web/src/app/main.ts"
+        _write(ts, "// stub\n")
+        _write(self.tmp / "shared.md", "# Shared\n" + "x" * LIMIT)
+        _write(self.profiles / "ts/cards/typescript.md", '---\npaths:\n  - "**/*.ts"\ninclude: shared.md\n---\n# typescript\n')
+        self._set_profiles("ts")
+        res = self._hook(self._read("sess-long-inc", ts), args=self._profile_args())
+        self.assertEqual(_card_ids(res), ["include:shared.md", "profile:ts/typescript.md"])
+        context = res["hookSpecificOutput"]["additionalContext"]
+        self.assertLessEqual(len(context), LIMIT)
+        self.assertRegex(context, r"read it at /\S*/shared\.md before you edit a file it covers\.")
 
     def test_a_card_that_does_not_fit_is_passed_over_for_a_smaller_later_one(self) -> None:
         middle = HALF + SMALL
