@@ -15,9 +15,10 @@ The header of `<S>/arch-check.py` is the one home of the config keys, their synt
 | `profiles` | The language profiles in force |
 | `gates` | The project's own commands for the gate: compile, lint, tests |
 | `baseline_file` | Where the known list is |
+| `hot_globs`, `critical` | Hot paths and critical files, read only by the architecture review, which needs both: the header of `<S>/arch-review.py` |
 
 - `status --json`: `clean`, `modes` (new and known per mode), `fixed`, `stale`, `watched` and `line` (the text form, which the card loader shows) are the structure's. `lint` is what makes mode `lint` fail: its new findings and its fixed known entries.
-- Outside a session (a git hook, CI, a project tool) the plugin's `bin/` is not on PATH: there the name `arch-check.py` comes from the link that the install script makes (`README.md` § Install of the common repo, which holds this plugin).
+- Outside a session (a git hook, CI, a project tool) the plugin's `bin/` is not on PATH: there the name `arch-check.py` comes from the link that the install script makes (`README.md` § Install of the common repo, which holds this plugin). `arch-review.py` has no such link: only a session's review command calls it.
 - A gate command started from a git hook inherits `GIT_DIR` and `GIT_INDEX_FILE`: a command that runs git in another repo must unset them or set its own.
 
 ## Card loader
@@ -47,7 +48,8 @@ Beside those of `SKILL.md` § 8:
 
 | Path | Holds |
 |---|---|
-| `scripts/` | The check, the card loader, what they share, and their tests (`python3 -m unittest discover -s <S>/tests`) |
+| `scripts/` | The check, the card loader, what they share, the script of the architecture review, and their tests (`python3 -m unittest discover -s <S>/tests`) |
 | `templates/` | Skeletons of the snapshot files (`templates/README.md`) |
 | `profiles/<name>/` | § Languages and profiles |
 | `commands/init.md` of the plugin | The init command `/dp-architecture-snapshot:init`: sets a project up, or checks one that is set up |
+| `commands/review.md`, `agents/reviewer.md` of the plugin | The architecture review `/dp-architecture-snapshot:review` and the agent of its runs, `dp-architecture-snapshot:reviewer`. A project adds what names it in `review.md` beside its check config, optional (`templates/review.md`) |

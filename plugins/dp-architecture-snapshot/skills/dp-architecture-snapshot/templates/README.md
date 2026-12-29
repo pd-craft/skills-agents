@@ -9,6 +9,7 @@ Skeletons that a project's snapshot starts from. What each file holds is `../SKI
 | `map.md` | the map (the project names the file) | init, with what is decided; then the owner, with the planner |
 | `flow.md` | one flow doc per end-to-end path | the owner, with the flow's implementer |
 | `card.md` | one rule card per block or language | init, for a decided contract or trap; then the block's implementer; the owner reviews |
+| `review.md` | the project's part of the architecture review, `review.md` beside the check config; optional | the owner, before the first review |
 | `claude-md-lines.md` | lines of the project's always-loaded agent instructions | init, with the owner's yes |
 | `gate-lines.md` | a git `pre-commit` hook body and a CI step | init, with the owner's yes |
 

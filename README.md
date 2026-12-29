@@ -30,7 +30,7 @@ Plugin (`plugins/`):
 
 | Plugin | Purpose |
 |---|---|
-| `dp-architecture-snapshot` | Rule cards on read and edit, structure check at the commit gate, init command for a project. Skill: `plugins/dp-architecture-snapshot/skills/dp-architecture-snapshot/`. |
+| `dp-architecture-snapshot` | Rule cards on read and edit, structure check at the commit gate, init command for a project, architecture review (`/dp-architecture-snapshot:review`, agent `dp-architecture-snapshot:reviewer`). Skill: `plugins/dp-architecture-snapshot/skills/dp-architecture-snapshot/`. |
 
 ## Install
 
