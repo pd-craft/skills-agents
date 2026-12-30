@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sets this host up for the dp-* skills, the shared slash commands and the architecture check.
+# Sets this host up for the dp-* skills, the shared slash commands and the two architecture scripts of dp-arch.
 # Writes only under the user's home (and CLAUDE_CONFIG_DIR); never deletes or overwrites; a second run changes nothing.
 set -eu
 unset CDPATH  # with it, cd may enter another dir of the same name
@@ -10,11 +10,11 @@ SKILL_PREFIX="dp-"
 COMMANDS_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/commands"
 # paths under commands/ of this repo that every project of the host gets; a dir entry links the whole dir, a file entry links one file
 COMMAND_LINKS="consider dp/md-optimizer.md dp/md-check.md"
-CHECK_SRC_REL="plugins/dp-architecture-snapshot/bin/arch-check.py"
-MARKETPLACE_REL=".claude-plugin/marketplace.json"
+SCRIPTS_REL="skills/dp-arch/scripts"
+SCRIPT_LINKS="arch-check.py arch-review.py"
 BIN_DIR="$HOME/.local/bin"
-CHECK_LINK="$BIN_DIR/arch-check.py"
-OBSOLETE_SKILL_LINK="$SKILLS_DIR/dp-architecture-snapshot"
+# the plugin that dp-arch replaces; what an older install left of it is reported for removal by hand
+OBSOLETE_NAME="dp-architecture-snapshot"
 
 case $HOME in /*) ;; *)
   echo "error: HOME is not an absolute path: '$HOME'" >&2
@@ -40,19 +40,18 @@ while [ -L "$src" ]; do
   esac
 done
 REPO=$(cd -P "$(dirname "$src")" && pwd)
-[ -f "$REPO/$CHECK_SRC_REL" ] || {
-  echo "error: $REPO is not the common repo: it has no $CHECK_SRC_REL" >&2
+[ -d "$REPO/$SCRIPTS_REL" ] || {
+  echo "error: $REPO is not the common repo: it has no $SCRIPTS_REL" >&2
   exit 1
 }
 
-ok=0 linked=0 registered=0 differs=0 skipped=0
+ok=0 linked=0 differs=0 skipped=0
 
 report() {  # report <status> <text>
   printf '%s: %s\n' "$1" "$2"
   case $1 in
     ok) ok=$((ok + 1)) ;;
     linked) linked=$((linked + 1)) ;;
-    registered) registered=$((registered + 1)) ;;
     differs) differs=$((differs + 1)) ;;
     skipped) skipped=$((skipped + 1)) ;;
   esac
@@ -63,7 +62,10 @@ link_item() {
   if [ "$2" -ef "$1" ]; then
     report ok "$3"
   elif [ -L "$2" ]; then
-    report differs "$3: link to $(readlink "$2"), not touched"
+    case $(readlink "$2") in
+      */$OBSOLETE_NAME/*) report differs "$3: obsolete link to $(readlink "$2"); remove it by hand and run this script again" ;;
+      *) report differs "$3: link to $(readlink "$2"), not touched" ;;
+    esac
   elif [ -e "$2" ]; then
     report differs "$3: a real file or dir is in the way, not touched"
   elif ln -s "$1" "$2"; then
@@ -73,15 +75,15 @@ link_item() {
   fi
 }
 
-# registered_dir: prints the dir that this repo's marketplace name is registered from, nothing when it is not;
-# stdin is the output of 'claude plugin marketplace list --json'. Fails when that is not understood.
-registered_dir() {
+# obsolete_plugins: prints "<plugin id> <scope> <project dir, when the scope has one>" for each install of the replaced plugin;
+# stdin is the output of 'claude plugin list --json'. Fails when that is not understood.
+obsolete_plugins() {
   python3 -I -c '
 import json, sys
-with open(sys.argv[1], encoding="utf-8") as f:
-    name = json.load(f)["name"]
-print(next((entry["installLocation"] for entry in json.load(sys.stdin) if entry["name"] == name), ""))
-' "$REPO/$MARKETPLACE_REL" 2>/dev/null
+for entry in json.load(sys.stdin):
+    if entry["id"].split("@")[0] == sys.argv[1]:
+        print(entry["id"], entry["scope"], entry.get("projectPath", ""))
+' "$OBSOLETE_NAME" 2>/dev/null
 }
 
 mkdir -p "$SKILLS_DIR" "$BIN_DIR"
@@ -110,33 +112,31 @@ for entry in $COMMAND_LINKS; do
   fi
 done
 
-link_item "$REPO/$CHECK_SRC_REL" "$CHECK_LINK" "script ${CHECK_LINK##*/}"
+for name in $SCRIPT_LINKS; do
+  link_item "$REPO/$SCRIPTS_REL/$name" "$BIN_DIR/$name" "script $name"
+done
 
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
-  *) echo "warn: $BIN_DIR is not on PATH; the bare name arch-check.py needs it" ;;
+  *) echo "warn: $BIN_DIR is not on PATH; the bare names $SCRIPT_LINKS need it" ;;
 esac
 
-if [ -e "$OBSOLETE_SKILL_LINK" ] || [ -L "$OBSOLETE_SKILL_LINK" ]; then
-  report skipped "$OBSOLETE_SKILL_LINK: obsolete, left from before the plugin; remove it by hand once no project calls the check through it"
+old_skill="$SKILLS_DIR/$OBSOLETE_NAME"
+if [ -e "$old_skill" ] || [ -L "$old_skill" ]; then
+  report skipped "$old_skill: obsolete, replaced by dp-arch; remove it by hand once no project calls the check through it"
 fi
 
 if ! command -v claude >/dev/null 2>&1; then
-  report skipped "marketplace $REPO not registered: claude is not on PATH"
-elif ! listed=$(claude plugin marketplace list --json 2>/dev/null); then
-  report differs "marketplace $REPO not checked: 'claude plugin marketplace list --json' failed"
-elif ! registered_from=$(printf '%s' "$listed" | registered_dir); then
-  report differs "marketplace $REPO not checked: the output of 'claude plugin marketplace list --json' is not understood"
-elif [ "$registered_from" -ef "$REPO" ]; then
-  report ok "marketplace $REPO"
-elif [ -n "$registered_from" ]; then
-  # 'marketplace add' would silently point the name at this repo
-  report differs "marketplace $REPO: its name is registered from $registered_from, not touched; to move it here: claude plugin marketplace add '$REPO'"
-elif claude plugin marketplace add "$REPO" >/dev/null 2>&1; then
-  report registered "marketplace $REPO"
-else
-  report differs "marketplace $REPO: 'claude plugin marketplace add' failed; run it by hand to see why"
+  report skipped "old plugin $OBSOLETE_NAME not looked for: claude is not on PATH"
+elif ! listed=$(claude plugin list --json 2>/dev/null) || ! found=$(printf '%s' "$listed" | obsolete_plugins); then
+  report skipped "old plugin $OBSOLETE_NAME not looked for: 'claude plugin list --json' failed or is not understood"
+elif [ -n "$found" ]; then
+  while read -r id scope project; do
+    report skipped "plugin $id: obsolete, replaced by dp-arch; remove it by hand: claude plugin uninstall $id --scope $scope${project:+ (in $project)}"
+  done <<EOF
+$found
+EOF
 fi
 
-echo "summary: $ok ok, $linked linked, $registered registered, $differs differs, $skipped skipped"
+echo "summary: $ok ok, $linked linked, $differs differs, $skipped skipped"
 [ "$differs" -eq 0 ] || exit 1

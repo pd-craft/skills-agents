@@ -5,7 +5,7 @@ set -eu
 
 unset CDPATH CLAUDE_CONFIG_DIR
 REPO=$(cd -P "$(dirname "$0")/.." && pwd)
-CHECK_SRC="$REPO/plugins/dp-architecture-snapshot/bin/arch-check.py"
+SCRIPTS_SRC="$REPO/skills/dp-arch/scripts"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 HOME=$TMP/home  # the test's own HOME is a temp dir too: no run may reach the real one
@@ -30,29 +30,16 @@ for tool in bash python3 cat dirname basename readlink mkdir ln; do
   ln -s "$(command -v "$tool")" "$TOOLS_DIR/$tool"
 done
 
-# Stub of the claude CLI. Its state dir holds log (the calls), list.json (the registered marketplaces, in the
-# shape that Claude Code 2.1.358 prints) and, when a call has to fail, fail-list or fail-add.
+# Stub of the claude CLI. Its state dir holds log (the calls), list.json (the installed plugins, in the shape that
+# Claude Code 2.1.355 prints) and, when the call has to fail, fail-list.
 STUB_DIR="$TMP/stub"
 mkdir -p "$STUB_DIR"
 cat >"$STUB_DIR/claude" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$CLAUDE_STUB_STATE/log"
-case "$*" in
-  "plugin marketplace list --json")
-    [ ! -e "$CLAUDE_STUB_STATE/fail-list" ] || exit 1
-    cat "$CLAUDE_STUB_STATE/list.json"
-    ;;
-  "plugin marketplace add "*)
-    [ ! -e "$CLAUDE_STUB_STATE/fail-add" ] || exit 1
-    cat >"$CLAUDE_STUB_STATE/list.json" <<LIST
-[
-  {"name": "other", "source": "github", "repo": "owner/other", "installLocation": "/other"},
-  {"name": "dp-skills", "source": "directory", "path": "$4", "installLocation": "$4"}
-]
-LIST
-    ;;
-  *) exit 2 ;;
-esac
+[ "$*" = "plugin list --json" ] || exit 2
+[ ! -e "$CLAUDE_STUB_STATE/fail-list" ] || exit 1
+cat "$CLAUDE_STUB_STATE/list.json"
 STUB
 chmod +x "$STUB_DIR/claude"
 
@@ -86,15 +73,17 @@ only_ok_lines() {  # the last run printed nothing but ok lines and the summary
 
 snapshot() { find "$1" -exec ls -ldi {} + | sort; }  # every entry with inode, time and link target
 
-adds() { grep -c '^plugin marketplace add' "$1.stub/log" || true; }  # adds <home>: number of add calls
+only_listed() {  # only_listed <home> <number of runs>: claude was called once per run, to list the plugins, never to change them
+  [ "$(cat "$1.stub/log")" = "$(for _ in $(seq "$2"); do echo "plugin list --json"; done)" ]
+}
 
-fresh_linked() {  # fresh_linked: the links a fresh home gets: every dp-* skill, the check script, the 3 command links
-  local n=1 dir
+fresh_linked() {  # fresh_linked: the links a fresh home gets: every dp-* skill, the 2 scripts, the 3 command links
+  local n=2 dir
   for dir in "$REPO"/skills/dp-*/; do n=$((n + 1)); done
   echo $((n + 3))
 }
 
-check_links() {  # check_links <home> <label> [<claude config dir>]: every dp-* skill, the command links and the check script
+check_links() {  # check_links <home> <label> [<claude config dir>]: every dp-* skill, the command links and the 2 scripts
   local home=$1 label=$2 config=${3:-$1/.claude} dir name entry
   for dir in "$REPO"/skills/dp-*/; do
     name=$(basename "$dir")
@@ -103,24 +92,27 @@ check_links() {  # check_links <home> <label> [<claude config dir>]: every dp-* 
   for entry in consider dp/md-optimizer.md dp/md-check.md; do
     check "$label command $entry is an absolute link to the repo" [ "$(readlink "$config/commands/$entry")" = "$REPO/commands/$entry" ]
   done
-  check "$label arch-check.py is an absolute link to the plugin's bin" \
-    [ "$(readlink "$home/.local/bin/arch-check.py")" = "$CHECK_SRC" ]
+  for name in arch-check.py arch-review.py; do
+    check "$label $name is an absolute link to the scripts of dp-arch" [ "$(readlink "$home/.local/bin/$name")" = "$SCRIPTS_SRC/$name" ]
+  done
 }
 
-echo "--- (a) first run on a fresh home, marketplace not registered"
+echo "--- (a) first run on a fresh home"
 HOME_A=$(new_home a)
 run_install "$HOME_A" "$(with_stub "$HOME_A")"
 check "(a) first run exits 0" [ "$RC" -eq 0 ]
 check_links "$HOME_A" "(a)"
-check "(a) the summary counts the links as linked" has_line "^summary: 0 ok, $(fresh_linked) linked, 1 registered, 0 differs, 0 skipped\$"
-check "(a) marketplace add called once" [ "$(adds "$HOME_A")" -eq 1 ]
-check "(a) marketplace add called with the repo dir" grep -qxF "plugin marketplace add $REPO" "$HOME_A.stub/log"
+check "(a) the summary counts the links as linked" has_line "^summary: 0 ok, $(fresh_linked) linked, 0 differs, 0 skipped\$"
+check "(a) dp-arch is among the linked skills" has_line '^linked: skill dp-arch -> '
+check "(a) claude is asked for its plugins and for nothing else" only_listed "$HOME_A" 1
 
-echo "--- (b) the linked check script runs"
-check "(b) arch-check.py --help exits 0" \
-  sh -c 'PYTHONDONTWRITEBYTECODE=1 "$1" --help >/dev/null' sh "$HOME_A/.local/bin/arch-check.py"
+echo "--- (b) the linked scripts run"
+for name in arch-check.py arch-review.py; do
+  check "(b) $name --help exits 0" \
+    sh -c 'PYTHONDONTWRITEBYTECODE=1 "$1" --help >/dev/null' sh "$HOME_A/.local/bin/$name"
+done
 
-echo "--- (c) second run, marketplace registered"
+echo "--- (c) second run"
 before=$(snapshot "$HOME_A")
 run_install "$HOME_A" "$(with_stub "$HOME_A")"
 check "(c) second run exits 0" [ "$RC" -eq 0 ]
@@ -129,7 +121,7 @@ for entry in consider dp/md-optimizer.md dp/md-check.md; do
   check "(c) command $entry is ok" has_line "^ok: command $entry\$"
 done
 check "(c) second run changes no file" [ "$before" = "$(snapshot "$HOME_A")" ]
-check "(c) marketplace add not called again" [ "$(adds "$HOME_A")" -eq 1 ]
+check "(c) claude is asked the same again" only_listed "$HOME_A" 2
 
 echo "--- (d) the user's own files and links in the way"
 HOME_D=$(new_home d)
@@ -149,43 +141,53 @@ echo "--- (e) no claude on PATH"
 HOME_E=$(new_home e)
 run_install "$HOME_E" "$HOME_E/.local/bin"
 check "(e) exits 0" [ "$RC" -eq 0 ]
-check "(e) the marketplace line says not registered" has_line '^skipped: marketplace .* not registered'
+check "(e) says that the old plugin was not looked for" has_line '^skipped: old plugin .* not on PATH'
 check_links "$HOME_E" "(e)"
 
-echo "--- (f) obsolete dp-architecture-snapshot link"
+echo "--- (f) what an install of the replaced plugin dp-architecture-snapshot left"
 HOME_F=$(new_home f)
-mkdir -p "$HOME_F/.claude/skills" "$TMP/old-skill"
+mkdir -p "$HOME_F/.claude/skills" "$HOME_F/.local/bin" "$TMP/old-skill"
 ln -s "$TMP/old-skill" "$HOME_F/.claude/skills/dp-architecture-snapshot"
+cat >"$HOME_F.stub/list.json" <<'LIST'
+[
+  {"id": "other@some-marketplace", "version": "1.0.0", "scope": "user", "enabled": true, "installPath": "/other"},
+  {"id": "dp-architecture-snapshot@dp-skills", "version": "02a2f08ee0b4", "scope": "user", "enabled": true, "installPath": "/old"},
+  {"id": "dp-architecture-snapshot@dp-skills", "version": "02a2f08ee0b4", "scope": "project", "enabled": true, "installPath": "/old", "projectPath": "/my project"}
+]
+LIST
 run_install "$HOME_F" "$(with_stub "$HOME_F")"
-check "(f) exits 0: the obsolete link is not a difference" [ "$RC" -eq 0 ]
-check "(f) the obsolete link is reported" has_line '^skipped: .*obsolete'
-check "(f) the obsolete link still points where it did" \
+check "(f) exits 0: what is obsolete is not a difference" [ "$RC" -eq 0 ]
+check "(f) the obsolete skill link is reported" has_line '^skipped: .*/skills/dp-architecture-snapshot: obsolete'
+check "(f) the obsolete skill link still points where it did" \
   [ "$(readlink "$HOME_F/.claude/skills/dp-architecture-snapshot")" = "$TMP/old-skill" ]
+check "(f) the plugin is reported with the command that removes it" \
+  has_line '^skipped: plugin dp-architecture-snapshot@dp-skills: obsolete.*: claude plugin uninstall dp-architecture-snapshot@dp-skills --scope user$'
+check "(f) its install in a project is reported with the project" has_line 'uninstall .* --scope project (in /my project)$'
+check "(f) no other plugin is reported" [ "$(printf '%s\n' "$OUT" | grep -c '^skipped: plugin ')" -eq 2 ]
+check "(f) the plugin is not removed" only_listed "$HOME_F" 1
 
-echo "--- (g) the marketplace name is registered from another dir"
+echo "--- (g) a script link into the old plugin"
 HOME_G=$(new_home g)
-CLAUDE_STUB_STATE="$HOME_G.stub" "$STUB_DIR/claude" plugin marketplace add /elsewhere
+mkdir -p "$HOME_G/.local/bin"
+OLD_CHECK="$TMP/gone/dp-architecture-snapshot/bin/arch-check.py"
+ln -s "$OLD_CHECK" "$HOME_G/.local/bin/arch-check.py"
 run_install "$HOME_G" "$(with_stub "$HOME_G")"
-check "(g) run exits 1" [ "$RC" -eq 1 ]
-check "(g) reported as differs with the other dir" has_line '^differs: marketplace .*/elsewhere'
-check "(g) not registered over it" [ "$(adds "$HOME_G")" -eq 1 ]
+check "(g) run exits 1: the new link is not made" [ "$RC" -eq 1 ]
+check "(g) the link is reported for removal" has_line '^differs: script arch-check.py: obsolete link to .*remove it by hand'
+check "(g) the link still points where it did" [ "$(readlink "$HOME_G/.local/bin/arch-check.py")" = "$OLD_CHECK" ]
+check "(g) the other script is linked" [ "$(readlink "$HOME_G/.local/bin/arch-review.py")" = "$SCRIPTS_SRC/arch-review.py" ]
 
 echo "--- (h) claude fails or answers something else"
 HOME_H=$(new_home h)
-: >"$HOME_H.stub/fail-add"
-run_install "$HOME_H" "$(with_stub "$HOME_H")"
-check "(h) a failed add exits 1" [ "$RC" -eq 1 ]
-check "(h) a failed add is reported" has_line '^differs: marketplace .*add.* failed'
 : >"$HOME_H.stub/fail-list"
 run_install "$HOME_H" "$(with_stub "$HOME_H")"
-check "(h) a failed list exits 1" [ "$RC" -eq 1 ]
-check "(h) a failed list is reported" has_line '^differs: marketplace .*list.* failed'
+check "(h) a failed list exits 0" [ "$RC" -eq 0 ]
+check "(h) a failed list is reported" has_line '^skipped: old plugin .*list.* failed'
 rm "$HOME_H.stub/fail-list"
 printf 'no JSON\n' >"$HOME_H.stub/list.json"
 run_install "$HOME_H" "$(with_stub "$HOME_H")"
-check "(h) an unreadable list exits 1" [ "$RC" -eq 1 ]
-check "(h) an unreadable list is reported" has_line '^differs: marketplace .*list.* not understood'
-check "(h) add was called only after a good list" [ "$(adds "$HOME_H")" -eq 1 ]
+check "(h) an unreadable list exits 0" [ "$RC" -eq 0 ]
+check "(h) an unreadable list is reported" has_line '^skipped: old plugin .*list.* not understood'
 
 echo "--- (i) through a relative symlink, from another dir, with CLAUDE_CONFIG_DIR and CDPATH"
 HOME_I=$(new_home i)

@@ -1,0 +1,17 @@
+# Check: does the snapshot hold
+
+Run `arch-check.py all` in the project root: the structure against the rules of the check config, and the watched docs against the code. The modes, the config keys and the exit codes have one home, `arch-check.py --help`.
+
+| It prints | Means | Do |
+|---|---|---|
+| `OK (…)` | The structure holds and no watched doc is stale | Go on |
+| `[deps:…]`, `[cover:…]`, `[cards:…]`, `[text:…]`, exit 1 | A finding: the code or a card breaks a rule of the config | `gates.md` § Findings |
+| `[deps:nothing-resolved]` | No import of that language names a file of the project: its resolver settings do not fit the code, so no boundary of the language is checked | Correct the config's `languages` entry (`profiles/<language>/layout.md`) |
+| `[baseline:fixed]`, exit 1 | A known finding no longer occurs | `gates.md` § Findings |
+| `(<n> known finding(s), still to fix)` | The known list is not empty; no failure | Name the count to the owner |
+| `[stale] <doc> (since <commit>)` | Watched files of the doc changed since it was compared with the code; no finding, no failure | The refresh step |
+| `[stale:error] <doc>` | Its `checked:` is no commit of the code repo: a new doc that was never stamped | The refresh step |
+| exit 2 | A usage or config error: nothing was checked | The message names the key or the file; correct it and run again |
+
+- Run it again after each correction, until what is left is the owner's to decide.
+- Mode `all` leaves out the code conventions: they are held at a commit (`gates.md`).

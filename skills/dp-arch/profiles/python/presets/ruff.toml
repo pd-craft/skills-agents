@@ -1,0 +1,24 @@
+# The linter rules that the Python card, layout.md and the rule files name; nothing about style.
+# Use: `extend = "<path to this file>"` in the project's ruff.toml or under [tool.ruff] of pyproject.toml,
+# or copy the list into the project's own `extend-select`.
+[lint]
+extend-select = [
+    "PLC0415",  # an import inside a function or class: at module level, where a reader looks for it (card: Boundary and tests)
+    "INP001",   # a dir of modules without `__init__.py`: the structure check finds a package by that file (layout.md)
+    "E702",     # a second statement after `;`: the structure check reads an import up to the semicolon (layout.md)
+    "PLW0603",  # `global`: no module-level state that a function rebinds (card: Functional core and flow)
+    "B006",     # a mutable default argument (card: Data and absence)
+    "RUF012",   # a mutable default of a class attribute (card: Data and absence)
+    "E722",     # a bare `except:` (card: Data and absence)
+    "BLE001",   # `except Exception:` that does not raise again (card: Data and absence)
+    "ANN001",   # a parameter without a type (card: Data and absence)
+    "ANN201",   # a public function without a return type (card: Data and absence)
+    "ANN401",   # `Any` in a signature (card: Data and absence)
+    "PLR2004",  # a number or text with a meaning in a comparison (rules/code.md rule 6)
+]
+
+[lint.per-file-ignores]
+# Test code compares with literals, needs no return types, and its dirs need no `__init__.py`.
+"**/tests/**" = ["PLR2004", "ANN201", "INP001"]
+"**/test_*.py" = ["PLR2004", "ANN201", "INP001"]
+"**/conftest.py" = ["ANN201", "INP001"]
