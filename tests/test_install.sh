@@ -86,6 +86,7 @@ fresh_linked() {  # fresh_linked: the links a fresh home gets: every dp-* skill,
 check_links() {  # check_links <home> <label> [<claude config dir>]: every dp-* skill, the command links and the 2 scripts
   local home=$1 label=$2 config=${3:-$1/.claude} dir name entry
   for dir in "$REPO"/skills/dp-*/; do
+    [ -f "$dir/SKILL.md" ] || continue
     name=$(basename "$dir")
     check "$label skill $name is an absolute link to the repo" [ "$(readlink "$config/skills/$name")" = "${dir%/}" ]
   done
@@ -241,5 +242,25 @@ check "(l) md-check is reported the same way" has_line '^differs: command dp/md-
 check "(l) nothing is created in the other dir" [ -z "$(ls -A "$TMP/other-dp")" ]
 check "(l) the dp link still points where it did" [ "$(readlink "$HOME_L/.claude/commands/dp")" = "$TMP/other-dp" ]
 check "(l) consider is still linked" [ "$(readlink "$HOME_L/.claude/commands/consider")" = "$REPO/commands/consider" ]
+
+echo "--- (m) a dp-* dir without SKILL.md, left behind by a removed skill, is not linked"
+REPO_M="$TMP/repo m"
+mkdir -p "$REPO_M/skills/dp-real" "$REPO_M/skills/dp-gone/scripts/__pycache__" "$REPO_M/skills/dp-arch/scripts" "$REPO_M/commands/consider" "$REPO_M/commands/dp"
+cp "$REPO/install.sh" "$REPO_M/install.sh"
+printf -- '---\nname: dp-real\n---\n' >"$REPO_M/skills/dp-real/SKILL.md"
+printf -- '---\nname: dp-arch\n---\n' >"$REPO_M/skills/dp-arch/SKILL.md"
+: >"$REPO_M/skills/dp-gone/scripts/__pycache__/old.pyc"
+: >"$REPO_M/skills/dp-arch/scripts/arch-check.py"
+: >"$REPO_M/skills/dp-arch/scripts/arch-review.py"
+: >"$REPO_M/commands/dp/md-optimizer.md"
+: >"$REPO_M/commands/dp/md-check.md"
+HOME_M=$(new_home m)
+INSTALL="$REPO_M/install.sh"
+run_install "$HOME_M" "$(with_stub "$HOME_M")"
+INSTALL="$REPO/install.sh"
+check "(m) run exits 0" [ "$RC" -eq 0 ]
+check "(m) the skill with its file is linked" [ "$(readlink "$HOME_M/.claude/skills/dp-real")" = "$REPO_M/skills/dp-real" ]
+check "(m) the dir without SKILL.md is reported as skipped" has_line '^skipped: skill dp-gone: no SKILL.md'
+check "(m) and gets no link" [ ! -L "$HOME_M/.claude/skills/dp-gone" ]
 
 echo "all install checks passed"

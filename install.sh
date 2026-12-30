@@ -91,6 +91,8 @@ mkdir -p "$SKILLS_DIR" "$BIN_DIR"
 for dir in "$REPO/skills/$SKILL_PREFIX"*/; do
   [ -d "$dir" ] || continue
   name=$(basename "$dir")
+  # a dir without its SKILL.md is what a removed skill left behind (a cache dir): no skill to link
+  [ -f "$dir/SKILL.md" ] || { report skipped "skill $name: no SKILL.md in ${dir%/}"; continue; }
   link_item "${dir%/}" "$SKILLS_DIR/$name" "skill $name"
 done
 
