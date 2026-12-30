@@ -18,8 +18,8 @@ Before deciding, read the API files of the blocks in scope (`arch-check.py block
 
 ## What the owner is asked
 In one batch, each question with its options, what each option makes easy or costly later, and the recommended one:
-- **Architecture** that the map and the rules leave open: where the boundary of a block runs; a new block, kind (always asked: `structure.md` § 4) or mechanism; the contract of an API that other blocks will build on; who owns a state, a flow or a saved format; an exception to a rule (`gates.md`); two structures that both pass the rules and differ in what they make easy later.
-- **Domain**: what the product does or means, what happens in a case that the request leaves open, scope.
+- **Architecture** that the map and the rules leave open: where the boundary of a block runs; a new block, kind (always asked: `structure.md` § 4) or mechanism; the contract of an API that other blocks will build on; who owns a state, a flow or a saved format; an exception to a rule (`gates.md`); two structures that both pass the rules and differ in what they make easy later. The map leaves a choice open also where two of its rules point to different places, or none covers the thing.
+- **Domain**: what the product does or means, what happens in a case that the request leaves open, scope. A change of what the product does that the goal did not ask for (an output, an error text, a default; in an edge case too) is left out of the plan, or asked.
 - **Risk**: lost data, a hole in security, a step that cannot be taken back.
 
 How:
