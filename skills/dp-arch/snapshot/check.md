@@ -7,6 +7,7 @@ Run `arch-check.py all` in the project root: the structure against the rules of 
 | `OK (…)` | The structure holds and no watched doc is stale | Go on |
 | `[deps:…]`, `[cover:…]`, `[cards:…]`, `[text:…]`, exit 1 | A finding: the code or a card breaks a rule of the config | `gates.md` § Findings |
 | `[deps:nothing-resolved]` | No import of that language names a file of the project: its resolver settings do not fit the code, so no boundary of the language is checked | Correct the config's `languages` entry (`profiles/<language>/layout.md`) |
+| `[deps:unresolved-import]` | An import by an alias, or by the name of a package of the repo, leads to no file: read as a third-party package, it would pass every rule | Correct the path, or add the alias line to `aliases` in the config, as the message says (`profiles/typescript/layout.md` § Traps). Text that only looks like an import: reword it, else `gates.md` § Findings |
 | `[baseline:fixed]`, exit 1 | A known finding no longer occurs | `gates.md` § Findings |
 | `(<n> known finding(s), still to fix)` | The known list is not empty; no failure | Name the count to the owner |
 | `(<n> kind(s) without a file, no failure: …)` | The kind's globs match no source file of its language, or an earlier kind takes each | A planned place: go on. Else correct the globs or the order of the kinds, or propose to the owner to drop the kind |

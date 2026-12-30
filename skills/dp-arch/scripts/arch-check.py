@@ -91,7 +91,9 @@ Modes `deps`, `cover`, `cards` and `text` check, `stale` reports watched docs wh
 `blocks` reports the blocks found in the code (`--json`: each listed file too, with its kind and block); `all` runs deps, cover, cards, text and stale: the structure. `--json` works
 with every mode but `gate` and `digest`.
 Mode `deps` checks each import (which kinds and blocks it may reach, that another block is reached through its API, bans,
-purity) and that the blocks form no cycle; mode `cover` checks that each source file belongs to a kind and that each block
+purity) and that the blocks form no cycle. With the resolver `path` it also finds an import by alias that leads to no file and
+one by the name of a package of the repo (`name` in a package.json outside the exclude_globs) without an alias
+(`unresolved-import`): both would pass as third-party packages. Mode `cover` checks that each source file belongs to a kind and that each block
 holds the files its kind asks for (`required_globs`). `cover`, `all` and `status` also name the kinds without a file (`--json`:
 `empty_kinds`; `status` prints their number): no source file of the kind's language lies in its globs, or an earlier kind
 takes each. Such a kind may be a planned place, so it is no finding and changes no exit code.
@@ -730,27 +732,31 @@ def _find_cycles(graph: dict[str, set[str]]) -> list[list[str]]:
     return cycles
 
 
-def _resolve_path_import(
-    raw_imp: str,
-    importer_rel: str,
-    lcfg: dict[str, Any],
-    ridx: dict[str, TargetInfo],
-) -> TargetInfo | None:
-    """Return the covered file that a file-path import names, or None when it is external or names none."""
-    if raw_imp in (".", "..") or raw_imp.startswith(("./", "../")):
+def _is_relative(raw_imp: str) -> bool:
+    return raw_imp in (".", "..") or raw_imp.startswith(("./", "../"))
+
+
+def _alias_of(raw_imp: str, lcfg: dict[str, Any]) -> str | None:
+    # Longest prefix wins, so a narrower alias overrides a broader one it sits inside
+    return max((p for p in lcfg.get("aliases", {}) if raw_imp.startswith(p)), key=len, default=None)
+
+
+def _path_base(raw_imp: str, importer_rel: str, lcfg: dict[str, Any]) -> str | None:
+    """The path in the repo that a file-path import names, as written; None when it is external or leaves the repo."""
+    if _is_relative(raw_imp):
         base = posixpath.join(posixpath.dirname(importer_rel), raw_imp)
     else:
-        aliases: dict[str, str] = lcfg.get("aliases", {})
-        # Longest prefix wins, so a narrower alias overrides a broader one it sits inside
-        prefixes = [p for p in aliases if raw_imp.startswith(p)]
-        if not prefixes:
+        prefix = _alias_of(raw_imp, lcfg)
+        if prefix is None:
             return None
-        prefix = max(prefixes, key=len)
         # The rest is relative to the alias dir, also when the prefix was written without its trailing slash
-        base = posixpath.join(aliases[prefix], raw_imp[len(prefix):].lstrip("/"))
+        base = posixpath.join(lcfg["aliases"][prefix], raw_imp[len(prefix):].lstrip("/"))
     base = posixpath.normpath(base)
-    if base == ".." or base.startswith(("../", "/")):
-        return None
+    return None if base == ".." or base.startswith(("../", "/")) else base
+
+
+def _path_candidates(base: str, lcfg: dict[str, Any]) -> list[str]:
+    """The files that may answer an import of `base`, in the order in which they win."""
     exts: list[str] = lcfg.get("extensions", [])
     candidates = [base] + [base + ext for ext in exts]
     for name in lcfg.get("index_names", []):
@@ -758,11 +764,20 @@ def _resolve_path_import(
         candidates += [posixpath.normpath(posixpath.join(base, name)) + ext for ext in exts]
     # Mapped names come last, so a covered file under the written name wins (TypeScript imports './foo.js' for foo.ts)
     stem, written_ext = posixpath.splitext(base)
-    candidates += [stem + src_ext for src_ext in lcfg.get("import_extension_map", {}).get(written_ext, [])]
-    for cand in candidates:
-        if cand in ridx:
-            return ridx[cand]
-    return None
+    return candidates + [stem + src_ext for src_ext in lcfg.get("import_extension_map", {}).get(written_ext, [])]
+
+
+def _resolve_path_import(
+    raw_imp: str,
+    importer_rel: str,
+    lcfg: dict[str, Any],
+    ridx: dict[str, TargetInfo],
+) -> TargetInfo | None:
+    """Return the covered file that a file-path import names, or None when it is external or names none."""
+    base = _path_base(raw_imp, importer_rel, lcfg)
+    if base is None:
+        return None
+    return next((ridx[cand] for cand in _path_candidates(base, lcfg) if cand in ridx), None)
 
 
 def _resolve_module_import(
@@ -913,6 +928,77 @@ def resolve_imports(
     return resolved, block_has_api
 
 
+def _names_unlisted_file(base: str, root: Path, lcfg: dict[str, Any]) -> bool:
+    """True when `base` is a file that the check does not list on purpose: an excluded one (build output may be absent), a
+    declaration file, a script or another file beside the language's extensions; or one of no kind, which mode cover reports."""
+    if any(match_any_glob(cand, [compile_glob(g) for g in lcfg.get("exclude_globs", [])]) for cand in _path_candidates(base, lcfg)):
+        return True
+    exts, ext_map = lcfg.get("extensions", []), lcfg.get("import_extension_map", {})
+    unlisted = {
+        **lcfg,
+        "extensions": [*exts, *(".d" + ext for ext in exts), *ext_map],
+        "import_extension_map": {written: [*found, *(".d" + ext for ext in found)] for written, found in ext_map.items()},
+    }
+    return any((root / cand).is_file() for cand in _path_candidates(base, unlisted))
+
+
+@functools.lru_cache(maxsize=None)
+def _repo_packages(root: Path, exclude_globs: tuple[str, ...]) -> dict[str, str]:
+    """Package name -> its package.json, for each one in the repo outside the exclude globs (node_modules is excluded)."""
+    packages: dict[str, str] = {}
+    for rel in _list_repo_files(root, exclude_globs):
+        if posixpath.basename(rel) == "package.json":
+            try:
+                manifest = json.loads((root / rel).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(manifest, dict) and isinstance(manifest.get("name"), str):
+                packages.setdefault(manifest["name"], rel)
+    return packages
+
+
+def _unresolved_imports(
+    config: dict[str, Any],
+    repos: dict[str, Path],
+    resolved: list[tuple[SourceFile, str, set[TargetInfo]]],
+) -> list[Violation]:
+    """One finding per file and import by alias or by the name of a package of the repo that leads to no file: read as a
+    third-party package, it would pass every rule. A relative import is left to the compiler: one that names no file is
+    text in a string or a comment."""
+    findings: dict[tuple[str, str], Violation] = {}
+    for sf, raw_imp, targets in resolved:
+        lcfg = config["languages"][sf.language]
+        if targets or lcfg.get("resolver") != "path" or _is_relative(raw_imp):
+            continue
+        root = repos[sf.repo]
+        prefix, base = _alias_of(raw_imp, lcfg), _path_base(raw_imp, sf.rel_path, lcfg)
+        if base is not None and _names_unlisted_file(base, root, lcfg):
+            continue
+        # Up to a slash only: the alias '@' or 'ui' also begins the names of foreign packages ('@scope/kit', 'ui-kit')
+        if base is not None and (prefix.endswith("/") or raw_imp[len(prefix):][:1] in ("", "/")):
+            why = (
+                f"names no file, so no rule is checked on it: alias '{prefix}' makes it {base}; "
+                "correct the path, or add an alias line that leads to the file"
+            )
+        else:
+            name = "/".join(raw_imp.split("/")[:2 if raw_imp.startswith("@") else 1])
+            manifest = _repo_packages(root, all_exclude_globs(config)).get(name)
+            if manifest is None:
+                continue
+            why = (
+                f"names a package of this repo ({manifest}) that no alias leads to, so no rule is checked on it: "
+                "add its alias line to the config, or correct the path"
+            )
+        findings[(sf.rel_path, raw_imp)] = Violation(
+            mode="deps",
+            rule="unresolved-import",
+            file=sf.rel_path,
+            detail=f"import '{raw_imp}' {why}",
+            key_detail=f"import '{raw_imp}'",  # an alias line that changes elsewhere keeps the known finding
+        )
+    return list(findings.values())
+
+
 # A language with fewer covered files may well import nothing of its own
 UNRESOLVED_MIN_FILES = 5
 
@@ -953,6 +1039,7 @@ def _unresolved_languages(
 
 def run_deps(
     config: dict[str, Any],
+    repos: dict[str, Path],
     files: list[SourceFile],
     kinds: list[KindSpec],
 ) -> list[Violation]:
@@ -1100,6 +1187,7 @@ def run_deps(
                     )
                 )
 
+    violations.extend(_unresolved_imports(config, repos, resolved))
     violations.extend(_unresolved_languages(config, files, resolved))
 
     # Cycle check across blocks
@@ -1622,7 +1710,7 @@ def run_checks(
         violations.extend(run_cover(files))
         violations.extend(run_required_files(config, repos, kinds, files))
     if "deps" in modes:
-        violations.extend(run_deps(config, files, kinds))
+        violations.extend(run_deps(config, repos, files, kinds))
     if "cards" in modes:
         violations.extend(run_cards(config, repos, profiles_dir))
     for mode in ("text", LINT_MODE):

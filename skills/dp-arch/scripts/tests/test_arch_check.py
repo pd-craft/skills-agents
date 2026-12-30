@@ -371,6 +371,16 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rc, data, err = run_cli(self.config_path, "deps")
         self.assertEqual((rc, data["violations"]), (0, []), msg=err)
 
+    def test_an_import_of_a_generated_class_or_header_is_no_finding(self) -> None:
+        write(self.code / "package.json", '{"name": "org.gen.Build"}')
+        write(
+            self.code / "core/src/commonMain/kotlin/com/example/domain/math/Mode.kt",
+            "package com.example.domain.math\nimport org.gen.Build\nenum class Mode { Fast, Slow }\n",
+        )
+        write(self.code / "native/engine/generated.cpp", '#include "engine/generated.pb.h"\n')
+        rc, data, err = run_cli(self.config_path, "deps")
+        self.assertEqual((rc, data["violations"]), (0, []), msg=err)
+
     def test_forbidden_blocks_and_file_rules_fail(self) -> None:
         cfg = self._base_config()
         screen = next(k for k in cfg["kinds"] if k["name"] == "ui_screen")
@@ -2156,12 +2166,11 @@ class PathResolverFixtureTests(unittest.TestCase):
         # Under the narrower alias '@/shared/store' names beta's store.ts, not src/shared/store
         write(self.code / "src/app/alias.ts", "import { store } from '@/shared/store';\nexport const s = store;\n")
         found = self._deps()
-        self.assertEqual([(v["rule"], v["file"]) for v in found], [("api-boundary", "src/app/alias.ts")])
+        # '@/shared/util' of main.ts now maps to src/features/beta/impl/util, which does not exist
+        self.assertEqual([(v["rule"], v["file"]) for v in found], [("api-boundary", "src/app/alias.ts"), ("unresolved-import", "src/app/main.ts")])
         self.assertIn("'beta'", found[0]["detail"])
         self.assertIn("kind 'feature_impl'", found[0]["detail"])
-        # '@/shared/util' now maps to src/features/beta/impl/util, which does not exist
         self.assertEqual(self._edges()["app"], ["alpha", "beta"])
-
 
     def test_alias_and_its_dir_work_with_and_without_a_trailing_slash(self) -> None:
         write(self.code / "src/app/main.ts", "import { util } from '@/shared/util';\nexport const app = util;\n")
@@ -2233,6 +2242,84 @@ class PathResolverFixtureTests(unittest.TestCase):
                 rc, out, err = run_cli(self.config_path, "deps", as_json=False)
                 self.assertEqual((rc, out), (2, ""))
                 self.assertIn("import_extension_map", err)
+
+    def _unresolved(self, raw: str) -> list[str]:
+        """The details of the unresolved-import findings when a file of the app imports `raw`; it gives no other finding."""
+        write(self.code / "src/app/planted.ts", f"import {{ it }} from '{raw}';\nexport const planted = it;\n")
+        found = self._deps()
+        self.assertEqual({(v["rule"], v["file"]) for v in found} - {("unresolved-import", "src/app/planted.ts")}, set())
+        return [v["detail"] for v in found]
+
+    def test_an_alias_import_that_names_no_file_is_a_finding(self) -> None:
+        self.assertEqual(self._unresolved("@/features/gamma/api"), [
+            "import '@/features/gamma/api' names no file, so no rule is checked on it: alias '@/' makes it src/features/gamma/api; "
+            "correct the path, or add an alias line that leads to the file",
+        ])
+        cfg = self._ts_config()
+        cfg["languages"]["typescript"]["aliases"]["@/features/gamma/"] = "src/features/beta/"
+        self._write_config(cfg)
+        self.assertEqual(self._unresolved("@/features/gamma/api"), [])
+
+    def test_a_package_of_the_repo_without_an_alias_is_a_finding(self) -> None:
+        write(self.code / "packages/graph/package.json", '{"name": "graph"}')
+        write(self.code / "packages/graph/src/index.ts", "export const graph = 1;\n")
+        write(self.code / "packages/kit/package.json", '{"name": "@acme/kit"}')
+        write(self.code / "packages/broken/package.json", "{")
+        write(self.code / "packages/list/package.json", "[]")
+        write(self.code / "node_modules/react/package.json", '{"name": "react"}')
+        for raw, package in (("graph", "graph"), ("graph/src/index.js", "graph"), ("@acme/kit/button", "kit")):
+            with self.subTest(raw=raw):
+                self.assertEqual(self._unresolved(raw), [
+                    f"import '{raw}' names a package of this repo (packages/{package}/package.json) that no alias leads to, "
+                    "so no rule is checked on it: add its alias line to the config, or correct the path",
+                ])
+        for raw in ("react", "react/jsx-runtime", "graphology", "@acme/other", "node:fs"):
+            with self.subTest(raw=raw):
+                self.assertEqual(self._unresolved(raw), [])
+        cfg = self._ts_config()
+        cfg["languages"]["typescript"]["aliases"] |= {"graph": "packages/graph/src", "graph/": "packages/graph/"}
+        cfg["kinds"].append({"name": "graph", "repo": "code", "language": "typescript", "globs": ["packages/graph/**"]})
+        cfg["kinds"][3]["may_import_kinds"].append("graph")
+        self._write_config(cfg)
+        for raw, count in (("graph", 0), ("graph/src/index", 0), ("graph/missing", 1), ("graph-tools", 0)):
+            with self.subTest(raw=raw):
+                self.assertEqual(len(self._unresolved(raw)), count)
+
+    def test_an_alias_import_of_a_file_the_check_does_not_list_is_no_finding(self) -> None:
+        cfg = self._ts_config()
+        cfg["languages"]["typescript"]["exclude_globs"] += ["**/gen/**", "**/*.d.ts"]
+        cfg["languages"]["typescript"]["import_extension_map"] = {".js": [".ts"]}
+        self._write_config(cfg)
+        for rel in ("src/data/rates.json", "src/legacy.js", "src/types/api.d.ts", "src/types/index.d.ts"):
+            write(self.code / rel, "")
+        # src/gen is build output: excluded, and absent in a fresh clone
+        for raw in ("@/data/rates.json", "@/legacy", "@/legacy.js", "@/types/api", "@/types/api.js", "@/types", "@/gen/client"):
+            with self.subTest(raw=raw):
+                self.assertEqual(self._unresolved(raw), [])
+
+    def test_an_alias_counts_as_the_repos_only_up_to_a_slash(self) -> None:
+        for aliases, raw, count in (
+            ({"@": "src"}, "@scope/kit", 0),
+            ({"@": "src"}, "@/kit", 1),
+            ({"": "src/"}, "react", 0),
+            ({"ui": "src/ui"}, "ui-kit", 0),
+            ({"ui": "src/ui"}, "ui", 1),
+            ({"@out/": "../other/"}, "@out/kit", 0),
+        ):
+            with self.subTest(aliases=aliases, raw=raw):
+                cfg = self._ts_config()
+                cfg["languages"]["typescript"]["aliases"] = {"@/shared/": "src/shared/", **aliases}
+                self._write_config(cfg)
+                self.assertEqual(len(self._unresolved(raw)), count)
+
+    def test_a_repeated_unresolved_import_is_one_finding_and_can_be_known(self) -> None:
+        cfg = self._ts_config()
+        cfg["baseline_file"] = "known.json"
+        self._write_config(cfg)
+        write(self.root / "known.json", '["deps|unresolved-import|src/app/planted.ts|import \'@/gone\'"]')
+        write(self.code / "src/app/planted.ts", "import { a } from '@/gone';\nexport { b } from '@/gone';\n")
+        rc, data, err = run_cli(self.config_path, "all")
+        self.assertEqual((rc, data["violations"], data["suppressed"]), (0, [], 1), msg=err)
 
 
 class ModuleResolverFixtureTests(unittest.TestCase):
@@ -2359,6 +2446,11 @@ class ModuleResolverFixtureTests(unittest.TestCase):
         write(self.code / "src/shop/domain/pricing.py", "from ..... import nothing\nimport requests, json as j\nfrom . import pricing\n")
         self.assertEqual(self._deps(), [])
         self.assertEqual(self._edges()["domain"], [])
+
+    def test_an_import_that_no_module_answers_is_no_finding_also_beside_a_package_json_of_its_name(self) -> None:
+        write(self.code / "package.json", '{"name": "shop"}')
+        write(self.code / "src/shop/domain/pricing.py", "import shop.generated.client\nfrom shop.missing import x\nfrom .gone import y\n")
+        self.assertEqual(self._deps(), [])
 
     def test_the_first_module_root_that_holds_the_module_wins(self) -> None:
         cfg = self._py_config()

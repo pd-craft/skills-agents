@@ -98,7 +98,9 @@ const player: Player = createPlayer(tunables.player, clock);                    
 | It misses or misreads | Do |
 |---|---|
 | An `import` or `export` split over several lines is found by its closing line, `} from '…'`; one with a comment before that bracket on the line is not seen | One name per line, `} from '…'` alone on the last, as formatters write it |
-| An alias, a `package.json` `imports` entry or a workspace package that is not in `aliases` counts as external and is not checked | Add each to `aliases` in the same change as to `tsconfig.json` or `package.json`. A workspace package gets `"<package>"`, the dir of its entry `index.ts`, and `"<package>/"`, the dir of its subpaths |
+| An alias of `tsconfig.json` or an `imports` entry of `package.json` that is not in `aliases` counts as external and is not checked | Add each to `aliases` in the same change |
+| A workspace package (a `package.json` of the repo with that `name`) without an alias, and an alias import that leads to no file, are the finding `unresolved-import` | A workspace package gets `"<package>"`, the dir of its entry `index.ts`, and `"<package>/"`, the dir of its subpaths; a subpath that its `exports` map leads elsewhere gets a line of its own |
+| An import of a file that `exclude_globs` names, such as a package's `dist/`, is not checked | Point its alias at the source |
 | `import type` counts like any import, so types alone can close a cycle | Move the shared type to `domain/` |
 | A barrel file above the blocks (`services/index.ts`) hides which block is used | None above a block's entry file but the `src/index.ts` of a library: such a file belongs to no kind, and mode `cover` reports it |
 | `import(name)`, `` import(`…`) `` and `import('…' + name)` are not seen | Dynamic import only in the wiring, with a quoted path. Text gate: an `import(` whose first argument is not one quoted path |
