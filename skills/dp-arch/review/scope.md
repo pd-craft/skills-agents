@@ -11,7 +11,9 @@ Run in the docs repo's root:
 |---|---|
 | An overview: how the blocks fit together, read from every API, the wiring and the build files, at the commit checked out in the code repo | `arch-review.py scope <D> overview` |
 | The whole tree (`full`), at the same commit | `arch-review.py scope <D>` |
-| A branch, a range, commits, a plan | `arch-review.py scope <D> <base>..<head>`. A branch: `<main branch>..<branch>`. Commits or a plan: the range they span; a plan's commits by `git -C <code repo> log --oneline --grep '(<plan slug> '` (the ending of `plan/form.md` rule 5) |
+| A branch, a range, commits, a plan | `arch-review.py scope <D> <base>..<head>`. A branch: `<main branch>..<branch>`. Commits: the range they span. A plan: below |
+
+The range of a plan comes from the project's part when that says how. Else, where the project's plan form records in the plan file the commit that the work starts from, it is `<that commit>..HEAD`; else what the commits span that `git -C <code repo> log --oneline --grep '(<plan slug> '` prints (the ending of `plan/form.md` rule 5). The line `Base:` of `plan/template.md` is no such record: it moves when the plan is compared with the code again.
 
 It clones the commit under review (a range: its head) into `<D>/code`, where every run reads; uncommitted changes are not reviewed. It writes `<D>/scope.md`, `<D>/arch-check.json` (the config with `code/` as its code repo), one file list per slice and, with a range, a `slice-<NN>.patch` per slice, and prints the slices.
 

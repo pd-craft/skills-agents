@@ -33,6 +33,7 @@ They weigh as the shared ones. "Whole repo": slice 00 runs the row on the whole 
 ## Tools
 - Language server skills, before the first `LSP` call: <language: skill or file>
 - Main branch, when it is not `main`: <name, or delete the line>
+- Range of a plan, when its commit subjects do not end as `plan/form.md` rule 5 says: <where its base and head come from, or delete the line>
 - Run dir and report path: <the command that prints them, or the dir>
 - Measurement reports: `<dir>`
 - Peak context of the runs: `<command, or delete the line>`
