@@ -16,7 +16,8 @@ the rows it takes: `local.md`. Not for web search, the Opus row or reviews.
 - **Clean session:** no CLAUDE.md or project settings. Put the project's rules that matter into the brief, or pass
   `--append-system-prompt-file <file>` after it.
 - **Run:** `cd` into the repo, then `local.sh --model 27b --profile code --out <file> "<brief>"`. The `code` profile
-  allows edits, pytest, vitest, tsc, `npm test`, `npm run` and read-only git.
+  allows edits, pytest, vitest, tsc, eslint, `npm test`, `npm run`, read-only git and the shell tools `ls`, `head`, `tail`,
+  `grep` and `wc`.
 - **Code-writer roles:** `local.sh --model 27b --agent <name> --out <file> "<brief>"` runs the repo's
   `.claude/agents/<name>.md` with its rules and tools: the `code` profile plus LSP and `npx tsx`. Like the retired
   `local-agent.sh`, it loads the project's settings, hooks and CLAUDE.md, and tells the worker not to call `local.sh`

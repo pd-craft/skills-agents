@@ -3,7 +3,8 @@
 # usage: local.sh --model ornith|27b|inkling [--profile read|data|code] [--agent NAME] [--out FILE] "brief" [extra claude args]
 #   read  Read, Grep, Glob, Write (default): documents, logs, classification, summaries.
 #   data  read + jq and python3: anything that counts or computes over JSON. python3 can run any code.
-#   code  read + Edit, pytest, vitest, tsc, npm test/run, git diff/status: coding tasks. Run it inside the target repo.
+#   code  read + Edit, pytest, vitest, tsc, eslint, npm test/run, git diff/status, ls, head, tail, grep, wc: coding
+#         tasks. Run it inside the target repo.
 # --agent NAME runs the session as the repo's .claude/agents/NAME.md (a code-writer role): the code profile plus LSP
 #   and npx tsx, with the project's settings, hooks and CLAUDE.md loaded, as local-agent.sh did. Run it inside the repo.
 # --model is a guard: the run refuses when the port serves another model (Ornith and the 27b both report the 27b's
@@ -70,7 +71,7 @@ case "$PROFILE" in
   read) tools="Read,Grep,Glob,Write"; allowed="$tools";;
   data) tools="Read,Grep,Glob,Write,Bash"; allowed="Read,Grep,Glob,Write,Bash(jq:*),Bash(python3:*)";;
   code) tools="Read,Grep,Glob,Write,Edit,Bash"
-    allowed="Read,Grep,Glob,Write,Edit,Bash(python3 -m pytest:*),Bash(pytest:*),Bash(npx vitest:*),Bash(npx tsc:*),Bash(npm test:*),Bash(npm run:*),Bash(git diff:*),Bash(git status:*),Bash(ls:*)";;
+    allowed="Read,Grep,Glob,Write,Edit,Bash(python3 -m pytest:*),Bash(pytest:*),Bash(npx vitest:*),Bash(npx tsc:*),Bash(npx eslint:*),Bash(npm test:*),Bash(npm run:*),Bash(git diff:*),Bash(git status:*),Bash(ls:*),Bash(head:*),Bash(tail:*),Bash(grep:*),Bash(wc:*)";;
   *) echo "unknown profile: $PROFILE (read|data|code)" >&2; exit 2;;
 esac
 
