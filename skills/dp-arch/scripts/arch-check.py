@@ -108,6 +108,14 @@ rules/<x>-<name>.md of every set in `rule_sets`, where there is one. A source fi
 working directory and need not exist yet. Nothing to read: no output (`--json`: an empty list `files`). A path is printed
 relative to the working directory when it lies under it, a file of this skill's dir as claude-artifacts/dp-arch/<path in the
 dir> when that link under the working directory leads to this dir, any other absolute.
+Mode `refs <file>...` (not in `all`) prints what a move, a rename or a removal of each file touches: its kind, its block and
+whether it is part of the block's API (for a path that does not exist yet: what it would be); the files that import it, by
+block, resolved as in `deps`, one of no kind too (`type only`: with the resolver `path`, each of its imports opens with
+`import type` or `export type`); the watched docs whose `watch:` matches it; the exemptions, the `file_rules` and the known
+findings that match or name it; and each line of a file that git tracks that holds its path in the repo, with or without
+extension, beside these imports. The text shows the first 40 such lines, `--json` all. With the resolver `package` an import
+names no file: listed is each file that imports a name which the file's text holds. Not seen: an import in a file that the
+check does not list (exclude_globs), and the bare file name, a relative path or a dotted module name in a text.
 Mode `digest` (not in `all`) prints the config's kinds as a Markdown table: name with its marks (`pure`; `API`: is_api;
 `wires`: can_wire_impl), dirs, what each may import across blocks; under it the `forbidden_blocks` and `file_rules` of the
 kinds, the `rule_sets`, the globs of the exemptions that may wire implementations and the watched docs named without a
@@ -127,13 +135,13 @@ config order, with no shell, in the dir of its `cwd` repo, stdin closed, and sto
 doc is reported and never fails it.
 
 Exit codes:
-  0  clean; always for a report (`stale`, `blocks`, `status`, `cards-for`, `digest`) that ran; `baseline` when it left nothing out; `stamp` when it stamped every doc;
+  0  clean; always for a report (`stale`, `blocks`, `status`, `cards-for`, `refs`, `digest`) that ran; `baseline` when it left nothing out; `stamp` when it stamped every doc;
      `gate` when every gate passed
   1  violations found (`deps`, `cover`, `cards`, `text`, `lint`, `baseline:fixed`); `baseline` when it left findings out; `gate` when
      the structure check or mode lint failed (no command ran)
   2  usage, config, or unsupported config_version error (a kind without its name, language or repo, or with an unknown language, a forbidden pattern without pattern or message, with a bad `in` or `lint`
      or a regex that does not compile, a bad impure_imports, import_extension_map or required_globs, a rule set without a file too); `baseline` without baseline_file; `stamp` with no doc,
-     an invalid doc or a failing git call; `cards-for` with no source file or one that no repo of the config holds; a file that
+     an invalid doc or a failing git call; `cards-for` or `refs` with no file or one that no repo of the config holds; a file that
      cannot be written; `gate` with a bad `gates` entry; `gate` or `digest` with --json
   127 `gate` when a gate command cannot be started; otherwise `gate` exits with the failed gate's own code (1 when it is outside 1 to 255)
 """
@@ -151,10 +159,10 @@ import subprocess
 import sys
 import tempfile
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, NoReturn, TypeVar
 
 # Isolated mode (-I) and a load by file path do not put this dir on sys.path; resolve() makes
 # a symlinked start import arch_common from the real dir.
@@ -182,6 +190,11 @@ LINT_MODE = "lint"
 
 # A failed gate shows the end of its output: the error is there, the rest would bury the gate line
 GATE_TAIL_LINES = 40
+
+# Mode refs shows this many of the lines that name a file: a path that every log repeats would bury the rest
+REFS_NAMED_LINES = 40
+
+Target = TypeVar("Target")
 
 
 # ---------------------------------------------------------------------------
@@ -464,6 +477,36 @@ def dir_globs(exclude_globs: Iterable[str]) -> list[re.Pattern[str]]:
     return [compile_glob(g[:-len("/**")]) for g in exclude_globs if g.endswith("/**")]
 
 
+def _language_of(rel: str, names: Iterable[str], languages: dict[str, Any]) -> str | None:
+    """The language of `names` that lists the path; None when none has its extension or the first that has excludes it."""
+    for lname in sorted(names):
+        if Path(rel).suffix in languages[lname]["extensions"]:
+            return None if match_any_glob(rel, languages[lname]["excludes"]) else lname
+    return None
+
+
+def _place_of(rel: str, repo: str, language: str | None, kinds: list[KindSpec]) -> tuple[KindSpec | None, str | None]:
+    """The first kind whose globs match the path, and its block there; none for a path of no kind."""
+    for k in kinds:
+        if k.repo == repo and k.language == language and match_any_glob(rel, k.globs):
+            m = k.block_regex.search(rel) if k.block_regex is not None else None
+            if m is None:
+                return k, k.name
+            return k, m.groupdict().get("block") or (m.group(1) if m.lastindex else k.name)
+    return None, None
+
+
+def _language_globs(config: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """What _language_of reads of each language."""
+    return {
+        lname: {
+            "extensions": set(lcfg.get("extensions", [])),
+            "excludes": [compile_glob(g) for g in lcfg.get("exclude_globs", [])],
+        }
+        for lname, lcfg in config.get("languages", {}).items()
+    }
+
+
 def discover_files(
     config: dict[str, Any],
     repos: dict[str, Path],
@@ -483,11 +526,9 @@ def discover_files(
     ]
 
     # Precompile language settings
-    lang_meta: dict[str, dict[str, Any]] = {}
+    lang_meta = _language_globs(config)
     for lname, lcfg in languages.items():
-        lang_meta[lname] = {
-            "extensions": set(lcfg.get("extensions", [])),
-            "excludes": [compile_glob(g) for g in lcfg.get("exclude_globs", [])],
+        lang_meta[lname] |= {
             "exclude_dirs": dir_globs(lcfg.get("exclude_globs", [])),
             "pkg_re": re.compile(lcfg["package_regex"], re.M) if lcfg.get("package_regex") else None,
             "imp_res": [re.compile(r, re.M) for r in lcfg.get("import_regexes", [])],
@@ -511,34 +552,10 @@ def discover_files(
             for fname in sorted(filenames):
                 abs_p = Path(dirpath) / fname
                 rel = prefix + fname
-                ext = abs_p.suffix
-                matched_lang: str | None = None
-                for lname in sorted(active_langs):
-                    lm = lang_meta[lname]
-                    if ext in lm["extensions"]:
-                        if match_any_glob(rel, lm["excludes"]):
-                            matched_lang = None
-                            break
-                        matched_lang = lname
-                        break
+                matched_lang = _language_of(rel, active_langs, lang_meta)
                 if matched_lang is None:
                     continue
-
-                # Match first kind for this (repo, language)
-                matched_kind: KindSpec | None = None
-                block: str | None = None
-                for k in kinds:
-                    if k.repo == repo_alias and k.language == matched_lang and match_any_glob(rel, k.globs):
-                        matched_kind = k
-                        if k.block_regex is not None:
-                            m = k.block_regex.search(rel)
-                            if m:
-                                block = m.groupdict().get("block") or (m.group(1) if m.lastindex else k.name)
-                            else:
-                                block = k.name
-                        else:
-                            block = k.name
-                        break
+                matched_kind, block = _place_of(rel, repo_alias, matched_lang, kinds)
 
                 text = abs_p.read_text(encoding="utf-8", errors="replace")
                 lm = lang_meta[matched_lang]
@@ -817,8 +834,8 @@ def _resolve_path_import(
     raw_imp: str,
     importer_rel: str,
     lcfg: dict[str, Any],
-    ridx: dict[str, TargetInfo],
-) -> TargetInfo | None:
+    ridx: Mapping[str, Target],
+) -> Target | None:
     """Return the covered file that a file-path import names, or None when it is external or names none."""
     base = _path_base(raw_imp, importer_rel, lcfg)
     if base is None:
@@ -830,8 +847,8 @@ def _resolve_module_import(
     raw_imp: str,
     importer_rel: str,
     lcfg: dict[str, Any],
-    fidx: dict[str, TargetInfo | None],
-) -> TargetInfo | None:
+    fidx: Mapping[str, Target | None],
+) -> Target | None:
     """Return the covered file that a dotted module import names, or None when it is external or names a file of no kind.
 
     `fidx` holds every file of the repo that the check lists, a file of no kind as None: the longest prefix of the
@@ -859,6 +876,45 @@ def _resolve_module_import(
                 if cand in fidx:
                     return fidx[cand]
     return None
+
+
+def _resolve_import(
+    raw_imp: str,
+    sf: SourceFile,
+    lcfg: dict[str, Any],
+    packages: Mapping[str, set[Target]],
+    covered: Mapping[str, Target],
+    listed: Mapping[str, Target | None],
+) -> set[Target]:
+    """What one import names, by its language's resolver, in the indexes of the importing file's repo: `packages` by package
+    name, `covered` and `listed` by path (`listed`: a file of no kind too). Empty when the import is external."""
+    resolver = lcfg.get("resolver", "package")
+    if resolver == "package":
+        root_pkg = lcfg.get("root_package", "")
+        if not root_pkg or raw_imp == root_pkg or raw_imp.startswith(root_pkg + "."):
+            # Strip trailing .* if wildcard import
+            cleaned = raw_imp[:-2] if raw_imp.endswith(".*") else raw_imp
+            parts = cleaned.split(".")
+            # Walk longest prefix matching a known package (handles nested static imports and root-package files)
+            for cut in range(len(parts), 0, -1):
+                cand = ".".join(parts[:cut])
+                if cand in packages:
+                    return set(packages[cand])
+        return set()
+    if resolver == "include":
+        if raw_imp.startswith('"') and raw_imp.endswith('"'):
+            inc_rel = raw_imp[1:-1]
+            # Relative to current file dir, then to configured include_roots
+            for base in (Path(sf.rel_path).parent, *map(Path, lcfg.get("include_roots", []))):
+                norm = os.path.normpath((base / inc_rel).as_posix()).replace("\\", "/")
+                if norm in covered:
+                    return {covered[norm]}
+        return set()
+    if resolver == "path":
+        hit = _resolve_path_import(raw_imp, sf.rel_path, lcfg, covered)
+    else:
+        hit = _resolve_module_import(raw_imp, sf.rel_path, lcfg, listed)
+    return set() if hit is None else {hit}
 
 
 def resolve_imports(
@@ -932,44 +988,9 @@ def resolve_imports(
         if resolver not in ("package", "include", "path", "module"):
             config_error(f"language {sf.language!r}: unknown resolver {resolver!r}")
         for raw_imp in sf.raw_imports:
-            targets: set[TargetInfo] = set()
-            if resolver == "package":
-                root_pkg = lcfg.get("root_package", "")
-                if not root_pkg or raw_imp == root_pkg or raw_imp.startswith(root_pkg + "."):
-                    pidx = pkg_index.get((sf.repo, sf.language), {})
-                    # Strip trailing .* if wildcard import
-                    cleaned = raw_imp[:-2] if raw_imp.endswith(".*") else raw_imp
-                    parts = cleaned.split(".")
-                    # Walk longest prefix matching a known package (handles nested static imports and root-package files)
-                    for cut in range(len(parts), 0, -1):
-                        cand = ".".join(parts[:cut])
-                        if cand in pidx:
-                            targets = set(pidx[cand])
-                            break
-            elif resolver == "include":
-                if raw_imp.startswith('"') and raw_imp.endswith('"'):
-                    inc_rel = raw_imp[1:-1]
-                    ridx = path_index.get(sf.repo, {})
-                    candidates: list[str] = []
-                    # Relative to current file dir
-                    parent_rel = Path(sf.rel_path).parent
-                    candidates.append((parent_rel / inc_rel).as_posix())
-                    # Relative to configured include_roots
-                    for inc_root in lcfg.get("include_roots", []):
-                        candidates.append((Path(inc_root) / inc_rel).as_posix())
-                    for cand in candidates:
-                        norm = os.path.normpath(cand).replace("\\", "/")
-                        if norm in ridx:
-                            targets = {ridx[norm]}
-                            break
-            elif resolver == "path":
-                hit = _resolve_path_import(raw_imp, sf.rel_path, lcfg, path_index.get(sf.repo, {}))
-                if hit is not None:
-                    targets = {hit}
-            elif resolver == "module":
-                hit = _resolve_module_import(raw_imp, sf.rel_path, lcfg, file_index.get(sf.repo, {}))
-                if hit is not None:
-                    targets = {hit}
+            targets = _resolve_import(
+                raw_imp, sf, lcfg, pkg_index.get((sf.repo, sf.language), {}), path_index.get(sf.repo, {}), file_index.get(sf.repo, {})
+            )
             resolved.append((sf, raw_imp, targets))
     return resolved, block_has_api
 
@@ -1499,10 +1520,10 @@ def _with_rule_sets(path: Path, rule_sets: list[str], rules_dir: Path) -> list[P
 # Mode: cards-for (report only; not part of `all`)
 # ---------------------------------------------------------------------------
 
-def _paths_in_repos(source: str, repos: dict[str, Path]) -> list[str]:
-    """The source file's path in each repo that holds it (one repo may lie inside another); exits 2 when none does."""
+def _paths_in_repos(source: str, repos: dict[str, Path]) -> dict[str, str]:
+    """The source file's path in each repo that holds it, by alias (one repo may lie inside another); exits 2 when none does."""
     path = Path(source).resolve()
-    found = [path.relative_to(root).as_posix() for root in repos.values() if path.is_relative_to(root)]
+    found = {alias: path.relative_to(root).as_posix() for alias, root in repos.items() if path.is_relative_to(root)}
     if not found:
         config_error(f"{source}: in no repo of the config ({', '.join(str(root) for root in repos.values())})")
     return found
@@ -1523,7 +1544,7 @@ def run_cards_for(
 ) -> list[str]:
     """The files to read before an edit of the source files: each matching card, then what it includes; each once."""
     rules_dir = profiles_dir.parent / "rules"
-    rels = [rel for source in sources for rel in _paths_in_repos(source, repos)]
+    rels = [rel for source in sources for rel in _paths_in_repos(source, repos).values()]
     own_cards = project_cards(config, repos)
     cards = [repos[config["cards"]["repo"]] / rel for rel in own_cards]
     cards += [path for _, path in profile_cards(profiles_dir, config.get("profiles", []), own_cards)]
@@ -1670,6 +1691,211 @@ def run_stale(config: dict[str, Any], repos: dict[str, Path]) -> list[dict[str, 
                 "changed": matched,
             })
     return reports
+
+
+# ---------------------------------------------------------------------------
+# Mode: refs (report only; not part of `all`)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class RefTarget:
+    root: Path
+    rel: str
+    language: str | None
+    kind: KindSpec | None
+    block: str | None
+    mention: re.Pattern[str]
+
+
+def _mention_pattern(rel: str, lcfg: dict[str, Any]) -> re.Pattern[str]:
+    """The path in a text, with or without its extension or a written one of import_extension_map; no part of a longer path
+    below it or of a longer name. A path without a dir is a plain word: it needs its extension, and no dir before it."""
+    stem, ext = posixpath.splitext(rel)
+    exts = [ext, *(written for written, found in lcfg.get("import_extension_map", {}).items() if ext in found)]
+    lead, optional = (r"(?<![\w.-])", "?") if "/" in rel else (r"(?<![\w./-])(?:\./)?", "")
+    return re.compile(f"{lead}{re.escape(stem)}(?:{'|'.join(map(re.escape, exts))}){optional}(?![\\w/-]|\\.\\w)")
+
+
+def _ref_target(config: dict[str, Any], repos: dict[str, Path], kinds: list[KindSpec], source: str) -> RefTarget:
+    languages = _language_globs(config)
+    places: list[RefTarget] = []
+    for alias, rel in _paths_in_repos(source, repos).items():
+        language = _language_of(rel, {k.language for k in kinds if k.repo == alias}, languages)
+        kind, block = _place_of(rel, alias, language, kinds)
+        mention = _mention_pattern(rel, config["languages"][language] if language else {})
+        places.append(RefTarget(repos[alias], rel, language, kind, block, mention))
+    # Several aliases may hold the path: the one whose kinds know it
+    return max(places, key=lambda place: (place.kind is not None, place.language is not None))
+
+
+_STATEMENT = re.compile(r"^[ \t]*(?:import|export)\b(\s+type\b(?!\s*(?:,|from\b)))?", re.M)
+
+
+def _import_statements(sf: SourceFile, lcfg: dict[str, Any], raws: set[str]) -> tuple[set[int], bool]:
+    """The lines of the statements that make these raw imports, and whether each of them imports types only."""
+    text = sf.abs_path.read_text(encoding="utf-8", errors="replace")
+    lines: set[int] = set()
+    type_only = lcfg.get("resolver") == "path"
+    for regex in lcfg.get("import_regexes", []):
+        for match in re.finditer(regex, text, re.M):
+            if raws.isdisjoint(raw_imports_of(match)):
+                continue
+            lines.update(range(text.count("\n", 0, match.start()) + 1, text.count("\n", 0, match.end()) + 2))
+            # A match may be the last line of its statement (`} from './a'`): the type mark stands where that opens
+            openings = list(_STATEMENT.finditer(text, 0, match.end())) if re.search(r"\bfrom\b", match.group()) else []
+            type_only = type_only and bool(openings) and openings[-1].group(1) is not None
+    return lines, type_only
+
+
+def _imports_name_of(raws: set[str], package: str, target: Path) -> set[str]:
+    """Of the raw imports from a package, those that this file of it may answer: all of it, or a name the file's text holds."""
+    text = target.read_text(encoding="utf-8", errors="replace")
+    names = {raw: raw[len(package) + 1:].split(".")[0] for raw in raws}
+    return {raw for raw, name in names.items() if name in ("", "*") or re.search(rf"\b{re.escape(name)}\b", text)}
+
+
+def _tracked_files(root: Path) -> list[Path] | None:
+    """The files of the repo that git tracks; None when it lists none for the dir."""
+    try:
+        proc = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, env=child_env())
+    except OSError:
+        return None
+    if proc.returncode != 0:
+        return None
+    return [root / os.fsdecode(rel) for rel in proc.stdout.split(b"\0") if rel]
+
+
+def _mentions(target: RefTarget, tracked: Iterable[Path], counted: dict[Path, set[int]]) -> list[str]:
+    """`file:line` of each line that names the target, without the lines of its counted imports."""
+    needle = posixpath.splitext(target.rel)[0].encode("utf-8")
+    found: list[str] = []
+    for path in tracked:
+        try:
+            # Bytes first: a NUL byte or invalid UTF-8 hides no file, and most files need no decoding
+            if path.is_symlink() or needle not in path.read_bytes():
+                continue
+        except OSError:  # deleted in the working tree, or a submodule's dir
+            continue
+        shown = path.relative_to(target.root).as_posix() if path.is_relative_to(target.root) else str(path)
+        lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
+        found += [
+            f"{shown}:{number}" for number, line in enumerate(lines, 1)
+            if number not in counted.get(path, ()) and target.mention.search(line)
+        ]
+    return found
+
+
+def _config_entries(config: dict[str, Any], baseline: set[str], target: RefTarget) -> list[str]:
+    """The exemptions, the file rules of the file's kind and the known findings that match or name the file."""
+    entries = [f"exemption `{e['glob']}`: {e.get('reason')}" for e in config.get("exemptions", []) if compile_glob(e["glob"]).match(target.rel)]
+    names = (posixpath.basename(target.rel), target.rel)
+    for kind in config.get("kinds", []):
+        if target.kind is None or kind["name"] != target.kind.name:
+            continue
+        for rule in kind.get("file_rules", []):
+            spared = [g for g in rule.get("when_not_matching", []) if any(compile_glob(g).match(name) for name in names)]
+            if spared:
+                entries.append(f"file rule of kind `{kind['name']}`, which spares it by {_code_list(spared)}")
+    return entries + [f"known finding: {key}" for key in sorted(baseline) if target.mention.search(key)]
+
+
+def run_refs(
+    config: dict[str, Any],
+    repos: dict[str, Path],
+    kinds: list[KindSpec],
+    files: list[SourceFile],
+    baseline: set[str],
+    sources: list[str],
+) -> dict[str, Any]:
+    targets = [_ref_target(config, repos, kinds, source) for source in sources]
+    packages: dict[tuple[str, str], dict[str, set[str]]] = {}
+    paths: dict[str, dict[str, str]] = {}
+    for sf in files:
+        paths.setdefault(sf.repo, {})[sf.rel_path] = sf.rel_path
+        if sf.package:
+            packages.setdefault((sf.repo, sf.language), {}).setdefault(sf.package, set()).add(sf.rel_path)
+    package_of = {(repos[sf.repo], sf.rel_path): sf.package for sf in files}
+
+    importers: list[list[dict[str, Any]]] = [[] for _ in targets]
+    counted: list[dict[Path, set[int]]] = [{} for _ in targets]
+    for sf in files:
+        lcfg = config["languages"][sf.language]
+        named = {
+            raw: _resolve_import(raw, sf, lcfg, packages.get((sf.repo, sf.language), {}), paths[sf.repo], paths[sf.repo])
+            for raw in set(sf.raw_imports)
+        }
+        for i, target in enumerate(targets):
+            if repos[sf.repo] != target.root or sf.rel_path == target.rel:
+                continue
+            raws = {raw for raw, rels in named.items() if target.rel in rels}
+            if raws and lcfg.get("resolver", "package") == "package":
+                raws = _imports_name_of(raws, package_of[(target.root, target.rel)] or "", target.root / target.rel)
+            if raws:
+                counted[i][sf.abs_path], type_only = _import_statements(sf, lcfg, raws)
+                importers[i].append({"path": sf.rel_path, "block": sf.block, "type_only": type_only})
+
+    tracked: dict[Path, None] = {}
+    not_searched: list[str] = []
+    for root in dict.fromkeys(repos.values()):
+        listed = _tracked_files(root)
+        if listed is None:
+            not_searched.append(str(root))
+        else:
+            tracked.update(dict.fromkeys(listed))
+    docs = watched_docs(config, repos)
+    return {
+        "files": [
+            {
+                "path": target.rel,
+                "exists": (target.root / target.rel).is_file(),
+                "kind": target.kind.name if target.kind else None,
+                "block": target.block,
+                "api": bool(target.kind and target.kind.is_api),
+                "block_has_api": any(
+                    k.has_api_dir for k in (target.kind, *(sf.kind for sf in files if sf.block == target.block)) if k is not None
+                ),
+                "by_package": bool(target.language and config["languages"][target.language].get("resolver", "package") == "package"),
+                "imported_by": importers[i],
+                "watched_docs": [
+                    rel for rel, fm in docs
+                    if doc_target_repo(fm, config, repos) == target.root
+                    and match_any_glob(target.rel, [compile_glob(w) for w in front_matter_list(fm, "watch")])
+                ],
+                "config": _config_entries(config, baseline, target),
+                "named": _mentions(target, tracked, counted[i]),
+            }
+            for i, target in enumerate(targets)
+        ],
+        "not_searched": not_searched,
+    }
+
+
+def format_refs(report: dict[str, Any]) -> str:
+    lines: list[str] = []
+    for ref in report["files"]:
+        head = ref["path"] + ("" if ref["exists"] else " (no such file: the place it would have)")
+        if ref["kind"] is None:
+            lines.append(f"{head}  of no kind")
+        else:
+            api = "yes" if ref["api"] else "no" if ref["block_has_api"] else "no (its block has none)"
+            lines.append(f"{head}  kind={ref['kind']}  block={ref['block']}  api={api}")
+        note = ", by package: each imports a name that this file holds; a file of the same package needs no import" if ref["by_package"] else ""
+        lines.append(f"imported by {len(ref['imported_by'])} file(s){note}")
+        blocks: dict[str, list[dict[str, Any]]] = {}
+        for row in ref["imported_by"]:
+            blocks.setdefault(row["block"] or "of no kind", []).append(row)
+        for block, rows in sorted(blocks.items()):
+            lines.append(f"  {block}: {len(rows)}")
+            lines += [f"    {row['path']}{' (type only)' if row['type_only'] else ''}" for row in rows]
+        lines.append(f"watched docs: {', '.join(ref['watched_docs']) or 'none'}")
+        lines += [f"config: {entry}" for entry in ref["config"]] or ["config: none"]
+        named = ref["named"]
+        bound = f", the first {REFS_NAMED_LINES} (--json: all)" if len(named) > REFS_NAMED_LINES else ""
+        lines.append(f"named in {len(named)} line(s) beside these imports{bound}")
+        lines += [f"  {place}" for place in named[:REFS_NAMED_LINES]]
+        lines.append("")
+    lines += [f"not searched for its path, git lists no files there: {root}" for root in report["not_searched"]]
+    return "\n".join(lines).rstrip("\n")
 
 
 # ---------------------------------------------------------------------------
@@ -2043,14 +2269,14 @@ def format_status(status: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 # The modes that take file paths, each with what it calls one
-FILE_MODES = {"stamp": "doc", "cards-for": "source file"}
+FILE_MODES = {"stamp": "doc", "cards-for": "source file", "refs": "file"}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", default=DEFAULT_CONFIG, help="The check config (default: %(default)s under the working directory).")
-    parser.add_argument("mode", choices=[*CHECK_MODES, LINT_MODE, "stale", "blocks", "all", "baseline", "stamp", "status", "gate", "cards-for", "digest"], help="What to run; each mode is described above.")
-    parser.add_argument("files", nargs="*", metavar="file", help="With mode stamp: the watched docs to stamp; with mode cards-for: the source files (paths against the working directory).")
+    parser.add_argument("mode", choices=[*CHECK_MODES, LINT_MODE, "stale", "blocks", "all", "baseline", "stamp", "status", "gate", "cards-for", "refs", "digest"], help="What to run; each mode is described above.")
+    parser.add_argument("files", nargs="*", metavar="file", help="With mode stamp: the watched docs to stamp; with the modes cards-for and refs: the source files (paths against the working directory).")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit machine-readable JSON.")
     parser.add_argument("--add", action="store_true", help="With mode baseline: also add the new findings to the known list.")
     parser.add_argument("--profiles-dir", default=None, help="The skill's profiles dir (default: profiles/ beside scripts/).")
@@ -2060,7 +2286,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: mode {args.mode} needs at least one {FILE_MODES[args.mode]}", file=sys.stderr)
         return 2
     if args.files and args.mode not in FILE_MODES:
-        print(f"error: file paths are only for the modes {' and '.join(FILE_MODES)}, not {args.mode}", file=sys.stderr)
+        print(f"error: file paths are only for the modes {', '.join(FILE_MODES)}, not {args.mode}", file=sys.stderr)
         return 2
     if args.mode in ("gate", "digest") and args.as_json:
         print(f"error: mode {args.mode} has no JSON form", file=sys.stderr)
@@ -2096,7 +2322,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_gate(config, repos, kinds, baseline, profiles_dir)
 
     modes = [*CHECK_MODES, "stale"] if args.mode == "all" else [args.mode]
-    need_files = any(m in ("deps", "cover", "text", LINT_MODE, "blocks", "status") for m in modes)
+    need_files = any(m in ("deps", "cover", "text", LINT_MODE, "blocks", "refs", "status") for m in modes)
     files = discover_files(config, repos, kinds) if need_files else []
 
     if args.mode == "blocks":
@@ -2112,6 +2338,11 @@ def main(argv: list[str] | None = None) -> int:
             if report["uncovered"]:
                 print(f"uncovered: {report['uncovered']}")
             print(f"pure: {report['pure_files']} of {report['covered_files']} files")
+        return 0
+
+    if args.mode == "refs":
+        refs = run_refs(config, repos, kinds, files, baseline, args.files)
+        print(json.dumps(refs, indent=2) if args.as_json else format_refs(refs))
         return 0
 
     if args.mode == "status":

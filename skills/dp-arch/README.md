@@ -29,7 +29,7 @@ A command file in the project is a numbered list of the files it attaches; those
 | `snapshot/` | The steps of `/dp-arch-snapshot`: the check, refreshing a stale doc, what each snapshot file holds |
 | `profiles/<language>/` | One language (shipped: `kotlin`, `cpp`, `typescript`, `python`): `language.json` (how the check reads its files and imports), `layout.md` (blocks, APIs, traps of the check, the language server), `cards/` (the rules in the language's form), `presets/` (compiler or type checker and linter settings). The check itself knows no language: a project has one by the `languages` entry of its config, copied from `language.json`, and by the profile's name in `profiles` |
 | `templates/` | What a project's files are made from; its `README.md` says how to fill one |
-| `scripts/arch-check.py` | Prints the block map and the kind table, checks the rules of the config, is the commit gate, names the stale docs and the cards of a file. Its `--help` is the one home of the modes and the config keys |
+| `scripts/arch-check.py` | Prints the block map and the kind table, checks the rules of the config, is the commit gate, names the stale docs, the cards of a file and what imports or names a file. Its `--help` is the one home of the modes and the config keys |
 | `scripts/arch-review.py` | Clones the commit under review, cuts the slices, holds the coverage gate, joins the report. Its `--help`: the modes and the three config keys that only it reads |
 
 In a session both scripts are called by bare name: the install script of the common repo links them into `~/.local/bin` (`README.md` § Install there). A git hook calls `arch-check.py` through the project's link (`templates/gate-lines.md`).

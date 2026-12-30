@@ -3507,6 +3507,207 @@ class DigestTests(unittest.TestCase):
         self.assertEqual(found, [*self.TABLE, "", "Rule sets: none", "", "May wire implementations: `**/Rig.kt`", "", "Map: `docs/map.md`"])
 
 
+class RefsTests(unittest.TestCase):
+    """Mode refs: what imports a file, watches it, configures it and names it."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+
+    def _shipped(self, name: str, fill: dict[str, str]) -> dict:
+        text = (SCRIPT.parent.parent / "profiles" / name / "language.json").read_text(encoding="utf-8")
+        for placeholder, value in fill.items():
+            text = text.replace(placeholder, value)
+        return json.loads(text)
+
+    def _project(self, name: str, fill: dict[str, str], kinds: list[dict], files: dict[str, str | bytes], **config: object) -> None:
+        write(self.root / "arch-check.json", json.dumps({
+            "config_version": 1,
+            "repos": {"code": "."},
+            "languages": {name: self._shipped(name, fill)},
+            "kinds": [{"repo": "code", "language": name, "may_import_kinds": ["*"], **kind} for kind in kinds],
+            **config,
+        }))
+        for rel, content in files.items():
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_bytes(content.encode("utf-8") if isinstance(content, str) else content)
+        subprocess.run(["git", "init", "-q"], cwd=self.root, env=ENV, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=self.root, env=ENV, check=True)
+
+    def _typescript(self, files: dict[str, str | bytes], **config: object) -> None:
+        self._project("typescript", {"<alias prefix>": "@/", "<alias dir>": "src/"}, [
+            {"name": "api", "globs": ["src/*/api/**"], "block_regex": "src/(?P<block>[^/]+)/", "has_api_dir": True, "is_api": True},
+            {"name": "impl", "globs": ["src/*/**"], "block_regex": "src/(?P<block>[^/]+)/",
+             "file_rules": [{"when_not_matching": ["wire*.ts"], "forbidden_blocks": ["^x$"]}]},
+        ], {"src/kit/util.ts": "export const util = 1;\n", **files}, **config)
+
+    def _refs(self, *paths: str) -> list[dict]:
+        rc, data, err = run_cli(self.root / "arch-check.json", "refs", extra=paths, cwd=self.root)
+        self.assertEqual((rc, err), (0, ""))
+        return data["files"]
+
+    def _importers(self, path: str) -> list[tuple[str, str | None]]:
+        return [(row["path"], row["block"]) for row in self._refs(path)[0]["imported_by"]]
+
+    def _text(self, *paths: str) -> str:
+        rc, out, err = run_cli(self.root / "arch-check.json", "refs", as_json=False, extra=paths, cwd=self.root)
+        self.assertEqual((rc, err), (0, ""))
+        return out
+
+    def test_an_importer_through_an_alias_a_relative_path_or_a_written_js_extension_counts(self) -> None:
+        self._typescript({
+            "src/app/alias.ts": "import { util } from '@/kit/util';\n",
+            "src/app/js.ts": "export { util } from '../kit/util.js';\n",
+            "src/app/other.ts": "import { x } from '@/kit/utility';\n",
+            "src/kit/near.ts": "const util = await import('./util');\n",
+            "loose.ts": "import './src/kit/util';\n",  # of no kind: an importer all the same
+        })
+        self.assertEqual(self._importers("src/kit/util.ts"), [
+            ("loose.ts", None), ("src/app/alias.ts", "app"), ("src/app/js.ts", "app"), ("src/kit/near.ts", "kit"),
+        ])
+
+    def test_an_importer_of_a_dir_imports_its_index_file(self) -> None:
+        self._typescript({"src/kit/api/index.ts": "export * from '../util';\n", "src/app/a.ts": "import { util } from '@/kit/api';\n"})
+        self.assertEqual(self._importers("src/kit/api/index.ts"), [("src/app/a.ts", "app")])
+        self.assertEqual(self._importers("src/kit/util.ts"), [("src/kit/api/index.ts", "kit")])
+
+    def test_a_file_with_a_nul_byte_or_invalid_utf8_is_read_for_its_imports_and_mentions(self) -> None:
+        self._typescript({
+            "src/app/nul.ts": b"const sep = '\x00\xff';\nimport { util } from '../kit/util';\n// see src/kit/util.ts\n",
+        })
+        found = self._refs("src/kit/util.ts")[0]
+        self.assertEqual([row["path"] for row in found["imported_by"]], ["src/app/nul.ts"])
+        self.assertEqual(found["named"], ["src/app/nul.ts:3"])
+
+    def test_a_file_is_type_only_when_each_of_its_imports_is(self) -> None:
+        self._typescript({
+            "src/app/both.ts": "import type { T } from '../kit/util';\nimport { util } from '../kit/util';\n",
+            "src/app/lines.ts": "import { a } from './a';\nimport type {\n  T,\n  U,\n} from '../kit/util';\n",
+            "src/app/one.ts": "export type { T } from '../kit/util';\n",
+            "src/app/value.ts": "import type { X } from './x';\nimport {\n  util,\n  more,\n} from '../kit/util';\n",
+        })
+        marks = {row["path"]: row["type_only"] for row in self._refs("src/kit/util.ts")[0]["imported_by"]}
+        self.assertEqual(marks, {"src/app/both.ts": False, "src/app/lines.ts": True, "src/app/one.ts": True, "src/app/value.ts": False})
+
+    def test_a_path_that_does_not_exist_gets_the_place_it_would_have(self) -> None:
+        self._typescript({"src/kit/api/index.ts": "export {};\n"})
+        new, api, foreign = self._refs("src/kit/new.ts", "src/kit/api/new.ts", "docs/new.md")
+        self.assertEqual([new[key] for key in ("exists", "kind", "block", "api", "block_has_api")], [False, "impl", "kit", False, True])
+        self.assertEqual((new["imported_by"], new["named"]), ([], []))
+        self.assertEqual((api["kind"], api["api"]), ("api", True))
+        self.assertEqual((foreign["kind"], foreign["block"]), (None, None))
+        self.assertIn("src/kit/new.ts (no such file: the place it would have)  kind=impl  block=kit  api=no\n", self._text("src/kit/new.ts"))
+
+    def test_a_watched_doc_is_named_when_its_watch_list_matches(self) -> None:
+        doc = "---\nchecked: abc\nwatch: [{}]\n---\n"
+        self._typescript(
+            {"docs/map.md": doc.format("src/kit/**"), "docs/flow.md": doc.format("src/app/**")},
+            cards={"repo": "code", "code_repo": "code", "watched_globs": ["docs/*.md"]},
+        )
+        self.assertEqual(self._refs("src/kit/util.ts")[0]["watched_docs"], ["docs/map.md"])
+
+    def test_each_config_entry_that_matches_or_names_the_file_is_listed(self) -> None:
+        known = ["deps|direction|src/kit/util.ts|x", "deps|direction|src/kit/util.test.ts|x", "deps|direction|src/app/a.ts|x"]
+        self._typescript(
+            {"src/kit/wire.ts": "export {};\n", "known.json": json.dumps(known)},
+            exemptions=[{"glob": "src/kit/{util,b}.ts", "reason": "the test rig"}, {"glob": "src/app/**", "reason": "other"}],
+            baseline_file="known.json",
+        )
+        util, wire = self._refs("src/kit/util.ts", "src/kit/wire.ts")
+        self.assertEqual(util["config"], ["exemption `src/kit/{util,b}.ts`: the test rig", "known finding: " + known[0]])
+        self.assertEqual(wire["config"], ["file rule of kind `impl`, which spares it by `wire*.ts`"])
+
+    def test_a_mention_in_a_doc_or_a_comment_counts_and_an_import_or_a_longer_path_does_not(self) -> None:
+        self._typescript({
+            "docs/a.md": "# A\nSee `src/kit/util.ts`, ./src/kit/util and /repo/src/kit/util.js.\nNot src/kit/util.test.ts, src/kit/util-x, "
+                         "src/kit/util/y, src/kit/utility.ts, xsrc/kit/util.ts.\nThe end is src/kit/util.\n",
+            "src/app/a.ts": "import { util } from 'src/kit/util';\n// like src/kit/util\n",
+            "src/app/b.ts": "import { util } from '@/src/kit/util';\n",
+        }, )
+        config = json.loads((self.root / "arch-check.json").read_text(encoding="utf-8"))
+        config["languages"]["typescript"]["aliases"] = {"src/": "src/"}
+        write(self.root / "arch-check.json", json.dumps(config))
+        write(self.root / "untracked.md", "src/kit/util.ts\n")
+        found = self._refs("src/kit/util.ts")[0]
+        self.assertEqual([row["path"] for row in found["imported_by"]], ["src/app/a.ts"])
+        self.assertEqual(found["named"], ["docs/a.md:2", "docs/a.md:4", "src/app/a.ts:2", "src/app/b.ts:1"])
+
+    def test_a_file_at_the_root_is_named_only_with_its_extension(self) -> None:
+        self._typescript({"tool.ts": "export {};\n", "a.md": "the tool\nsrc/tool.ts\n./tool.ts\n"})
+        self.assertEqual(self._refs("tool.ts")[0]["named"], ["a.md:3"])
+
+    def test_the_text_groups_the_importers_by_block_and_shows_the_first_40_mentions(self) -> None:
+        self._typescript({
+            "docs/a.md": "src/kit/util.ts\n" * 43,
+            "src/app/a.ts": "import type { T } from '@/kit/util';\n",
+            "src/app/b.ts": "import { util } from '@/kit/util';\n",
+            "src/kit/c.ts": "import { util } from './util';\n",
+        })
+        self.assertEqual(self._text("src/kit/util.ts").splitlines(), [
+            "src/kit/util.ts  kind=impl  block=kit  api=no (its block has none)",
+            "imported by 3 file(s)",
+            "  app: 2", "    src/app/a.ts (type only)", "    src/app/b.ts",
+            "  kit: 1", "    src/kit/c.ts",
+            "watched docs: none",
+            "config: none",
+            "named in 43 line(s) beside these imports, the first 40 (--json: all)",
+            *(f"  docs/a.md:{n}" for n in range(1, 41)),
+        ])
+        self.assertEqual(len(self._refs("src/kit/util.ts")[0]["named"]), 43)
+
+    def test_without_git_the_view_says_that_no_mention_was_searched(self) -> None:
+        self._typescript({"a.md": "src/kit/util.ts\n"})
+        (self.root / ".git").rename(self.root / "git-gone")
+        self.assertEqual(self._refs("src/kit/util.ts")[0]["named"], [])
+        self.assertEqual(self._text("src/kit/util.ts").splitlines()[-1], f"not searched for its path, git lists no files there: {self.root}")
+
+    def test_python_imports_give_the_importers_of_a_module_and_of_a_package_file(self) -> None:
+        self._project("python", {"<source root>": "src"}, [
+            {"name": "all", "globs": ["src/shop/*/**"], "block_regex": "src/shop/(?P<block>[^/]+)/"},
+        ], {
+            "src/shop/domain/__init__.py": "",
+            "src/shop/domain/pricing.py": "def total(): ...\n",
+            "src/shop/app/absolute.py": "from shop.domain.pricing import total\n",
+            "src/shop/app/member.py": "from shop.domain import pricing\n",
+            "src/shop/app/package.py": "import shop.domain\n",
+            "src/shop/domain/near.py": "from .pricing import total  # not src/shop/domain/pricing.py\n",
+            "src/shop/app/note.py": "# src/shop/domain/pricing.py\n",
+        })
+        self.assertEqual([path for path, _ in self._importers("src/shop/domain/pricing.py")],
+                         ["src/shop/app/absolute.py", "src/shop/app/member.py", "src/shop/domain/near.py"])
+        self.assertEqual(self._importers("src/shop/domain/__init__.py"), [("src/shop/app/package.py", "app")])
+        self.assertEqual(self._refs("src/shop/domain/pricing.py")[0]["named"], ["src/shop/app/note.py:1"])
+
+    def test_kotlin_imports_give_the_files_that_import_a_name_the_file_holds(self) -> None:
+        self._project("kotlin", {"<root package>": "com.example"}, [
+            {"name": "all", "globs": ["src/**"], "block_regex": "src/(?P<block>[^/]+)/"},
+        ], {
+            "src/a/Clock.kt": "package com.example.a\nclass Clock { object Fast }\nfun tick() {}\n",
+            "src/a/Other.kt": "package com.example.a\nclass Other\n",
+            "src/b/One.kt": "package com.example.b\nimport com.example.a.Clock.Fast\n",
+            "src/b/Two.kt": "package com.example.b\nimport com.example.a.tick as t\n",
+            "src/b/Star.kt": "package com.example.b\nimport com.example.a.*\n",
+            "src/b/No.kt": "package com.example.b\nimport com.example.a.Other\n",
+        })
+        self.assertEqual([path for path, _ in self._importers("src/a/Clock.kt")], ["src/b/One.kt", "src/b/Star.kt", "src/b/Two.kt"])
+        self.assertIn("imported by 3 file(s), by package: ", self._text("src/a/Clock.kt"))
+
+    def test_a_cpp_include_from_the_files_dir_or_an_include_root_counts(self) -> None:
+        self._project("cpp", {"<source root>": "engine", "<own top dirs>": "engine"}, [
+            {"name": "all", "globs": ["engine/**"], "block_regex": "engine/(?P<block>[^/]+)/"},
+        ], {
+            "engine/a/a.h": "", "engine/a/a.cpp": '#include "a.h"\n', "engine/b/b.cpp": '#include "a/a.h"\n', "engine/b/c.cpp": "#include <a.h>\n",
+        })
+        self.assertEqual(self._importers("engine/a/a.h"), [("engine/a/a.cpp", "a"), ("engine/b/b.cpp", "b")])
+
+    def test_no_file_or_one_outside_every_repo_exits_two(self) -> None:
+        self._typescript({})
+        for extra in ((), ("/nowhere/a.ts",)):
+            rc, out, err = run_cli(self.root / "arch-check.json", "refs", as_json=False, extra=extra, cwd=self.root)
+            self.assertEqual((rc, out), (2, ""), msg=err)
+
+
 class ScriptLoadTests(unittest.TestCase):
     """The script started isolated, loaded by file path, or through a symlink still imports arch_common."""
 
