@@ -19,7 +19,7 @@ A code convention that stands elsewhere in a card is a convention all the same.
 - A text pattern marked `lint` is the linter of last resort: for a convention that no compiler setting and no linter rule of the language holds.
 - The architecture state (modes `all` and `status`) counts structure only. The `; lint <n>` of `status` is for the next commit, no input to a plan; planning reads the code conventions only to write the types it names.
 - Code conventions are checked only by mode `gate`, at a commit and in CI: never while planning or by hand. While coding, the language server's diagnostics and the cards guide.
-- `gate` reads the working tree, not the git index.
+- Every mode reads the working tree, not the git index: the files that git tracks and the untracked ones that it does not ignore, so a commit whose staged content differs from the working copy is judged by the working copy. `exclude_globs` is for what git does not ignore but the check must not read.
 
 ## Findings and the known list
 - A finding is fixed, or the project's owner calls it intended. Intended: a config rule changes, or an exemption is added with its reason. An agent proposes either and never decides it.

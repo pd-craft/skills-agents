@@ -2625,6 +2625,147 @@ class NestedRepoTests(unittest.TestCase):
             self.assertEqual([entry["path"] for entry in data["files"]], ["src/a.txt", "vendor/lib/d.txt"])
 
 
+class GitIgnoredFilesTests(unittest.TestCase):
+    """What git ignores is no part of the repo: no mode reads it. Without git every file counts."""
+
+    BAD = "import java.io.File\n"
+    KINDS = (("core", ["^java\\.io\\."]), ("app", []))
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.code = self.root / "code"
+        write(self.code / "src/core/a.kt", "import java.util.List\n")
+        write(self.code / "src/app/b.kt", "")
+        self._write_config()
+
+    def _write_config(self, **more: object) -> None:
+        write(self.root / "arch-check.json", json.dumps({
+            "config_version": 1,
+            "repos": {"code": "code"},
+            "languages": {"kotlin": {"extensions": [".kt"], "resolver": "package", "import_regexes": ["^import\\s+([\\w.*]+)"]}},
+            "kinds": [
+                {"name": name, "repo": "code", "language": "kotlin", "globs": [f"src/{name}/**"], "forbidden_imports": banned}
+                for name, banned in self.KINDS
+            ],
+            **more,
+        }))
+
+    def _git(self, *args: str, repo: Path | None = None) -> None:
+        subprocess.run(["git", "-C", str(repo or self.code), *args], check=True, capture_output=True, env=ENV)
+
+    def _init(self, ignore: str, repo: Path | None = None) -> None:
+        repo = repo or self.code
+        write(repo / ".gitignore", ignore)
+        self._git("init", "-q", "-b", "main", repo=repo)
+        self._git("add", "-A", repo=repo)
+        self._git("commit", "-q", "-m", "base", repo=repo)
+
+    def _found(self, env: dict[str, str] | None = None) -> set[tuple[str, str]]:
+        """(rule, file) of each finding of mode all."""
+        _, data, err = run_cli(self.root / "arch-check.json", "all", env=env)
+        self.assertIsInstance(data, dict, msg=err)
+        return {(v["rule"], v["file"]) for v in data["violations"]}
+
+    def _listed(self) -> list[str]:
+        return [entry["path"] for entry in run_cli(self.root / "arch-check.json", "blocks")[1]["files"]]
+
+    def _write_output(self) -> None:
+        write(self.code / "src/core/tmp/out.kt", self.BAD)  # of a kind, with a forbidden import
+        write(self.code / "tmp/odd.kt", "")  # of no kind
+
+    IN_OUTPUT = {("forbidden-import", "src/core/tmp/out.kt"), ("uncovered-file", "tmp/odd.kt")}
+
+    def test_an_ignored_file_gives_no_finding_in_any_mode(self) -> None:
+        self._init("tmp/\n*.gen.kt\n")
+        self._write_output()
+        write(self.code / "src/core/x.gen.kt", self.BAD)
+        write(self.code / "new/tmp/odd.kt", "")  # an ignored dir in an untracked one
+        self.assertEqual(self._found(), set())
+        self.assertEqual(self._listed(), ["src/app/b.kt", "src/core/a.kt"])
+        for mode in ("deps", "cover", "gate"):
+            rc, out, err = run_cli(self.root / "arch-check.json", mode, as_json=False)
+            self.assertEqual(rc, 0, msg=f"{mode}: {out}{err}")
+        _, refs, err = run_cli(self.root / "arch-check.json", "refs", extra=("code/src/app/b.kt",), cwd=self.root)
+        self.assertEqual(refs["files"][0]["imported_by"], [], msg=err)
+
+    def test_an_untracked_file_that_is_not_ignored_is_checked(self) -> None:
+        self._init("tmp/\n")
+        write(self.code / "src/core/new.kt", self.BAD)
+        write(self.code / "new/odd é.kt", "")
+        self.assertEqual(self._found(), {("forbidden-import", "src/core/new.kt"), ("uncovered-file", "new/odd é.kt")})
+
+    def test_a_tracked_file_is_checked_though_a_line_ignores_it(self) -> None:
+        self._write_output()
+        self._init("")
+        write(self.code / ".gitignore", "tmp/\n")
+        write(self.code / "src/core/tmp/more.kt", self.BAD)  # not tracked, beside a tracked one
+        self.assertEqual(self._found(), self.IN_OUTPUT)
+
+    def test_a_tree_that_is_no_git_repo_is_read_whole(self) -> None:
+        write(self.code / ".gitignore", "tmp/\n")
+        self._write_output()
+        self.assertEqual(self._found(), self.IN_OUTPUT)
+
+    def test_without_git_on_the_path_the_tree_is_read_whole(self) -> None:
+        self._init("tmp/\n")
+        self._write_output()
+        (self.root / "bin").mkdir()
+        self.assertEqual(self._found(env={"PATH": str(self.root / "bin")}), self.IN_OUTPUT)
+
+    def test_the_repo_dir_may_lie_below_the_git_root(self) -> None:
+        self._init("tmp/\n", repo=self.root)
+        self._write_output()
+        self.assertEqual(self._found(), set())
+
+    def test_a_repo_dir_that_an_outer_repo_ignores_is_read_whole(self) -> None:
+        # The config names it, and an empty list would pass every check
+        self._init("/code/\n", repo=self.root)
+        self._write_output()
+        self.assertEqual(self._found(), self.IN_OUTPUT)
+
+    def test_the_git_dir_of_a_calling_hook_does_not_stand_in_for_the_repo(self) -> None:
+        self._init("tmp/\n")
+        self._write_output()
+        self._init("", repo=self.root / "other")
+        self.assertEqual(self._found(env={"GIT_DIR": str(self.root / "other/.git")}), set())
+
+    def test_a_submodule_is_read_by_its_own_ignore_rules(self) -> None:
+        write(self.root / "lib/d.kt", "")
+        self._init("out/\n", repo=self.root / "lib")
+        self._init("tmp/\n")
+        self._git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(self.root / "lib"), "vendor/lib")
+        write(self.code / "vendor/lib/out/e.kt", "")
+        self.assertEqual(self._found(), {("uncovered-file", "vendor/lib/d.kt")})
+
+    def test_cards_and_watched_docs_are_listed_by_the_same_rule(self) -> None:
+        self._write_config(cards={
+            "repo": "code", "code_repo": "code", "card_globs": ["**/cards/*.md"], "watched_globs": ["**/system.md"],
+        })
+        card = "---\npaths:\n  - \"tmp/**\"\n---\n"
+        write(self.code / "docs/cards/c.md", card)
+        self._init("tmp/\n")
+        write(self.code / "tmp/cards/d.md", card)
+        write(self.code / "tmp/system.md", "---\nchecked: 0000000\nwatch: src/**\n---\n")
+        # The card's glob matches ignored files only; the ignored card and the ignored doc are not read
+        self.assertEqual(self._found(), {("empty-card", "docs/cards/c.md")})
+        self.assertEqual(run_cli(self.root / "arch-check.json", "stale", as_json=False)[1].strip(), "OK (stale)")
+
+    def test_an_import_of_an_ignored_file_that_is_there_is_no_unresolved_import(self) -> None:
+        write(self.root / "arch-check.json", json.dumps({
+            "config_version": 1,
+            "repos": {"code": "code"},
+            "languages": {"ts": {"extensions": [".ts"], "resolver": "path", "aliases": {"@/": "src/"}, "import_regexes": ["from '([^']+)'"]}},
+            "kinds": [{"name": "core", "repo": "code", "language": "ts", "globs": ["src/**"]}],
+        }))
+        write(self.code / "src/a.ts", "import { g } from '@/gen/g';\nimport { h } from '@/gen/h';\n")
+        self._init("gen/\n")
+        write(self.code / "src/gen/g.ts", "")
+        _, data, err = run_cli(self.root / "arch-check.json", "deps")
+        self.assertEqual([(v["rule"], "@/gen/h" in v["detail"]) for v in data["violations"]], [("unresolved-import", True)], msg=err)
+
+
 class ShippedProfileTests(unittest.TestCase):
     """Each shipped language entry, its placeholders filled in, resolves imports and forbids its impure ones in pure kinds."""
 

@@ -11,7 +11,7 @@ Config format (JSON, versioned):
     "languages": {
       "<lang>": {
         "extensions": [".ext", ...],
-        "exclude_globs": ["**/build/**", ...],
+        "exclude_globs": ["**/build/**", ...],          // files that are not checked though git does not ignore them
         "resolver": "package" | "include" | "path" | "module",  // default "package"
         "package_regex": "^package\\s+([\\w.]+)",       // for package resolver
         "root_package": "com.example.app",              // optional prefix filter
@@ -83,16 +83,18 @@ Front matter of the docs repo's files: a card has `paths:` (globs in the code re
 of this skill's dir that belong to it, each by its path there: `rules/design.md`); a watched doc has `checked:`
 (a commit), `watch:` (globs in its target repo) and optionally `repo:` (that repo's alias, default cards.code_repo).
 
-A walk of a repo leaves out its `.git` dir and each clone or linked worktree inside it (a dir with a `.git` dir of its own, or
-with a `.git` file that points into a `worktrees` dir): the run dir of an architecture review, an agent's worktree. A
-submodule is walked.
+Every mode reads the same files of a repo, in the working tree, not in the index: those that git tracks and the untracked
+ones that it does not ignore. Where the repo's dir is in no git work tree, or a repo around it ignores the dir itself, or
+`git` is not on PATH, no file counts as ignored. Never read are the repo's `.git` dir and each clone or linked worktree inside
+it (a dir with a `.git` dir of its own, or with a `.git` file that points into a `worktrees` dir): the run dir of an
+architecture review, an agent's worktree. A submodule is read, by its own ignore rules.
 
 Modes `deps`, `cover`, `cards` and `text` check, `stale` reports watched docs whose `watch:` files changed since `checked:`,
 `blocks` reports the blocks found in the code (`--json`: each listed file too, with its kind and block); `all` runs deps, cover, cards, text and stale: the structure. `--json` works
 with every mode but `gate` and `digest`.
 Mode `deps` checks each import (which kinds and blocks it may reach, that another block is reached through its API, bans,
 purity) and that the blocks form no cycle. With the resolver `path` it also finds an import by alias that leads to no file and
-one by the name of a package of the repo (`name` in a package.json outside the exclude_globs) without an alias
+one by the name of a package of the repo (`name` in a package.json that the check lists) without an alias
 (`unresolved-import`): both would pass as third-party packages. Mode `cover` checks that each source file belongs to a kind and that each block
 holds the files its kind asks for (`required_globs`). `cover`, `all` and `status` also name the kinds without a file (`--json`:
 `empty_kinds`; `status` prints their number): no source file of the kind's language lies in its globs, or an earlier kind
@@ -115,7 +117,7 @@ block, resolved as in `deps`, one of no kind too (`type only`: with the resolver
 findings that match or name it; and each line of a file that git tracks that holds its path in the repo, with or without
 extension, beside these imports. The text shows the first 40 such lines, `--json` all. With the resolver `package` an import
 names no file: listed is each file that imports a name which the file's text holds. Not seen: an import in a file that the
-check does not list (exclude_globs), and the bare file name, a relative path or a dotted module name in a text.
+check does not list (git-ignored, or in the exclude_globs), and the bare file name, a relative path or a dotted module name in a text.
 Mode `digest` (not in `all`) prints the config's kinds as a Markdown table: name with its marks (`pure`; `API`: is_api;
 `wires`: can_wire_impl), dirs, what each may import across blocks; under it the `forbidden_blocks` and `file_rules` of the
 kinds, the `rule_sets`, the globs of the exemptions that may wire implementations and the watched docs named without a
@@ -159,7 +161,7 @@ import subprocess
 import sys
 import tempfile
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn, TypeVar
@@ -542,64 +544,57 @@ def discover_files(
     discovered: list[SourceFile] = []
     for repo_alias, active_langs in repo_langs.items():
         repo_root = require_repo(repos, repo_alias)
-        for dirpath, dirnames, filenames in os.walk(repo_root):
-            prefix = _rel_prefix(dirpath, repo_root)
-            # Prune the git dir, each dir that every language of the repo excludes, and a clone or worktree inside the repo
-            dirnames[:] = sorted(own_dirs(dirpath, (
-                d for d in dirnames
-                if not all(match_any_glob(prefix + d, lang_meta[lname]["exclude_dirs"]) for lname in active_langs)
-            )))
-            for fname in sorted(filenames):
-                abs_p = Path(dirpath) / fname
-                rel = prefix + fname
-                matched_lang = _language_of(rel, active_langs, lang_meta)
-                if matched_lang is None:
-                    continue
-                matched_kind, block = _place_of(rel, repo_alias, matched_lang, kinds)
+        # A dir is left out unread only when every language of the repo excludes it
+        for rel in _walk_repo(repo_root, lambda d: all(match_any_glob(d, lang_meta[lname]["exclude_dirs"]) for lname in active_langs)):
+            matched_lang = _language_of(rel, active_langs, lang_meta)
+            if matched_lang is None:
+                continue
+            matched_kind, block = _place_of(rel, repo_alias, matched_lang, kinds)
 
-                text = abs_p.read_text(encoding="utf-8", errors="replace")
-                lm = lang_meta[matched_lang]
-                pkg_m = lm["pkg_re"].search(text) if lm["pkg_re"] else None
-                package = pkg_m.group(1) if pkg_m else None
-                raw_imports: list[str] = []
-                for imp_re in lm["imp_res"]:
-                    for im in imp_re.finditer(text):
-                        raw_imports.extend(raw_imports_of(im))
+            abs_p = repo_root / rel
+            text = abs_p.read_text(encoding="utf-8", errors="replace")
+            lm = lang_meta[matched_lang]
+            pkg_m = lm["pkg_re"].search(text) if lm["pkg_re"] else None
+            package = pkg_m.group(1) if pkg_m else None
+            raw_imports: list[str] = []
+            for imp_re in lm["imp_res"]:
+                for im in imp_re.finditer(text):
+                    raw_imports.extend(raw_imports_of(im))
 
-                can_wire = matched_kind.can_wire_impl if matched_kind else False
-                extra_kinds: set[str] = set()
-                allow_impure = False
-                allow_patterns = False
-                import_exemptions: list[str] = []
-                for ex_glob, ex_re, ex_wire, ex_kinds, ex_impure, ex_patterns in exemptions:
-                    if ex_re.match(rel):
-                        if ex_kinds or (ex_wire and not (matched_kind and matched_kind.can_wire_impl)):
-                            import_exemptions.append(ex_glob)
-                        if ex_wire:
-                            can_wire = True
-                        extra_kinds |= ex_kinds
-                        if ex_impure:
-                            allow_impure = True
-                        if ex_patterns:
-                            allow_patterns = True
+            can_wire = matched_kind.can_wire_impl if matched_kind else False
+            extra_kinds: set[str] = set()
+            allow_impure = False
+            allow_patterns = False
+            import_exemptions: list[str] = []
+            for ex_glob, ex_re, ex_wire, ex_kinds, ex_impure, ex_patterns in exemptions:
+                if ex_re.match(rel):
+                    if ex_kinds or (ex_wire and not (matched_kind and matched_kind.can_wire_impl)):
+                        import_exemptions.append(ex_glob)
+                    if ex_wire:
+                        can_wire = True
+                    extra_kinds |= ex_kinds
+                    if ex_impure:
+                        allow_impure = True
+                    if ex_patterns:
+                        allow_patterns = True
 
-                discovered.append(
-                    SourceFile(
-                        repo=repo_alias,
-                        rel_path=rel,
-                        abs_path=abs_p,
-                        language=matched_lang,
-                        kind=matched_kind,
-                        block=block,
-                        package=package,
-                        raw_imports=raw_imports,
-                        can_wire_impl=can_wire,
-                        extra_may_import_kinds=extra_kinds,
-                        allow_impure=allow_impure,
-                        allow_patterns=allow_patterns,
-                        import_exemptions=import_exemptions,
-                    )
+            discovered.append(
+                SourceFile(
+                    repo=repo_alias,
+                    rel_path=rel,
+                    abs_path=abs_p,
+                    language=matched_lang,
+                    kind=matched_kind,
+                    block=block,
+                    package=package,
+                    raw_imports=raw_imports,
+                    can_wire_impl=can_wire,
+                    extra_may_import_kinds=extra_kinds,
+                    allow_impure=allow_impure,
+                    allow_patterns=allow_patterns,
+                    import_exemptions=import_exemptions,
                 )
+            )
     return discovered
 
 
@@ -996,8 +991,9 @@ def resolve_imports(
 
 
 def _names_unlisted_file(base: str, root: Path, lcfg: dict[str, Any]) -> bool:
-    """True when `base` is a file that the check does not list on purpose: an excluded one (build output may be absent), a
-    declaration file, a script or another file beside the language's extensions; or one of no kind, which mode cover reports."""
+    """True when `base` is a file that the check does not list on purpose: an excluded one (build output may be absent), one
+    that is there and that git ignores, a declaration file, a script or another file beside the language's extensions; or
+    one of no kind, which mode cover reports."""
     if any(match_any_glob(cand, [compile_glob(g) for g in lcfg.get("exclude_globs", [])]) for cand in _path_candidates(base, lcfg)):
         return True
     exts, ext_map = lcfg.get("extensions", []), lcfg.get("import_extension_map", {})
@@ -1342,16 +1338,41 @@ def _rel_prefix(dirpath: str, repo_root: Path) -> str:
     return "" if rel == "." else f"{rel}/"
 
 
+def _git_files(root: Path, *options: str) -> list[str] | None:
+    """What `git ls-files` prints for the dir, relative to it; None where git is missing or the dir is in no work tree."""
+    try:
+        proc = subprocess.run(["git", "-C", str(root), "ls-files", "-z", *options], capture_output=True, env=child_env())
+    except OSError:
+        return None
+    if proc.returncode != 0:
+        return None
+    return [os.fsdecode(rel) for rel in proc.stdout.split(b"\0") if rel]
+
+
+@functools.lru_cache(maxsize=None)  # one git call per repo, however many lists a run asks for
+def _ignored_by_git(root: Path) -> frozenset[str]:
+    """The files and dirs below `root` that git ignores, an ignored dir without what it holds; none where git answers nothing."""
+    listed = _git_files(root, "--others", "--ignored", "--exclude-standard", "--directory") or []
+    # `./`: an outer repo ignores the root itself. The config names it all the same, and an empty list would pass every check
+    return frozenset() if "./" in listed else frozenset(rel.removesuffix("/") for rel in listed)
+
+
+def _walk_repo(repo_root: Path, leaves_out_dir: Callable[[str], bool]) -> Iterator[str]:
+    """Every file of the repo that the check may read, by its path in the repo: the one listing of all modes."""
+    ignored = set(_ignored_by_git(repo_root))
+    for dirpath, dirnames, filenames in os.walk(repo_root):
+        prefix = _rel_prefix(dirpath, repo_root)
+        if prefix and ".git" in filenames:  # a submodule: the outer repo's git does not look into it
+            ignored.update(prefix + rel for rel in _ignored_by_git(Path(dirpath)))
+        dirnames[:] = sorted(own_dirs(dirpath, (d for d in dirnames if prefix + d not in ignored and not leaves_out_dir(prefix + d))))
+        yield from (prefix + fname for fname in sorted(filenames) if prefix + fname not in ignored)
+
+
 @functools.lru_cache(maxsize=None)  # cards, required files and watched docs ask for the same lists in one run
 def _list_repo_files(repo_root: Path, exclude_globs: tuple[str, ...]) -> tuple[str, ...]:
     excludes = [compile_glob(g) for g in exclude_globs]
     exclude_dirs = dir_globs(exclude_globs)
-    out: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(repo_root):
-        prefix = _rel_prefix(dirpath, repo_root)
-        dirnames[:] = sorted(own_dirs(dirpath, (d for d in dirnames if not match_any_glob(prefix + d, exclude_dirs))))
-        out.extend(prefix + fname for fname in sorted(filenames) if not match_any_glob(prefix + fname, excludes))
-    return tuple(out)
+    return tuple(rel for rel in _walk_repo(repo_root, lambda d: match_any_glob(d, exclude_dirs)) if not match_any_glob(rel, excludes))
 
 
 def project_cards(config: dict[str, Any], repos: dict[str, Path]) -> list[str]:
@@ -1754,17 +1775,6 @@ def _imports_name_of(raws: set[str], package: str, target: Path) -> set[str]:
     return {raw for raw, name in names.items() if name in ("", "*") or re.search(rf"\b{re.escape(name)}\b", text)}
 
 
-def _tracked_files(root: Path) -> list[Path] | None:
-    """The files of the repo that git tracks; None when it lists none for the dir."""
-    try:
-        proc = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, env=child_env())
-    except OSError:
-        return None
-    if proc.returncode != 0:
-        return None
-    return [root / os.fsdecode(rel) for rel in proc.stdout.split(b"\0") if rel]
-
-
 def _mentions(target: RefTarget, tracked: Iterable[Path], counted: dict[Path, set[int]]) -> list[str]:
     """`file:line` of each line that names the target, without the lines of its counted imports."""
     needle = posixpath.splitext(target.rel)[0].encode("utf-8")
@@ -1837,11 +1847,11 @@ def run_refs(
     tracked: dict[Path, None] = {}
     not_searched: list[str] = []
     for root in dict.fromkeys(repos.values()):
-        listed = _tracked_files(root)
+        listed = _git_files(root)
         if listed is None:
             not_searched.append(str(root))
         else:
-            tracked.update(dict.fromkeys(listed))
+            tracked.update(dict.fromkeys(root / rel for rel in listed))
     docs = watched_docs(config, repos)
     return {
         "files": [
