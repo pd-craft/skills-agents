@@ -16,6 +16,13 @@ How to split:
 - A step builds only on code that exists or that the steps it waits for add (`form.md` rule 4). If it needs more, a step or an `after:` is missing.
 - Work that shares no file is cut into steps that can run at the same time (`form.md` rule 4).
 
+What is proven before the plan is handed over: a plan is written from what was run or read, and its steps are not carried out to write it; a step's own check runs when the step is worked. At most, prove by the cheapest means that the steps can be carried out:
+- each text that a step names to be replaced occurs exactly once;
+- where files move across blocks: the type check or build of the touched blocks, on a scratch copy;
+- the tests that reach the changed files, never a whole suite.
+
+The project's part may narrow this and name its commands.
+
 The last steps:
 - **Review**, after the last code steps: `/dp-arch-review <the plan file>`. Done when its report is in the plan's dir (`review/scope.md`) and each finding is fixed or decided by the owner. One more review step only after a step that fixes a saved format or an API on which three or more later steps build, or where the owner asks for one.
 - **Close**, after the review: `/dp-arch-snapshot`. Done when the check is clean and the stale docs are stamped.
