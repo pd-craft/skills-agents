@@ -2,10 +2,19 @@
 description: "Plan a change against the architecture: ground it in the snapshot, settle the structure by the shared rules, write the plan in the project's plan form."
 disable-model-invocation: true
 argument-hint: "<goal, or the plan file to change>"
+allowed-tools: Bash(python3 claude-artifacts/dp-arch/scripts/arch-check.py --config <arch dir>/arch-check.json status), Bash(python3 claude-artifacts/dp-arch/scripts/arch-check.py --config <arch dir>/arch-check.json digest), Bash(python3 claude-artifacts/dp-arch/scripts/arch-check.py --config <arch dir>/arch-check.json blocks)
 ---
 # Plan a change against the architecture
 
 Goal: $ARGUMENTS
+
+The structure as it is, printed by `arch-check.py` (`status`, `digest`, `blocks`) when this command was typed; none of the three is run again unless a file changed since:
+
+!`python3 claude-artifacts/dp-arch/scripts/arch-check.py --config <arch dir>/arch-check.json status`
+
+!`python3 claude-artifacts/dp-arch/scripts/arch-check.py --config <arch dir>/arch-check.json digest`
+
+!`python3 claude-artifacts/dp-arch/scripts/arch-check.py --config <arch dir>/arch-check.json blocks`
 
 Do the steps in order. Each line attaches the file that says how. The project's part, when there is one, wins. A step before the last whose file is not attached: stop, and tell the owner to type `/dp-arch check` (the link `claude-artifacts/dp-arch` leads nowhere here).
 

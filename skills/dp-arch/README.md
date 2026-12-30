@@ -12,7 +12,7 @@ dp-arch holds what is the same in every project: the rules, the steps of the com
 | After the change | `/dp-arch-review <range or plan file>` | Reviews the commits against the plan and every structure and design rule. `overview` and `full` review the tree |
 | Then | `/dp-arch-snapshot` | Runs the check, refreshes and stamps the stale docs, writes what the change is the first to need |
 
-A command file in the project is a numbered list of the files it attaches. Read it to see what the command does; add or remove a line to change it.
+A command file in the project is a numbered list of the files it attaches; those of plan and snapshot first print the state of the structure. Read it to see what the command does; add or remove a line to change it. When such a print fails (no link, a broken config), the command stops with the script's message: type `/dp-arch check`.
 
 ## The parts of this dir
 

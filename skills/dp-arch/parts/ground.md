@@ -1,6 +1,6 @@
 # Ground: what is there, before anything is decided
 
-A plan, a snapshot doc and a review result state only what was run or read for them. Run the commands in the project root; take nothing about the structure from memory or from an earlier session.
+A plan, a snapshot doc and a review result state only what was run or read for them. Run the commands in the project root; take nothing about the structure from memory or from an earlier session. The command file may have printed the first three already.
 
 | Run or read | Gives |
 |---|---|

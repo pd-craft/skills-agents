@@ -3602,6 +3602,30 @@ print("loaded")
         self.assertTrue(proc.stdout.startswith("[cards:unknown-include] profile:ts/ts.md: "), msg=proc.stdout)
 
 
+class CommandSkeletonTests(unittest.TestCase):
+    """The views that a command file prints when it is typed: allowed, one plain command each, run through the project's link."""
+
+    TEMPLATES = SCRIPT.parent.parent / "templates"
+
+    def test_each_printed_view_is_allowed_word_for_word_and_runs_in_a_project(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            write(project / "arch/arch-check.json", json.dumps({"config_version": 1, "repos": {"code": ".."}}))
+            (project / "claude-artifacts").mkdir()
+            (project / "claude-artifacts/dp-arch").symlink_to(SCRIPT.parent.parent)
+            for name in ("plan", "snapshot"):
+                text = (self.TEMPLATES / f"skeleton-{name}.md").read_text(encoding="utf-8").replace("<arch dir>", "arch")
+                commands = re.findall(r"^!`([^`]+)`$", text, re.M)
+                self.assertEqual([command.split()[-1] for command in commands], ["status", "digest", "blocks"], msg=name)
+                allowed = parse_frontmatter(text)["allowed-tools"]
+                self.assertEqual(allowed, ", ".join(f"Bash({command})" for command in commands), msg=name)
+                for command in commands:
+                    self.assertNotRegex(command, r"[|&;<>$(){}*]")  # a permission rule matches the whole command
+                    proc = subprocess.run(command.split(), capture_output=True, text=True, cwd=project, env=ENV)
+                    self.assertEqual((proc.returncode, proc.stderr), (0, ""), msg=command)
+                    self.assertTrue(proc.stdout.strip(), msg=command)
+
+
 class ShippedTemplateTests(unittest.TestCase):
     """The shipped config template is valid JSON and checks clean in an empty repo once filled with the minimum."""
 
