@@ -61,7 +61,7 @@ Config format (JSON, versioned):
         "can_wire_impl": true,
         "allow_impure": true,                           // the matched files get no impure-import finding
         "allow_patterns": true,                         // the matched files get no forbidden-pattern finding (modes text and lint)
-        "may_import_kinds": ["service_impl"]            // added to the kind's own list
+        "may_import_kinds": ["service_impl"]            // added to the kind's own list; as with can_wire_impl, the imports of the matched files then count for no block cycle
       }
     ],
     "cards": {                                          // optional: without it `cards` and `stale` find nothing, `cards-for` knows the profile cards only, `stamp` fails
@@ -96,7 +96,9 @@ one by the name of a package of the repo (`name` in a package.json outside the e
 (`unresolved-import`): both would pass as third-party packages. Mode `cover` checks that each source file belongs to a kind and that each block
 holds the files its kind asks for (`required_globs`). `cover`, `all` and `status` also name the kinds without a file (`--json`:
 `empty_kinds`; `status` prints their number): no source file of the kind's language lies in its globs, or an earlier kind
-takes each. Such a kind may be a planned place, so it is no finding and changes no exit code.
+takes each. Such a kind may be a planned place, so it is no finding and changes no exit code. `deps`, `all` and `status`
+name in the same way the block cycles that only the imports of exempted files close (`can_wire_impl` or `may_import_kinds`
+of an exemption), with the exemption (`--json`: `hidden_cycles`).
 Mode `cards` finds a project card whose `paths:` match no file (`empty-card`; a profile's card that matches none is no
 finding), and in the `include:` of either a name that is no Markdown file of this skill's dir (`unknown-include`).
 Mode `cards-for <source file>...` (not in `all`) prints what to read before an edit of these files, one path per line and
@@ -234,6 +236,8 @@ class SourceFile:
     extra_may_import_kinds: set[str] = field(default_factory=set)
     allow_impure: bool = False
     allow_patterns: bool = False
+    # Globs of the exemptions that let this file import more than its kind may: its imports count for no block cycle
+    import_exemptions: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -468,6 +472,7 @@ def discover_files(
     languages = config.get("languages", {})
     exemptions = [
         (
+            e["glob"],
             compile_glob(e["glob"]),
             bool(e.get("can_wire_impl", False)),
             set(e.get("may_import_kinds", [])),
@@ -548,8 +553,11 @@ def discover_files(
                 extra_kinds: set[str] = set()
                 allow_impure = False
                 allow_patterns = False
-                for ex_glob, ex_wire, ex_kinds, ex_impure, ex_patterns in exemptions:
-                    if ex_glob.match(rel):
+                import_exemptions: list[str] = []
+                for ex_glob, ex_re, ex_wire, ex_kinds, ex_impure, ex_patterns in exemptions:
+                    if ex_re.match(rel):
+                        if ex_kinds or (ex_wire and not (matched_kind and matched_kind.can_wire_impl)):
+                            import_exemptions.append(ex_glob)
                         if ex_wire:
                             can_wire = True
                         extra_kinds |= ex_kinds
@@ -572,6 +580,7 @@ def discover_files(
                         extra_may_import_kinds=extra_kinds,
                         allow_impure=allow_impure,
                         allow_patterns=allow_patterns,
+                        import_exemptions=import_exemptions,
                     )
                 )
     return discovered
@@ -730,6 +739,43 @@ def _find_cycles(graph: dict[str, set[str]]) -> list[list[str]]:
         if n not in indices:
             strongconnect(n)
     return cycles
+
+
+def _cycle_text(blocks: list[str]) -> str:
+    return " -> ".join([*blocks, blocks[0]])
+
+
+def _block_graph(
+    resolved: list[tuple[SourceFile, str, set[TargetInfo]]],
+) -> tuple[dict[str, set[str]], dict[tuple[str, str], set[str]]]:
+    """The imports between blocks: the graph that the cycle check reads, and each edge that only exempted files make, with
+    the globs of their exemptions."""
+    graph: dict[str, set[str]] = {}
+    exempted: dict[tuple[str, str], set[str]] = {}
+    for sf, _raw_imp, targets in resolved:
+        for tgt in targets:
+            if tgt.block == sf.block:
+                continue
+            if sf.import_exemptions:
+                exempted.setdefault((sf.block, tgt.block), set()).update(sf.import_exemptions)
+            else:
+                graph.setdefault(sf.block, set()).add(tgt.block)
+    return graph, {edge: globs for edge, globs in exempted.items() if edge[1] not in graph.get(edge[0], ())}
+
+
+def hidden_cycles(config: dict[str, Any], kinds: list[KindSpec], files: list[SourceFile]) -> list[dict[str, list[str]]]:
+    """The block cycles that only imports of exempted files close or widen, each with these exemptions: a note, never a
+    finding."""
+    graph, exempted = _block_graph(resolve_imports(config, files, kinds)[0])
+    found = _find_cycles(graph)
+    whole = {block: set(targets) for block, targets in graph.items()}
+    for block, target in exempted:
+        whole.setdefault(block, set()).add(target)
+    return [
+        {"blocks": cyc, "exemptions": sorted({g for edge, globs in exempted.items() if set(edge) <= set(cyc) for g in globs})}
+        for cyc in _find_cycles(whole)
+        if cyc not in found
+    ]
 
 
 def _is_relative(raw_imp: str) -> bool:
@@ -1057,7 +1103,6 @@ def run_deps(
                 )
             )
     resolved, _ = resolve_imports(config, files, kinds)
-    block_graph: dict[str, set[str]] = {}
     impure_reported: set[tuple[str, str]] = set()
 
     for sf, raw_imp, targets in resolved:
@@ -1111,10 +1156,6 @@ def run_deps(
                         )
                     )
                 continue
-
-            # Record cross-block edge for cycle detection (unless this file is an exemption rig)
-            if not sf.extra_may_import_kinds and not (sf.can_wire_impl and not k.can_wire_impl):
-                block_graph.setdefault(sf.block, set()).add(tgt.block)
 
             # Rule: forbidden target blocks for this kind
             for fb in k.forbidden_blocks:
@@ -1191,12 +1232,12 @@ def run_deps(
     violations.extend(_unresolved_languages(config, files, resolved))
 
     # Cycle check across blocks
-    for cyc in _find_cycles(block_graph):
+    for cyc in _find_cycles(_block_graph(resolved)[0]):
         violations.append(
             Violation(
                 mode="deps",
                 rule="cycle",
-                file=" -> ".join(cyc + [cyc[0]]),
+                file=_cycle_text(cyc),
                 detail=f"block dependency cycle across {len(cyc)} blocks",
             )
         )
@@ -1974,6 +2015,7 @@ def run_status(
         "watched": watched,
         "lint": len(lint),
         "empty_kinds": kinds_without_file(config, kinds, files),
+        "hidden_cycles": hidden_cycles(config, kinds, files),
     }
 
 
@@ -1991,6 +2033,8 @@ def format_status(status: dict[str, Any]) -> str:
         line += f" · {known} known"
     if status["empty_kinds"]:
         line += f" · {len(status['empty_kinds'])} kind(s) without a file"
+    if status["hidden_cycles"]:
+        line += f" · {len(status['hidden_cycles'])} block cycle(s) hidden by an exemption"
     return line
 
 
@@ -2084,6 +2128,7 @@ def main(argv: list[str] | None = None) -> int:
     active_violations, suppressed_violations = run_checks(config, repos, kinds, files, baseline, modes, profiles_dir)
     suppressed = len(suppressed_violations)
     empty_kinds = kinds_without_file(config, kinds, files) if "cover" in modes else []
+    cycles = hidden_cycles(config, kinds, files) if "deps" in modes else []
 
     if args.as_json:
         payload = {
@@ -2094,6 +2139,7 @@ def main(argv: list[str] | None = None) -> int:
             "suppressed": suppressed,
             "stale": stale_reports,
             "empty_kinds": empty_kinds,
+            "hidden_cycles": cycles,
         }
         print(json.dumps(payload, indent=2))
     else:
@@ -2103,6 +2149,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"({suppressed} known finding(s), still to fix)")
         if empty_kinds:
             print(f"({len(empty_kinds)} kind(s) without a file, no failure: {_code_list(empty_kinds)})")
+        if cycles:
+            named = "; ".join(f"{_cycle_text(c['blocks'])} by {_code_list(c['exemptions'])}" for c in cycles)
+            print(f"({len(cycles)} block cycle(s) hidden by an exemption, no failure: {named})")
         for r in stale_reports:
             if r["status"] == "stale":
                 print(f"[stale] {r['card']} (since {r['checked']}): {len(r['changed'])} watched file(s) changed, e.g. {r['changed'][0]}")

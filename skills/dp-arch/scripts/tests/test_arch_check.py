@@ -371,6 +371,63 @@ class ArchCheckFixtureTests(unittest.TestCase):
         rc, data, err = run_cli(self.config_path, "deps")
         self.assertEqual((rc, data["violations"]), (0, []), msg=err)
 
+    def _exempt_cycle(self) -> None:
+        """services/alpha imports domain/math; the way back exists only in the exempt rig."""
+        write(
+            self.code / "core/src/commonTest/kotlin/com/example/domain/math/WiringRigTests.kt",
+            "package com.example.domain.math\nimport com.example.services.alpha.impl.AlphaImpl\nclass WiringRigTests\n",
+        )
+
+    def test_a_cycle_that_an_exemption_hides_is_noted_and_fails_nothing(self) -> None:
+        self._exempt_cycle()
+        glob = self._base_config()["exemptions"][0]["glob"]
+        note = f"(1 block cycle(s) hidden by an exemption, no failure: domain/math -> services/alpha -> domain/math by `{glob}`)"
+        for mode, ok in (("deps", "OK (deps)"), ("all", "OK (deps, cover, cards, text, stale)")):
+            rc, out, err = run_cli(self.config_path, mode, as_json=False)
+            self.assertEqual((rc, out.splitlines()), (0, [note, ok]), msg=err)
+            rc, data, err = run_cli(self.config_path, mode)
+            self.assertEqual((rc, data["violations"], data["hidden_cycles"]), (
+                0, [], [{"blocks": ["domain/math", "services/alpha"], "exemptions": [glob]}],
+            ), msg=err)
+        rc, out, err = run_cli(self.config_path, "cover", as_json=False)
+        self.assertEqual((rc, out), (0, "OK (cover)\n"), msg=err)
+        rc, out, err = run_cli(self.config_path, "gate", as_json=False)
+        self.assertEqual((rc, out.splitlines()), (0, ["gate structure: ok", "gate: ok (0 gates)"]), msg=err)
+
+        line = "arch: clean (deps 0, cover 0, cards 0, text 0, stale 0 of 0) · 1 block cycle(s) hidden by an exemption"
+        rc, out, err = run_cli(self.config_path, "status", as_json=False)
+        self.assertEqual((rc, out), (0, f"{line}\n"), msg=err)
+        _, status, _ = run_cli(self.config_path, "status")
+        self.assertEqual((status["clean"], len(status["hidden_cycles"]), status["line"]), (True, 1, line))
+
+    def test_a_cycle_that_is_a_finding_is_no_hidden_one_until_an_exempt_import_adds_a_block(self) -> None:
+        # The rig's way back runs beside the same import of a file that no exemption matches: the cycle is a finding
+        self._exempt_cycle()
+        cfg = self._base_config()
+        next(k for k in cfg["kinds"] if k["name"] == "domain")["may_import_kinds"].append("service_api")
+        write(self.config_path, json.dumps(cfg))
+        write(
+            self.code / "core/src/commonMain/kotlin/com/example/domain/math/Back.kt",
+            "package com.example.domain.math\nimport com.example.services.alpha.api.AlphaApi\nclass Back\n",
+        )
+        rc, data, err = run_cli(self.config_path, "deps")
+        self.assertEqual((rc, [v["rule"] for v in data["violations"]], data["hidden_cycles"]), (1, ["cycle"], []), msg=err)
+
+        glob = "**/RigToBeta.kt"
+        cfg["exemptions"].append({"glob": glob, "reason": "test rig", "can_wire_impl": True, "may_import_kinds": ["*"]})
+        write(self.config_path, json.dumps(cfg))
+        write(
+            self.code / "core/src/commonTest/kotlin/com/example/domain/math/RigToBeta.kt",
+            "package com.example.domain.math\nimport com.example.services.beta.api.BetaApi\nclass RigToBeta\n",
+        )
+        write(
+            self.code / "core/src/commonMain/kotlin/com/example/services/beta/api/BetaApi.kt",
+            "package com.example.services.beta.api\nimport com.example.services.alpha.api.AlphaApi\ninterface BetaApi\n",
+        )
+        rc, data, err = run_cli(self.config_path, "deps")
+        self.assertEqual([(v["rule"], v["file"]) for v in data["violations"]], [("cycle", "domain/math -> services/alpha -> domain/math")], msg=err)
+        self.assertEqual(data["hidden_cycles"], [{"blocks": ["domain/math", "services/alpha", "services/beta"], "exemptions": [glob]}])
+
     def test_an_import_of_a_generated_class_or_header_is_no_finding(self) -> None:
         write(self.code / "package.json", '{"name": "org.gen.Build"}')
         write(
@@ -1078,6 +1135,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "watched": 2,
             "lint": 0,
             "empty_kinds": [],
+            "hidden_cycles": [],
             "line": "arch: deps 1, cover 1, cards 1, text 0, fixed 0, stale 1 of 2",
         })
         self.assertEqual(data["line"], out.rstrip("\n"))
@@ -1125,6 +1183,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "watched": 1,
             "lint": 0,
             "empty_kinds": [],
+            "hidden_cycles": [],
             "line": "arch: clean (deps 0, cover 0, cards 0, text 0, stale 0 of 1) · 3 known",
         })
 
@@ -1157,6 +1216,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "watched": 1,
             "lint": 0,
             "empty_kinds": [],
+            "hidden_cycles": [],
             "line": "arch: deps 0, cover 0, cards 0, text 0, fixed 1, stale 0 of 1 · 1 known",
         })
 
