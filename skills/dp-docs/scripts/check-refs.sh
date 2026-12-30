@@ -125,15 +125,20 @@ named() {
 }
 
 check_index() {
-  local docs="$top/docs" d rel name text ln cand link sub
+  local docs="$top/docs" d rel name text ln cand link sub only
   [[ -d "$docs" ]] || die "no docs dir: $docs"
   [[ -f "$docs/INDEX.md" ]] || report "docs: no INDEX.md"
-  # Kind dirs (children of docs/) and plan dirs (children of docs/plans/) must have an INDEX.md.
+  # Kind dirs (children of docs/) and plan dirs (children of docs/plans/) must have an INDEX.md;
+  # a plan dir that holds its plan file 00-plan.md and nothing else needs none yet.
   for sub in "$docs"/*/ "$docs"/plans/*/; do
     [[ -d "$sub" && ! -L "${sub%/}" ]] || continue
     rel=${sub#"$top"/}
     [[ "$rel" == docs/tmp/* ]] && continue
     ignored "$rel" && continue
+    if [[ "$rel" == docs/plans/*/ ]]; then
+      only=("$sub"*)
+      [[ ${#only[@]} -eq 1 && "${only[0]}" == "${sub}00-plan.md" ]] && continue
+    fi
     [[ -f "$sub/INDEX.md" ]] || report "${rel%/}: no INDEX.md"
   done
   # Dangling symlinks anywhere under docs/ except tmp/ and ignored paths.

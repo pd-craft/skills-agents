@@ -287,6 +287,10 @@ mkdir -p docs/reviews docs/plans/2026-01-05-beta
 echo "x" > docs/reviews/2026-01-01-r.md
 echo "x" > docs/plans/2026-01-05-beta/wave-1.md
 printf -- '| `2026-01-05-beta/` | 3 | todo | Second plan |\n' >> docs/plans/INDEX.md
+mkdir -p docs/plans/2026-01-06-gamma docs/plans/2026-01-07-delta
+echo "x" > docs/plans/2026-01-06-gamma/00-plan.md
+echo "x" > docs/plans/2026-01-07-delta/00-plan.md; echo "x" > docs/plans/2026-01-07-delta/01-design.md
+printf -- '| `2026-01-06-gamma/` | 4 | todo | Plan file alone |\n| `2026-01-07-delta/` | 5 | todo | Plan file and a design file |\n' >> docs/plans/INDEX.md
 echo "x" > docs/tmp/2026-01-01-0000-abcd1234/another.md
 echo "x" > docs/research-local/more.md
 expect 1 "index findings" "$REFS" --index
@@ -296,6 +300,8 @@ has "index missing dir" "docs/analysis: missing ghost-dir/"
 has "index dangling" "docs/research: dangling symlink 2026-01-01-link.md"
 has "index kind dir without INDEX" "docs/reviews: no INDEX.md"
 has "index plan dir without INDEX" "docs/plans/2026-01-05-beta: no INDEX.md"
+lacks "index plan dir with its plan file alone needs no INDEX" "2026-01-06-gamma"
+has "index plan dir with a second file needs an INDEX" "docs/plans/2026-01-07-delta: no INDEX.md"
 has "index docs not listing reviews" "docs: not indexed reviews"
 lacks "index skips tmp" "tmp"
 lacks "index skips ignored" "research-local"
@@ -304,7 +310,7 @@ lacks "index skips dotfile" ".hidden"
 lacks "index skips dated subdirs" "sub"
 lacks "index spaced name indexed" "file with space.md"
 lacks "index dangling not also unindexed" "not indexed 2026-01-01-link.md"
-nlines "index finding count" 7
+nlines "index finding count" 8
 rm -f docs/research/2026-01-01-link.md docs/research/INDEX.md
 expect 1 "index kind dir lost INDEX" "$REFS" --index
 has "index research no INDEX" "docs/research: no INDEX.md"

@@ -16,7 +16,7 @@ The project's CLAUDE.md wins: it names the living docs, may add or drop kind dir
 | Path | Holds | Notes |
 |---|---|---|
 | `docs/` root | Living docs only (CLAUDE.md names them) + `INDEX.md` | Undated, kept current in place, edited in the same change as what they describe |
-| `plans/` | One dated dir per plan | It holds the plan file `00-plan.md`, what else belongs to the plan (§4) and its own `INDEX.md`. What is inside the plan file and how its progress is tracked: `plan/form.md` of the skill `dp-arch` |
+| `plans/` | One dated dir per plan | It holds the plan file `00-plan.md`, what else belongs to the plan (§4) and, from its second file on, its own `INDEX.md` (§2). What is inside the plan file and how its progress is tracked: `plan/form.md` of the skill `dp-arch` |
 | `analysis/` | Investigations of own code or data | |
 | `reviews/` | Reviews (code, rule checks) | |
 | `research/` | External sources | Research made inside a brainstorm: a relative symlink here (`ln -s ../brainstorm/<dir>/<file> docs/research/<file>`), indexed |
@@ -29,7 +29,7 @@ A project may add or drop kind dirs in its CLAUDE.md; every kind dir follows §2
 
 ## 2. INDEX.md
 
-- Every kind dir and plan dir has an `INDEX.md`, a plan dir with `00-plan.md` alone too: one table row per file or subdir, name in backticks (dirs with a trailing `/`).
+- Every kind dir and plan dir has an `INDEX.md`: one table row per file or subdir, name in backticks (dirs with a trailing `/`). A plan dir gets its `INDEX.md` with its second file: with `00-plan.md` alone it needs none.
 - One table shape: `| File | What |`, rows in build or date order. What: one clause, about 100 characters; details live in the file. No row holds a status, a plan's row neither. A table in another shape stays as it is until its owner converts it. Other subdirs (dated dirs, `baselines/`) are named in their parent's INDEX.md and get their own only when they are navigated on their own.
 - Find docs through the INDEX.md files, not by listing or grepping the tree.
 - A new, moved or removed file or dir updates its dir's INDEX.md in the same commit.
@@ -82,7 +82,7 @@ A project may add or drop kind dirs in its CLAUDE.md; every kind dir follows §2
 | `doc-track.sh close <file>` | Closes a document (§9): writes line 1 `Status: YYYY-MM-DD HH:MM closed` and appends ` · closed YYYY-MM-DD HH:MM` to its one entry (a list item starting with its backticked path, or a table cell that is exactly it; not in § Superseded) in the nearest INDEX.md above it. Refuses: a closed file (either mark), a symlink, a non-`.md` file, an INDEX.md, a file in the `docs/` root, no INDEX.md above, not exactly one entry |
 | `doc-track.sh is-closed <file>` | Exit 0 when either mark is present, 1 when not |
 | `check-refs.sh [--roots <d1>:<d2>] [files…]` | Dead path references: `file:line: missing <path>`. Default files: Markdown changed against HEAD + untracked, never `docs/tmp/`. Roots also from env `CHECK_REFS_ROOTS` |
-| `check-refs.sh --index [--roots …]` | Every docs dir with an INDEX.md: `dir: not indexed <name>` (child not named), `dir: missing <name>` (backticked name found neither in the dir, its subtree, the top level nor a root); `dir: dangling symlink <name>`; `dir: no INDEX.md` for a kind or plan dir |
+| `check-refs.sh --index [--roots …]` | Every docs dir with an INDEX.md: `dir: not indexed <name>` (child not named), `dir: missing <name>` (backticked name found neither in the dir, its subtree, the top level nor a root); `dir: dangling symlink <name>`; `dir: no INDEX.md` for a kind dir, and for a plan dir that holds more than `00-plan.md` |
 
 - doc-track: file args relative to the cwd; `log`, `row` and `close` refuse a closed document; atomic write; exit 2 on refusal, file unchanged. Its subcommands for plans in the older form: §10.
 - check-refs: candidates are code spans and link targets holding `/` or a known file extension; it skips templates (`<>{}*$…`, `YYYY`, `NN-`), spans with spaces, URLs, slash commands, `#anchor` and `:line` suffixes, fenced blocks, and history (`## Superseded`, `## Log`, lines starting `- YYYY-MM-DD`, closed documents whole). It resolves from the file's dir, the git top level and each root; a bare name in a code span passes when a file of that name exists anywhere there. Git-ignored paths are not indexed. Exit 0 clean, 1 findings, 2 usage.
