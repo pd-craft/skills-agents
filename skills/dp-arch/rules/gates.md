@@ -13,7 +13,7 @@ How a rule is held, and what happens with a break of one. The rules themselves a
 A code convention that stands elsewhere in a card is a convention all the same.
 
 ## One rule, one gate
-- A rule has one gate, the strongest that can hold it (`structure.md` § 6); the structure check there is `arch-check.py`. Import boundaries may have a tool of the language as theirs: same section.
+- A rule has one gate, the strongest that can hold it (`structure.md` § 6); the structure check there is `arch-check.py`. It alone holds the import rules between blocks and kinds; a tool of the language holds only what the kinds table cannot express: same section.
 - A line of a rule file or of a card ends with its gate in brackets: the gate that reports a break by itself, where the project has turned it on (a preset adopted, a pattern in the config). A gate sees only a part of a rule (imports, file names, single lines), so review checks every line of structure and of a design rule, with or without a bracket.
 - A plain ban is stated once, with the setting that holds it (a compiler or linter preset, a pattern of the config). A card repeats it only as the pattern to write instead.
 - A text pattern marked `lint` is the linter of last resort: for a convention that no compiler setting and no linter rule of the language holds.
@@ -28,4 +28,4 @@ A code convention that stands elsewhere in a card is a convention all the same.
 - Only `baseline --add` puts findings on the list, and only with the owner's yes.
 - The list holds structure findings and, counted apart, those of `lint` patterns; each entry names its mode. A fixed finding fails that mode until `arch-check.py baseline` takes it off the list; commit the list with the fix.
 - A pattern that is marked `lint` later changes its mode: its known entries count as fixed and its findings as new, until `baseline --add` is run.
-- What a compiler or linter reports in existing code never goes on the list: it is adopted as the preset's `README.md` says (the tool's own baseline, changed lines only, or one setting or target after the other). One exception: a break of an import boundary that waits in a tool's baseline stands on the list too, because the check finds it as well.
+- What a compiler or linter reports in existing code never goes on the list: it is adopted as the preset's `README.md` says (the tool's own baseline, changed lines only, or one setting or target after the other). A break of an import rule of the kinds table is the check's finding, also where a tool still has a copy of the rule: it waits on the known list only.

@@ -18,7 +18,7 @@ A fact that can be derived is not described; a rule that can be checked is not l
 |---|---|---|
 | Check config | The checked rules; exemptions, each with its reason | A finding that is still to be fixed |
 | Known list | Findings still to be fixed | Anything intended |
-| Map | What places new work: rules across kinds; naming and placing rules; what adding a file, a block, a kind or a flow doc takes beyond `structure.md`; who owns which state and thread, once there is more than one owner; intended exceptions the config cannot express, with reasons; pointers to flows, cards and decisions | An inventory (blocks, files, symbols, state fields), a feature description, plan content, a finding, a value, a rule of a rule file of dp-arch |
+| Map | What places new work: rules across kinds; naming and placing rules; what adding a file, a block, a kind or a flow doc takes beyond `structure.md`; who owns which state and thread, once there is more than one owner; intended exceptions the config cannot express, with reasons; which gate holds what, while an import rule stands in two (`structure.md` § 6); pointers to flows, cards and decisions | An inventory (blocks, files, symbols, state fields), a feature description, plan content, a finding, a value, a rule of a rule file of dp-arch |
 | Flow, one per end-to-end path | The hops between blocks and API dirs, the thread of each hop, the failure branches, the measuring points, the flow's budget or the pointer to it | Steps inside one block |
 | Card, one per block or language | What matters only while editing the files its `paths:` match: contracts, traps, patterns to follow, each with its gate in brackets when it has one | Import rules, values that the project's decisions doc holds |
 

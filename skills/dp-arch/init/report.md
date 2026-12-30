@@ -9,5 +9,6 @@
    - in each other clone or worktree: the link, when it is git-ignored, and the commit hook; on each other host: § Install of the common repo's `README.md`;
    - a preset that was not verified (`presets/README.md`, column "Verified");
    - the card lines whose preset was not adopted: until then review alone holds such a design rule, and nothing holds such a code convention;
+   - an import rule that still stands in the kinds and in a tool: the line in the map that says which gate holds it (`structure.md` § 6);
    - commits left open.
 6. What comes next: `/dp-arch-plan <goal>` for the first change of structure. The map, a flow doc, a card and the known list are written when first needed, none by set-up.

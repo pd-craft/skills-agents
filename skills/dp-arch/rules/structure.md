@@ -1,6 +1,6 @@
 # Conventions: structure rules for every language
 
-Read when planning, when placing something a plan did not, and at review; a coder gets them only through the plan, rule 1.14 also by the card. The rules for the code itself: `design.md`. A project's own rule or recorded exception wins over a rule here. The bracket after a rule names its gate, a part of the structure check (for an import boundary, § 6 may put a tool in its place) or the compiler; review checks every rule.
+Read when planning, when placing something a plan did not, and at review; a coder gets them only through the plan, rule 1.14 also by the card. The rules for the code itself: `design.md`. A project's own rule or recorded exception wins over a rule here. The bracket after a rule names its gate, a part of the structure check or the compiler (§ 6); review checks every rule.
 Rules 1.7 to 1.9, 1.13 and 5.2 and two rows of § 2 are in `structure-store.md`: the structure rules of the architecture with a store, effects and a functional core.
 
 - **Block**: the files of one concern, in one dir. **Kind**: the role a block or a part of it plays, with its import rules.
@@ -68,7 +68,8 @@ Rule 2: `structure-store.md`.
 ## 6. Gates
 One rule has one gate, the strongest that can hold it. A structure or design rule: compiler setting, then linter rule, then structure check (its text gate too), then boundary test. A code convention: compiler setting, then linter rule, then, where the language has no such rule, a lint pattern of the check.
 
-Import boundaries are held by the structure check, or by a tool of the language that holds more than it (cycles between files, static against dynamic imports, entry points), which the `presets/README.md` of the language's profile names. Where such a tool is the gate:
-- It runs where the project's other gates run: the config's `gates`, or a commit hook the project already has.
-- The check config still names the kinds, because planning and review read them (`digest`, `blocks`).
-- A new finding of the check means that the config and the tool no longer say the same: make them agree.
+A boundary rule goes by its home, not by which gate is stronger: it has one home and is never written in two gates.
+- The kinds table of the check config is the home of the import rules between blocks and kinds, because planning and review read it (`blocks`, `digest`). The structure check holds them.
+- A stronger tool of the language holds only what the table cannot express: for example a file cycle inside one block, on-demand loading, `export *`, third-party packages, files the check does not read. The `presets/README.md` of the language's profile names such tools. It runs where the project's other gates run: the config's `gates`, or a commit hook the project already has.
+- Where a project already has a rule in both, its map says which gate holds what, and the copy in the tool goes when the tool's config is next changed.
+- Known breaks stand in one list, where the rule lives: the known list of the check, or the tool's own baseline.

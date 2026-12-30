@@ -10,7 +10,7 @@ watch:
 <!-- fill: keep only the sections that have content; delete this line -->
 
 ## Rules across kinds
-<!-- fill: the project's rules that span kinds and that structure.md and structure-store.md of dp-arch do not state (generic rules by pointer only), and the intended exceptions that the config cannot express, each with its reason; delete this line -->
+<!-- fill: the project's rules that span kinds and that structure.md and structure-store.md of dp-arch do not state (generic rules by pointer only), the intended exceptions that the config cannot express, each with its reason, and which gate holds what while an import rule stands in the check config and in a tool (structure.md § 6); delete this line -->
 
 ## Naming
 <!-- fill: the prefix or suffix each type role takes, and the naming rules that only this project has; generic rules: structure.md § 3; delete this line -->

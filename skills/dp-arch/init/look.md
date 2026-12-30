@@ -8,7 +8,7 @@ Writes nothing.
 | Repos | `git rev-parse --show-toplevel`: one repo, or a docs repo beside a code repo; ask when unclear. No git repository, and the owner wants none: stop (modes `stale` and `stamp` and a commit hook need git) |
 | Languages | `git ls-files -co --exclude-standard \| sed -n 's/.*\.//p' \| sort \| uniq -c \| sort -rn \| head -15`, matched with `extensions` in each `<dp-arch>/profiles/*/language.json`. A language without a profile: `unverified: no profile` |
 | Build, compiler and linter configs | The files that each profile's `presets/README.md` names under "Goes to", the build files, the CI files, the file that `git rev-parse --git-path hooks/pre-commit` names |
-| Import boundaries that a linter or another tool holds | Its config. Say which holds more, by the profile's `presets/README.md`: the tool or the structure check. The tool: it stays the gate, and the kinds of the config repeat its rules (`structure.md` § 6). The structure check: propose to drop the tool's import rules |
+| Import rules that a linter or another tool holds | Its config. Say for each whether the kinds table can express it (`structure.md` § 6; the profile's `presets/README.md`). It can: the table is its home, and the copy in the tool is to be dropped. It cannot: it stays in the tool |
 | A set-up that is there | `docs/architecture/arch-check.json`, else `git ls-files '*arch-check.json'`; its dir is the `<arch dir>`. Where that is not `docs/architecture`, every call of the two scripts below takes `--config <arch dir>/arch-check.json`. Then `.claude/skills/`, `.claude/agents/`, `.claude/rules/`, `.claude/settings.json`, `claude-artifacts/` |
 
 Then give each item of step 3's table its state:

@@ -27,7 +27,7 @@ Everything else is decided by the recommended answer.
 | 2 | The kinds: names, dirs, `may_import_kinds` (the state API is a kind of its own), which are `pure`, which wire implementations; what stays out | Always when the table is new: show it |
 | 3 | Whether the project has a store, effects and a functional core. The answer sets `rule_sets` in the config (`templates/README.md`). Without them the config also leaves out the kinds for state and effects | When the files do not show it |
 | 4 | Exemptions, each with its reason | With the kinds, in the same question; not the one that `layout.md` asks for |
-| 5 | What holds the import boundaries, as step 1 found | When rules of a tool are to be dropped |
+| 5 | Which import rules of a tool the kinds table takes over, as step 1 found; their copy in the tool goes now, or when the tool's config is next changed | When a tool has such a copy |
 | 6 | The presets and lint patterns to adopt now, each with the way existing code adopts it (`presets/README.md`; a lint pattern: the known list) | When a file that exists changes, or existing code gets findings |
 | 7 | `gates`: the project's compile, lint and test commands, in that order | When the files name none, or several that could be meant |
 | 8 | Where the gate runs besides the rule file: a commit hook, CI, both or neither. CI: how the runner gets the common repo | When a hook or a CI step is recommended |

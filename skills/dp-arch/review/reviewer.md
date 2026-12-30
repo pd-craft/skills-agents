@@ -69,7 +69,7 @@ Paths relative to the run's `code/`; commands run there in a subshell (`(cd <run
 
 | # | Check | Rule | Start |
 |---|---|---|---|
-| 1 | Block boundaries: the structure check (§ Method) is clean across every language; where a tool is the gate of the import boundaries, its config says the same as the kinds | config, map, `structure.md` § 6 | `arch-check.py --config <run dir>/arch-check.json all`; the tool's config |
+| 1 | Block boundaries: the structure check (§ Method) is clean across every language; where a tool holds import rules too, they are only rules that the kinds table cannot express, or the map says which gate holds what | config, map, `structure.md` § 6 | `arch-check.py --config <run dir>/arch-check.json all`; the tool's config |
 | 2 | Build modules: roles and direction | map | the build files of slice 00 |
 | 3 | State: one instance with one owner; one entry for changes; the transition pure; side effects only in effects; no writable copy of state outside the state implementation | `design-store.md` rule 2, `structure.md` and `structure-store.md` § 1, map | the state API and who builds its implementation |
 | 4 | Functional core, thin shell: logic in the kinds of pure logic and services; shell, rendering and IO code only gathers inputs and applies results | `design-store.md` rule 1 | read the shell files in scope |

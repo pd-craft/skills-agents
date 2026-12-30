@@ -17,7 +17,7 @@ Read at set-up and before editing the check config. Patterns for writing the cod
 | Left to review | | Who calls the factory, since each importer of the barrel can; what the file that declares the interface imports, and the purity of a state API: the check sees the barrel as the API, not that file |
 
 - A new project takes (a), which the check holds whole; (b) is for a project that has barrels.
-- The language has no visibility between "this file" and "everyone": what a file exports, any file can import. Only the import gate (`structure.md` § 6) keeps the rest of a block private.
+- The language has no visibility between "this file" and "everyone": what a file exports, any file can import. Only the structure check (`structure.md` § 6) keeps the rest of a block private.
 - `aliases` in the config repeats `paths` of `tsconfig.json`: `{"@/": "src/", "@test/": "test/"}`; `{}` in a project without aliases, whose relative imports resolve all the same.
 
 ## Greenfield layout
