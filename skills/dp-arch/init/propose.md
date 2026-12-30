@@ -9,8 +9,8 @@ Read first, by path: `<dp-arch>/rules/structure.md` and `structure-store.md`; fo
 
 **Brownfield.** Never move a file to fit a kind.
 1. Write a draft config in the scratch dir: `repos` as absolute paths, `languages` from the profile with its placeholders filled, one kind per role seen in the existing dirs, `"baseline_file": null`, no `cards`.
-2. Run `arch-check.py --config <draft> blocks`, then `cover` and `deps`. Show the blocks, the kinds, the uncovered files, the pure share and the findings counted by rule.
-3. Change the draft and repeat, until `cover` reports no `uncovered-file`. What stays out goes into the language's `exclude_globs` and is settled with the kinds.
+2. Run `arch-check.py --config <draft> blocks`, then `cover` and `deps`. Show the blocks, the kinds, those without a file, the uncovered files, the pure share and the findings counted by rule.
+3. Change the draft and repeat, until `cover` reports no `uncovered-file` and names no kind without a file but a planned place. What stays out goes into the language's `exclude_globs` and is settled with the kinds.
 
 A language without a profile gets the minimum that `templates/README.md` names: no card, no preset.
 

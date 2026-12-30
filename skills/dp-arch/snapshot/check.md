@@ -9,6 +9,7 @@ Run `arch-check.py all` in the project root: the structure against the rules of 
 | `[deps:nothing-resolved]` | No import of that language names a file of the project: its resolver settings do not fit the code, so no boundary of the language is checked | Correct the config's `languages` entry (`profiles/<language>/layout.md`) |
 | `[baseline:fixed]`, exit 1 | A known finding no longer occurs | `gates.md` § Findings |
 | `(<n> known finding(s), still to fix)` | The known list is not empty; no failure | Name the count to the owner |
+| `(<n> kind(s) without a file, no failure: …)` | The kind's globs match no source file of its language, or an earlier kind takes each | A planned place: go on. Else correct the globs or the order of the kinds, or propose to the owner to drop the kind |
 | `[stale] <doc> (since <commit>)` | Watched files of the doc changed since it was compared with the code; no finding, no failure | The refresh step |
 | `[stale:error] <doc>` | Its `checked:` is no commit of the code repo: a new doc that was never stamped | The refresh step |
 | exit 2 | A usage or config error: nothing was checked | The message names the key or the file; correct it and run again |

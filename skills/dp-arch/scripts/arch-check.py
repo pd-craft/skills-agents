@@ -92,7 +92,9 @@ Modes `deps`, `cover`, `cards` and `text` check, `stale` reports watched docs wh
 with every mode but `gate` and `digest`.
 Mode `deps` checks each import (which kinds and blocks it may reach, that another block is reached through its API, bans,
 purity) and that the blocks form no cycle; mode `cover` checks that each source file belongs to a kind and that each block
-holds the files its kind asks for (`required_globs`).
+holds the files its kind asks for (`required_globs`). `cover`, `all` and `status` also name the kinds without a file (`--json`:
+`empty_kinds`; `status` prints their number): no source file of the kind's language lies in its globs, or an earlier kind
+takes each. Such a kind may be a planned place, so it is no finding and changes no exit code.
 Mode `cards` finds a project card whose `paths:` match no file (`empty-card`; a profile's card that matches none is no
 finding), and in the `include:` of either a name that is no Markdown file of this skill's dir (`unknown-include`).
 Mode `cards-for <source file>...` (not in `all`) prints what to read before an edit of these files, one path per line and
@@ -103,8 +105,9 @@ working directory and need not exist yet. Nothing to read: no output (`--json`: 
 relative to the working directory when it lies under it, a file of this skill's dir as claude-artifacts/dp-arch/<path in the
 dir> when that link under the working directory leads to this dir, any other absolute.
 Mode `digest` (not in `all`) prints the config's kinds as a Markdown table: name with its marks (`pure`; `API`: is_api;
-`wires`: can_wire_impl), dirs, what each may import across blocks; under it the `rule_sets`, the globs of the
-exemptions that may wire implementations and the watched docs named without a wildcard.
+`wires`: can_wire_impl), dirs, what each may import across blocks; under it the `forbidden_blocks` and `file_rules` of the
+kinds, the `rule_sets`, the globs of the exemptions that may wire implementations and the watched docs named without a
+wildcard.
 Mode `text` reads each covered file that has an applicable forbidden pattern and reports each matching line once per
 (pattern, stripped line text): its known key is made of these two, so it holds while lines move or a message is reworded.
 Mode `lint` (not in `all`) does the same with the patterns marked "lint": true, which `text` leaves out.
@@ -589,6 +592,14 @@ def run_cover(files: list[SourceFile]) -> list[Violation]:
                 )
             )
     return violations
+
+
+def kinds_without_file(config: dict[str, Any], kinds: list[KindSpec], files: list[SourceFile]) -> list[str]:
+    """The kinds that no listed file and no virtual package belongs to, in config order: a note, never a finding."""
+    used = {sf.kind.name for sf in files if sf.kind is not None}
+    for lcfg in config.get("languages", {}).values():
+        used |= {vinfo["kind"] for vinfo in lcfg.get("virtual_packages", {}).values()}
+    return [k.name for k in kinds if k.name not in used]
 
 
 def _block_pattern(template: str, block: str) -> re.Pattern[str]:
@@ -1416,12 +1427,31 @@ def _importable(kind: dict[str, Any]) -> str:
     return _code_list(name for name in allowed if peers or name != kind["name"]) or "nothing"
 
 
+def _ban_line(kind: str, rule: dict[str, Any]) -> str | None:
+    """One digest line for the forbidden blocks and kinds of a kind or of one of its file_rules; None when it has none."""
+    bans = [f"{what} {_code_list(rule[key])}" for what, key in (("blocks", "forbidden_blocks"), ("kinds", "forbidden_kinds")) if rule.get(key)]
+    if not bans:
+        return None
+    spared = rule.get("when_not_matching")
+    files = f", a file that matches none of {_code_list(spared)}" if spared else ""
+    return f"- `{kind}`{files}: {'; '.join(bans)}"
+
+
 def format_digest(config: dict[str, Any]) -> str:
     lines = ["| Kind | Dirs | May import |", "|---|---|---|"]
     for kind in config.get("kinds", []):
         marks = [mark for key, mark in (("pure", "pure"), ("is_api", "API"), ("can_wire_impl", "wires")) if kind.get(key)]
         name = ", ".join([f"`{kind['name']}`", *marks])
         lines.append(f"| {name} | {_code_list(kind.get('globs', []))} | {_importable(kind)} |")
+    # A kind has no forbidden_kinds of its own: may_import_kinds says it
+    rules = [
+        (kind["name"], rule)
+        for kind in config.get("kinds", [])
+        for rule in ({"forbidden_blocks": kind.get("forbidden_blocks")}, *kind.get("file_rules", []))
+    ]
+    bans = [line for name, rule in rules if (line := _ban_line(name, rule))]
+    if bans:
+        lines += ["", "Never imported from another block, whatever the table allows (a block by regex):", *bans]
     lines += ["", f"Rule sets: {_code_list(config.get('rule_sets', [])) or 'none'}"]
     wiring = [exemption["glob"] for exemption in config.get("exemptions", []) if exemption.get("can_wire_impl")]
     if wiring:
@@ -1848,7 +1878,15 @@ def run_status(
     clean = fixed == 0 and stale == 0 and not any(m["new"] for m in modes.values())
     lint, _ = run_checks(config, repos, kinds, files, baseline, [LINT_MODE], profiles_dir)
     # lint stands apart: clean and the other counts are the structure's
-    return {"clean": clean, "modes": modes, "fixed": fixed, "stale": stale, "watched": watched, "lint": len(lint)}
+    return {
+        "clean": clean,
+        "modes": modes,
+        "fixed": fixed,
+        "stale": stale,
+        "watched": watched,
+        "lint": len(lint),
+        "empty_kinds": kinds_without_file(config, kinds, files),
+    }
 
 
 def format_status(status: dict[str, Any]) -> str:
@@ -1863,6 +1901,8 @@ def format_status(status: dict[str, Any]) -> str:
     known = sum(m["known"] for m in modes.values())
     if known:
         line += f" · {known} known"
+    if status["empty_kinds"]:
+        line += f" · {len(status['empty_kinds'])} kind(s) without a file"
     return line
 
 
@@ -1955,6 +1995,7 @@ def main(argv: list[str] | None = None) -> int:
     stale_reports = run_stale(config, repos) if "stale" in modes else []
     active_violations, suppressed_violations = run_checks(config, repos, kinds, files, baseline, modes, profiles_dir)
     suppressed = len(suppressed_violations)
+    empty_kinds = kinds_without_file(config, kinds, files) if "cover" in modes else []
 
     if args.as_json:
         payload = {
@@ -1964,6 +2005,7 @@ def main(argv: list[str] | None = None) -> int:
             ],
             "suppressed": suppressed,
             "stale": stale_reports,
+            "empty_kinds": empty_kinds,
         }
         print(json.dumps(payload, indent=2))
     else:
@@ -1971,6 +2013,8 @@ def main(argv: list[str] | None = None) -> int:
             print(v.format())
         if suppressed:
             print(f"({suppressed} known finding(s), still to fix)")
+        if empty_kinds:
+            print(f"({len(empty_kinds)} kind(s) without a file, no failure: {_code_list(empty_kinds)})")
         for r in stale_reports:
             if r["status"] == "stale":
                 print(f"[stale] {r['card']} (since {r['checked']}): {len(r['changed'])} watched file(s) changed, e.g. {r['changed'][0]}")

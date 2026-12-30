@@ -1067,6 +1067,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "stale": 1,
             "watched": 2,
             "lint": 0,
+            "empty_kinds": [],
             "line": "arch: deps 1, cover 1, cards 1, text 0, fixed 0, stale 1 of 2",
         })
         self.assertEqual(data["line"], out.rstrip("\n"))
@@ -1113,6 +1114,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "stale": 0,
             "watched": 1,
             "lint": 0,
+            "empty_kinds": [],
             "line": "arch: clean (deps 0, cover 0, cards 0, text 0, stale 0 of 1) · 3 known",
         })
 
@@ -1144,6 +1146,7 @@ class ArchCheckFixtureTests(unittest.TestCase):
             "stale": 0,
             "watched": 1,
             "lint": 0,
+            "empty_kinds": [],
             "line": "arch: deps 0, cover 0, cards 0, text 0, fixed 1, stale 0 of 1 · 1 known",
         })
 
@@ -1734,6 +1737,53 @@ class ArchCheckFixtureTests(unittest.TestCase):
         self.assertEqual((rc2, status_out.splitlines()), (0, ["arch: deps 0, cover 1, cards 0, text 0, fixed 0, stale 0 of 0"]), msg=err2)
         _, status, _ = run_cli(self.config_path, "status")
         self.assertEqual(status["modes"]["cover"], {"new": 1, "known": 0})
+
+    def _empty_kinds_config(self) -> None:
+        """Two kinds without a file: one whose dir is still to come, one whose dir an earlier kind takes whole."""
+        cfg = self._base_config()
+        kind = {"repo": "code", "language": "kotlin", "may_import_kinds": []}
+        cfg["kinds"] += [
+            {**kind, "name": "planned", "globs": ["planned/**"]},
+            {**kind, "name": "shadowed", "globs": ["core/src/**/domain/**"]},
+        ]
+        write(self.config_path, json.dumps(cfg))
+
+    def test_a_kind_without_a_file_is_noted_and_fails_nothing(self) -> None:
+        note = "(2 kind(s) without a file, no failure: `planned`, `shadowed`)"
+        rc, out, err = run_cli(self.config_path, "cover", as_json=False)
+        self.assertEqual((rc, out), (0, "OK (cover)\n"), msg=err)
+
+        self._empty_kinds_config()
+        for mode, ok in (("cover", "OK (cover)"), ("all", "OK (deps, cover, cards, text, stale)")):
+            rc, out, err = run_cli(self.config_path, mode, as_json=False)
+            self.assertEqual((rc, out.splitlines()), (0, [note, ok]), msg=err)
+            rc, data, err = run_cli(self.config_path, mode)
+            self.assertEqual((rc, data["violations"], data["empty_kinds"]), (0, [], ["planned", "shadowed"]), msg=err)
+        rc, out, err = run_cli(self.config_path, "deps", as_json=False)
+        self.assertEqual((rc, out), (0, "OK (deps)\n"), msg=err)
+        rc, out, err = run_cli(self.config_path, "gate", as_json=False)
+        self.assertEqual((rc, out.splitlines()), (0, ["gate structure: ok", "gate: ok (0 gates)"]), msg=err)
+
+        write(self.code / "planned/First.kt", "package com.example.planned\nclass First\n")
+        rc, data, err = run_cli(self.config_path, "cover")
+        self.assertEqual((rc, data["empty_kinds"]), (0, ["shadowed"]), msg=err)
+
+    def test_status_names_the_number_of_kinds_without_a_file_and_stays_clean(self) -> None:
+        self._empty_kinds_config()
+        line = "arch: clean (deps 0, cover 0, cards 0, text 0, stale 0 of 0) · 2 kind(s) without a file"
+        rc, out, err = run_cli(self.config_path, "status", as_json=False)
+        self.assertEqual((rc, out), (0, f"{line}\n"), msg=err)
+        _, status, _ = run_cli(self.config_path, "status")
+        self.assertEqual((status["clean"], status["empty_kinds"], status["line"]), (True, ["planned", "shadowed"], line))
+
+    def test_a_kind_that_only_a_generated_package_belongs_to_is_not_without_a_file(self) -> None:
+        cfg = self._base_config()
+        cfg["kinds"].append({"name": "generated", "repo": "code", "language": "kotlin", "globs": ["generated/**"]})
+        cfg["languages"]["kotlin"]["virtual_packages"]["com.example.ui.resources"]["kind"] = "generated"
+        next(k for k in cfg["kinds"] if k["name"] == "ui_screen")["may_import_kinds"].append("generated")
+        write(self.config_path, json.dumps(cfg))
+        rc, out, err = run_cli(self.config_path, "all", as_json=False)
+        self.assertEqual((rc, out), (0, "OK (deps, cover, cards, text, stale)\n"), msg=err)
 
     def test_a_block_name_with_glob_characters_is_matched_literally(self) -> None:
         # Route dirs of some web frameworks are named like this
@@ -3268,6 +3318,31 @@ class DigestTests(unittest.TestCase):
     def test_one_row_per_kind_with_its_marks_and_the_rule_sets_under_the_table(self) -> None:
         self.assertEqual(self._digest(), [*self.TABLE, "", "Rule sets: none"])
         self.assertEqual(self._digest(rule_sets=["store"]), [*self.TABLE, "", "Rule sets: `store`"])
+
+    def test_the_blocks_and_kinds_a_kind_or_its_files_may_not_import_stand_under_the_table(self) -> None:
+        bans = {
+            "screen": {
+                "forbidden_blocks": ["^services/audio$", "^tools/(?:a|b)$"],
+                "file_rules": [
+                    {"when_not_matching": ["*Root.kt", "*Tests.kt"], "forbidden_blocks": ["^state/app$"], "forbidden_kinds": ["tool", "app"]},
+                    {"forbidden_kinds": ["domain"]},
+                    {"when_not_matching": ["*Empty.kt"]},
+                ],
+            },
+            "app": {"file_rules": [{"when_not_matching": ["*Main.kt"], "forbidden_blocks": ["^tools$"]}]},
+        }
+        kinds = [{**kind, "repo": "code", "language": "kotlin", **bans.get(kind["name"], {})} for kind in self.KINDS]
+        self.assertEqual(self._digest(kinds=kinds), [
+            *self.TABLE,
+            "",
+            "Never imported from another block, whatever the table allows (a block by regex):",
+            "- `screen`: blocks `^services/audio$`, `^tools/(?:a|b)$`",
+            "- `screen`, a file that matches none of `*Root.kt`, `*Tests.kt`: blocks `^state/app$`; kinds `tool`, `app`",
+            "- `screen`: kinds `domain`",
+            "- `app`, a file that matches none of `*Main.kt`: blocks `^tools$`",
+            "",
+            "Rule sets: none",
+        ])
 
     def test_the_wiring_exemptions_and_the_docs_named_without_a_wildcard_stand_under_the_table(self) -> None:
         found = self._digest(

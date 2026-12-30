@@ -4,7 +4,7 @@ Every row, with `check` too; `check` changes nothing.
 
 | Prove | How | Expected |
 |---|---|---|
-| The config | `arch-check.py cards`, `cover`, `blocks`, then `gate` | No exit 2 and no Python traceback: either is a config error. Fix what this run wrote, else ask |
+| The config | `arch-check.py cards`, `cover`, `blocks`, then `gate` | No exit 2 and no Python traceback: either is a config error. Fix what this run wrote, else ask. The line `kind(s) without a file` is no failure: before the first source file it names every kind |
 | The link | `test -d claude-artifacts/dp-arch/rules`, then each path that a command file attaches: `grep -oh '@[^ ]*' .claude/skills/dp-arch-*/SKILL.md \| cut -c2- \| sort -u \| while read -r f; do [ -f "$f" ] \|\| echo "missing $f"; done` | It prints only the project's parts that are not written yet (`<arch dir>/plan.md`, `review.md`, `snapshot.md`). Any other line: the command runs without that step, and no error says so |
 | The cards of a file | `arch-check.py cards-for <one real source file>`; greenfield: a path where the first file will lie | The project's cards that match, then the profile's card and the files of its `include:`, each as `claude-artifacts/dp-arch/…`. An absolute path: the link and the script on PATH lead to two copies of dp-arch |
 | The language server of each language | As `<dp-arch>/profiles/<language>/layout.md` § Language server says: its command, then the LSP call (tool `LSP`; deferred: `ToolSearch select:LSP`) | It answers. Not installed or silent: report it; set-up installs none. No source yet: `unverified: no source yet` |

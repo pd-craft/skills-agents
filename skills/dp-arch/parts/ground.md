@@ -4,9 +4,9 @@ A plan, a snapshot doc and a review result state only what was run or read for t
 
 | Run or read | Gives |
 |---|---|
-| `arch-check.py status` | The structure's state on one line: new, fixed, stale and known findings. Not clean: `arch-check.py all` names each |
+| `arch-check.py status` | The structure's state on one line: new, fixed, stale and known findings, the number of kinds without a file. Not clean: `arch-check.py all` names each |
 | `arch-check.py blocks` | The blocks as the code has them: kinds, file count, API, purity, imports. A derived fact comes from here, never from a doc |
-| `arch-check.py digest` | The kind table of the check config: each kind's dirs and what it may import, the kinds and exempted files that may wire implementations, the project's rule sets, the map's path |
+| `arch-check.py digest` | The kind table of the check config: each kind's dirs and what it may import, the blocks and kinds that a kind or some of its files may never import (`forbidden_blocks`, `file_rules`), the kinds and exempted files that may wire implementations, the project's rule sets, the map's path |
 | The map | The project's rules for placing and naming, who owns which state and thread, the intended exceptions |
 | The flow docs of the paths that the work touches (`flows/` in the arch dir) | Hops, threads, failure branches, measuring points, budgets |
 | `arch-check.py cards-for <file>…` for the files in question, also one that does not exist yet | The cards of those files and the rule files that belong to them: read each once |
