@@ -15,7 +15,7 @@ Base: <repo> `<commit at which the lines below were compared with the code>`
 - Snapshot: <the config entry, map section, flow doc or card that changes, and the step that changes it>
 
 ## Decisions
-- [ ] Q1 <question for the owner> (default: <what is done without an answer>)
+- [ ] Q1 <what the owner decides, in one sentence> (options: <each, with what it makes easy or costly later>; default: <the recommended one>)
 
 ## Steps
 - [ ] S1 <outcome> · files: `<…>` · check: `<command or test>`

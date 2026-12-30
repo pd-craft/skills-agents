@@ -14,7 +14,16 @@ Before deciding, read the API files of the blocks in scope (`arch-check.py block
 
 - A rule of a `*-store.md` file holds where the config's `rule_sets` names `store` (`arch-check.py digest` prints the sets).
 - The form of a block and its API in the project's language, and the tree of a project that has no code yet: `profiles/<language>/layout.md`.
-- A question goes to the owner only when it is the owner's to decide: a new kind or an exception to a rule (`structure.md` § 4, `gates.md`), a risk (lost data, a hole in security, a step that cannot be taken back), a choice of the product or its domain. These go in one batch, each with a recommended answer. Each stands in the plan's Decisions: answered, with its answer and ticked; still open, with the recommended answer as its default.
-- A new kind and an exception wait for the answer: the steps that rest on one name its question in `after:`.
-- Every other choice is the planner's. It stands in the Architecture section with its reason in a clause, and is no question.
 - No plan is needed for a change that fits in one commit and adds, moves or removes no block, kind, API or file place (the line of the project's rule file). Say so, name its files and its check, and write no file.
+
+## What the owner is asked
+In one batch, each question with its options, what each option makes easy or costly later, and the recommended one:
+- **Architecture** that the map and the rules leave open: where the boundary of a block runs; a new block, kind (always asked: `structure.md` § 4) or mechanism; the contract of an API that other blocks will build on; who owns a state, a flow or a saved format; an exception to a rule (`gates.md`); two structures that both pass the rules and differ in what they make easy later.
+- **Domain**: what the product does or means, what happens in a case that the request leaves open, scope.
+- **Risk**: lost data, a hole in security, a step that cannot be taken back.
+
+How:
+- Never a question: a technical detail (a name, a path, the form of an import, where a test lies, the order of steps, a tool's option), and what the map, a rule or the code already answers. The planner decides it and writes it into the Architecture section with its reason in a clause, so the owner sees it without being asked.
+- In the owner's terms: what is decided, in one sentence that needs no file name to be understood; file names only as evidence.
+- Once, after the ground read and before the steps are cut: an answer changes the steps. The owner answers or lets the recommended answers stand. Each question stands in the plan's Decisions: answered, with its answer and ticked; or open, with the recommended answer as its default, and the steps that rest on it name it in `after:`.
+- In doubt whether a choice is architectural or domain: ask it. In doubt whether it is a technical detail that the code answers: read the code first.
