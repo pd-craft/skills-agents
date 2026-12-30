@@ -32,7 +32,7 @@ A command file in the project is a numbered list of the files it attaches. Read 
 | `scripts/arch-check.py` | Prints the block map and the kind table, checks the rules of the config, is the commit gate, names the stale docs and the cards of a file. Its `--help` is the one home of the modes and the config keys |
 | `scripts/arch-review.py` | Clones the commit under review, cuts the slices, holds the coverage gate, joins the report. Its `--help`: the modes and the three config keys that only it reads |
 
-Both scripts are called by bare name: the install script of the common repo links them into `~/.local/bin` (`README.md` § Install there).
+In a session both scripts are called by bare name: the install script of the common repo links them into `~/.local/bin` (`README.md` § Install there). A git hook calls `arch-check.py` through the project's link (`templates/gate-lines.md`).
 
 ## What a project holds
 

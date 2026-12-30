@@ -1,5 +1,5 @@
 ---
-description: "Plan a change against the architecture: ground it in the snapshot, settle the structure by the shared rules, write a plan file with checkbox steps."
+description: "Plan a change against the architecture: ground it in the snapshot, settle the structure by the shared rules, write the plan in the project's plan form."
 disable-model-invocation: true
 argument-hint: "<goal, or the plan file to change>"
 ---
