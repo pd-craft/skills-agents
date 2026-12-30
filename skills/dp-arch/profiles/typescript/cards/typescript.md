@@ -23,7 +23,7 @@ The TypeScript form of the rules in `design.md` and `code.md`, read with this ca
 - The transition is `reduce(state: State, event: AppEvent): State`. A spread copies one level: spread each level that changes, and return the same object when nothing does.
 
 **Boundary and tests** (design)
-- A block's API is its `api/index.ts`, which names each export. [linter]
+- A block's API is its entry file, `api/index.ts` or, in a project that uses barrels, the block's `index.ts`. It names each export; a barrel only re-exports. [linter]
 - The class that implements an API is not exported; its module exports `createPlayer(…): Player`. [compiler]
 - A fake is a function `fakePlayer(): Player`, passed to the factory. `vi.mock`, `jest.mock`, `mock.module` and `vi.stubGlobal` reach any code: rule 4 holds for them too.
 - The contract tests of a shared fake (rule 4) are a function `playerContract(create)` that the tests of the fake and of the real implementation call.

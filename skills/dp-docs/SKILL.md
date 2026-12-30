@@ -16,9 +16,9 @@ The project's CLAUDE.md wins: it names the living docs, may add or drop kind dir
 | Path | Holds | Notes |
 |---|---|---|
 | `docs/` root | Living docs only (CLAUDE.md names them) + `INDEX.md` | Undated, kept current in place, edited in the same change as what they describe |
-| `plans/` | Plans only | A plan is one file. Its name, what is inside it and how its progress is tracked are not this skill's: `plan/form.md` of the skill `dp-arch`. Further files of one plan (design files, screenshots): a plan dir of the plan's name, with its own `INDEX.md` |
+| `plans/` | One dated dir per plan | It holds the plan file `00-plan.md`, what else belongs to the plan (§4) and its own `INDEX.md`. What is inside the plan file and how its progress is tracked: `plan/form.md` of the skill `dp-arch` |
 | `analysis/` | Investigations of own code or data | |
-| `reviews/` | Reviews (plan, code, rule checks) | |
+| `reviews/` | Reviews (code, rule checks) | |
 | `research/` | External sources | Research made inside a brainstorm: a relative symlink here (`ln -s ../brainstorm/<dir>/<file> docs/research/<file>`), indexed |
 | `brainstorm/` | One dir per topic | |
 | `benchmarks/` | Measurements | `baselines/<YYYY-MM-DD>-<label>/baseline.md` = one dir per baseline, history, never edited after; `baselines/current` = relative symlink to the newest (`ln -sfn <YYYY-MM-DD>-<label> docs/benchmarks/baselines/current`); `runs/`; reports `YYYY-MM-DD-measurement-<what>.md` |
@@ -29,7 +29,7 @@ A project may add or drop kind dirs in its CLAUDE.md; every kind dir follows §2
 
 ## 2. INDEX.md
 
-- Every kind dir and plan dir has an `INDEX.md`: one table row per file or subdir, name in backticks (dirs with a trailing `/`).
+- Every kind dir and plan dir has an `INDEX.md`, a plan dir with `00-plan.md` alone too: one table row per file or subdir, name in backticks (dirs with a trailing `/`).
 - One table shape: `| File | What |`, rows in build or date order. What: one clause, about 100 characters; details live in the file. No row holds a status, a plan's row neither. A table in another shape stays as it is until its owner converts it. Other subdirs (dated dirs, `baselines/`) are named in their parent's INDEX.md and get their own only when they are navigated on their own.
 - Find docs through the INDEX.md files, not by listing or grepping the tree.
 - A new, moved or removed file or dir updates its dir's INDEX.md in the same commit.
@@ -39,8 +39,8 @@ A project may add or drop kind dirs in its CLAUDE.md; every kind dir follows §2
 
 | What | Name |
 |---|---|
-| New file or dir (a plan: §1) | `YYYY-MM-DD-<slug>` |
-| File inside a dated dir | `NN-<slug>` allowed |
+| New file or dir, a plan's dir too | `YYYY-MM-DD-<slug>` |
+| File inside a dated dir | `NN-<slug>` allowed; a plan file is `00-plan.md` |
 | Living docs, `INDEX.md`, fixed names a layout row gives (`baseline.md`, `runs/`, `current`) | undated |
 | Subagent result | `docs/tmp/<YYYY-MM-DD-HHMM>-<session8>/NN-<model>-<slug>.md` (session8 = first 8 chars of the session id; NN = next free number); scratch beside it `NN-scratch-<what>` or in `<result name>-work/` |
 
@@ -48,13 +48,12 @@ A project may add or drop kind dirs in its CLAUDE.md; every kind dir follows §2
 
 | Content | Place |
 |---|---|
+| Plan, and each file that belongs to it, whatever its kind (design file, review, screenshot, measurement report) | The plan's dir (§1), indexed there, not a kind dir |
 | Research or a longer investigation | One dated file in `research/` (external sources) or `analysis/` (own code or data): question, method, findings with source, open points. Written before the answer; the answer names its path |
 | Subagent result (working output) | `docs/tmp/…` (§3); never edited after its worker ends |
 | Subagent deliverable of a kind (review, research, analysis, measurement report) | Its kind dir, dated, indexed |
 | Temporary file, scratch, download | `docs/tmp/`, never `/tmp` |
 | Measurement run, report, baseline | `benchmarks/` (§1) |
-| Plan | `plans/` (§1) |
-| Design file or screenshot for a plan | Its plan dir under `plans/` |
 
 ## 5. Append-only files
 
@@ -101,7 +100,7 @@ A project may add or drop kind dirs in its CLAUDE.md; every kind dir follows §2
 
 ## 10. Plans in the older table form
 
-A plan written before a plan was one file (§1) keeps its form: one plan dir per plan, step rows `| <id> | <status> | … |` in its plan files, and a `Status` column in `plans/INDEX.md` and in the plan dir's `INDEX.md`. What a status means and when it changes: the planning rules that wrote the plan. The four subcommands below serve only these plans, until the last of them is closed. In a table that has a `Status` column, a plan in the newer form has `—`.
+A plan whose state stands in tables keeps its form: step rows `| <id> | <status> | … |` in its plan files, and a `Status` column in `plans/INDEX.md` and in the plan dir's `INDEX.md`. What a status means and when it changes: the planning rules that wrote the plan. The four subcommands below serve only these plans, until the last of them is closed. In a table that has a `Status` column, a plan in the newer form has `—`.
 
 | Command | Does |
 |---|---|

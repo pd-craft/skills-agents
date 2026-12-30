@@ -1,8 +1,11 @@
-# The plan file
+# The plan dir and its plan file
 
-The rules for what is inside a plan file and how its progress is tracked. How the plans dir is indexed and when a finished plan is closed as history are the project's docs rules (the skill `dp-docs`, where the project uses it). An older plan form of the project (plan dirs, status tables, logs) holds for the plans written in it, and for a new plan only where the project's part says so.
+The rules for where a plan lies, what is inside its plan file and how its progress is tracked. How the plans dir and a plan's dir are indexed and when a finished plan is closed as history are the project's docs rules (the skill `dp-docs`, where the project uses it). An older plan form of the project (one file per plan, status tables, logs) holds for the plans written in it, and for a new plan only where the project's part says so.
 
-1. **One plan is one file**: `<plans dir>/<NN>-<slug>.md`. The plans dir is `docs/plans/` unless the project's part names another. `<NN>` is the next free number there; `<slug>` is the plan slug, a few words that no other plan has. No log file, no status file.
+1. **One plan is one dir**: `<plans dir>/<date>-<slug>/`, and its plan file is `00-plan.md` in it. Everything that belongs to the plan lies in that dir: design files, review reports, screenshots, measurements. No log file, no status file.
+   - The plans dir is `docs/plans/` unless the project's part names another.
+   - `<date>` is the day the plan is first written, in the form of the project's docs rules, `YYYY-MM-DD` where they say nothing.
+   - `<slug>` is the plan slug, a few words that no other plan has.
 2. **The state of a step is its checkbox** and nothing else: `[ ]` open, `[x]` done. The state of a plan is counted from its boxes (`grep -c '^- \[ \]' <plan file>` prints the open ones); it is written nowhere else.
 3. **An id is a label**: given once, never renumbered, never used again. A new step takes the next free number. The order of the list is the order of work: to change it, move lines.
 4. **`after:`** names the steps that must be ticked before a step starts; without it a step waits for the line above. Steps that wait for the same steps and edit no file in common can be done at the same time. A step that cannot start without the owner's answer names the question in the same way (`after: Q1`).

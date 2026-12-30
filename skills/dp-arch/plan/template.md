@@ -3,7 +3,7 @@
 Copy the block into the plan file and fill every `<…>`; a line with nothing to say gets `none`, and no section is left out or added.
 
 ```markdown
-# <NN> <Title>
+# <Title>
 Goal: <what the owner gets, in one or two lines>. Out: <what stays as it is>.
 Base: <repo> `<commit at which the lines below were compared with the code>`
 

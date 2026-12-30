@@ -22,7 +22,7 @@ The keys and their syntax: `arch-check.py --help`.
 - `<cards dir>`, `<flows dir>`, `<map file>`: `<arch dir>/cards`, `<arch dir>/flows`, `<arch dir>/map.md`, from the docs repo root. The check is clean while none of them exists.
 - `size_caps`: empty; a glob with its cap in bytes where the project sets one.
 - `rule_sets`: `["store"]` for a project with a store, effects and a functional core, else `[]`. It decides which `*-store.md` rule files `cards-for` prints; the plan command file names those files exactly when the key names `store`.
-- `exemptions`, `profiles`, `gates`: empty lists until used. `gates` takes the project's own commands, in order.
+- `exemptions`, `profiles`, `gates`: empty lists until used. `gates` takes the project's own commands, in order, with the tool that holds the import boundaries where there is one (`rules/structure.md` § 6).
 
 ## map.md, flow.md
 - `watch:` gets real globs when the doc is written; `checked:` keeps its placeholder until the first stamp (`../snapshot/refresh.md`).

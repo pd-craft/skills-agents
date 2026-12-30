@@ -17,6 +17,6 @@ How to split:
 - Work that shares no file is cut into steps that can run at the same time (`form.md` rule 4).
 
 The last steps:
-- **Review**, after the last code steps: `/dp-arch-review <the plan file>`. Done when its report is there and each finding is fixed or decided by the owner. One more review step only after a step that fixes a saved format or an API on which three or more later steps build, or where the owner asks for one.
+- **Review**, after the last code steps: `/dp-arch-review <the plan file>`. Done when its report is in the plan's dir (`review/scope.md`) and each finding is fixed or decided by the owner. One more review step only after a step that fixes a saved format or an API on which three or more later steps build, or where the owner asks for one.
 - **Close**, after the review: `/dp-arch-snapshot`. Done when the check is clean and the stale docs are stamped.
 - Both are commands, and only the owner types a command: a worker that reaches one says so and stops.

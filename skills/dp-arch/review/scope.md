@@ -2,7 +2,7 @@
 
 What to review is the command's argument. None: ask the owner, and say what each costs: `overview` is one run, `full` one run per slice and a merge run (the command below prints the slices).
 
-- `D` is the run dir, `R` the report path, both as the project's part says. It says nothing: `D` is a new dir that git does not track (in a git-ignored dir of the docs repo, else outside the repos), `R` a new file beside it, outside `D`. The command creates `D`. Write both out in every later call.
+- `D` is the run dir, `R` the report path, both as the project's part says. It says nothing: `D` is a new dir that git does not track (in a git-ignored dir of the docs repo, else outside the repos), `R` a new file beside it, outside `D`; with a plan as the argument, `R` is a new file in the plan's dir. The command creates `D`. Write both out in every later call.
 - The docs repo is the git repo that holds the check config; `<code repo>` the dir of the config's code repo; `<main branch>` the one the project's part names, else `main`.
 
 Run in the docs repo's root:

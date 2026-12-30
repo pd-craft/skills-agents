@@ -40,6 +40,7 @@ They weigh as the shared ones. "Whole repo": slice 00 runs the row on the whole 
 ## Where the report goes
 - Whole tree: <path and its index>
 - A range: <path>
+- A plan: <path, or delete the line: the plan's dir>
 
 ## Left to the usual code review
 <!-- fill: the file that says what line-level review checks; delete this line -->

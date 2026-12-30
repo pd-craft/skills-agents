@@ -16,7 +16,7 @@ watch:
 <!-- fill: the prefix or suffix each type role takes, and the naming rules that only this project has; generic rules: structure.md § 3; delete this line -->
 
 ## Where a thing goes
-<!-- fill: one row per kind of thing the project adds, its kind and dir at directory level; delete this line -->
+<!-- fill: one row per kind of thing the project adds, its kind and dir at directory level, and the form of its entry file where the language's `layout.md` offers two; delete this line -->
 | It is | Kind and dir |
 |---|---|
 | <thing> | <kind>, `<dir>/` |

@@ -5,5 +5,17 @@
 | `tsconfig.strict.json` | beside `tsconfig.json`, which gets `"extends": "./tsconfig.strict.json"` | the compiler has no baseline: turn on `strict` first, then `noUncheckedIndexedAccess` | run on TypeScript 5.8.3 and 6.0.3 |
 | `eslint.config.mjs` | the project root; fill the globs at its top. Dev packages: `eslint` (9.33 or later), `typescript-eslint`, `typescript` (below 6.1; a project on 7: `layout.md`, Language server) | `npx eslint --suppress-all` writes `eslint-suppressions.json`, which is committed; `--prune-suppressions` drops what is fixed | run on ESLint 10.17.0 and 9.33.0, typescript-eslint 8.77.0, TypeScript 6.0.3: each rule and selector on a violating and a clean sample |
 
+## Tools that can be the import gate
+Two tools can hold the import boundaries of a TypeScript project in place of the structure check (`rules/structure.md` § 6), alone or together. No config of theirs is shipped.
+
+| Tool | Holds beyond the structure check | Does not hold |
+|---|---|---|
+| eslint-plugin-boundaries: rule `boundaries/dependencies`, in older configs `boundaries/element-types` and `boundaries/entry-point` | An import of types only against one that takes a value. It reports in the editor, at the import | Cycles: it judges one import at a time |
+| dependency-cruiser | Cycles between files, inside one block too (`circular`); static against dynamic import (`dependencyTypes`) | |
+
+- Their elements and rules say the same as the kinds of the check config: the same dirs, the same allowed targets, and a block's entry file as the only way in. A step that changes one changes the other.
+- Existing breaks: `npx eslint --suppress-all` as above; `depcruise-baseline` writes `.dependency-cruiser-known-violations.json`, and `depcruise --ignore-known` reads it.
+- Run on eslint-plugin-boundaries 7.4.5 with ESLint 9.39.5 and on dependency-cruiser 18.9.1: each point of the column "Holds" and an import past a block's entry file, on a break and on clean code.
+
 ## Rules held elsewhere
 A rule that no compiler setting and no linter rule holds is not in these files: the text gates are in `language.json` and `layout.md`, and what no gate holds is a line without a bracket in `design.md`, `design-store.md`, `code.md` or `cards/typescript.md`. The config allows `?` in all rendering dirs, not only for a component's slots.

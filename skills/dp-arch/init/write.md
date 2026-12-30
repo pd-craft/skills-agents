@@ -1,6 +1,6 @@
 # Write: what is missing, and nothing else
 
-Create the `missing` items in this order. Copy with `cp -n`, and never redirect into a file that exists. `<arch dir>` is `docs/architecture` unless the owner chose another. How a template is filled: `templates/README.md`, attached with this step. Paths in the column "From" count from `<dp-arch>`.
+Create the `missing` items in this order. Copy with `cp -n`, and never redirect into a file that exists. `<arch dir>` is `docs/architecture` unless step 2 settled another. How a template is filled: `templates/README.md`, attached with this step. Paths in the column "From" count from `<dp-arch>`.
 
 | # | Item | From | `ok` when |
 |---|---|---|---|
@@ -9,7 +9,7 @@ Create the `missing` items in this order. Copy with `cp -n`, and never redirect 
 | 3 | The command files `.claude/skills/dp-arch-{plan,review,snapshot}/SKILL.md` | `templates/skeleton-{plan,review,snapshot}.md` | Each equals its template with `<arch dir>` filled; the plan command file has its `*-store.md` paths exactly when the config's `rule_sets` names `store` |
 | 4 | The agent link `.claude/agents/dp-arch-reviewer.md` | `mkdir -p .claude/agents && ln -s ../../claude-artifacts/dp-arch/review/reviewer.md .claude/agents/dp-arch-reviewer.md` | `readlink` prints that target, and the file can be read |
 | 5 | The rule file `.claude/rules/dp-arch.md` | `templates/rules-dp-arch.md` | It equals the template without its fill line, filled as that line says |
-| 6 | The presets the owner chose | `profiles/<language>/presets/`, to the places its `README.md` names | `diff` with the shipped file shows only filled placeholders |
+| 6 | The presets that step 2 settled | `profiles/<language>/presets/`, to the places its `README.md` names | `diff` with the shipped file shows only filled placeholders |
 | 7 | The gate outside a session, where the owner wants one | `templates/gate-lines.md` | The hook or the CI step runs mode `gate` with this config |
 | 8 | The permission rules, where the owner wants them | `"Bash(arch-check.py:*)"` and `"Bash(arch-review.py:*)"` in `permissions.allow` of `.claude/settings.json` | Both entries are there, or in `.claude/settings.local.json` |
 

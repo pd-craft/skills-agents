@@ -14,6 +14,7 @@ Before deciding, read the API files of the blocks in scope (`arch-check.py block
 
 - A rule of a `*-store.md` file holds where the config's `rule_sets` names `store` (`arch-check.py digest` prints the sets).
 - The form of a block and its API in the project's language, and the tree of a project that has no code yet: `profiles/<language>/layout.md`.
-- A new kind and an exception to a rule are the owner's to decide (`structure.md` § 4, `gates.md`): propose each with its reason, never decide it: the steps that rest on it name its question in `after:`.
-- Every open question goes to the owner in one batch, each with a recommended answer. Each stands in the plan's Decisions: answered, with its answer and ticked; still open, with the recommended answer as its default.
+- A question goes to the owner only when it is the owner's to decide: a new kind or an exception to a rule (`structure.md` § 4, `gates.md`), a risk (lost data, a hole in security, a step that cannot be taken back), a choice of the product or its domain. These go in one batch, each with a recommended answer. Each stands in the plan's Decisions: answered, with its answer and ticked; still open, with the recommended answer as its default.
+- A new kind and an exception wait for the answer: the steps that rest on one name its question in `after:`.
+- Every other choice is the planner's. It stands in the Architecture section with its reason in a clause, and is no question.
 - No plan is needed for a change that fits in one commit and adds, moves or removes no block, kind, API or file place (the line of the project's rule file). Say so, name its files and its check, and write no file.

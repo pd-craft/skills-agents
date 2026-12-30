@@ -3,13 +3,25 @@
 Read at set-up and before editing the check config. Patterns for writing the code: `cards/typescript.md`.
 
 ## Block and API
-- A block is a dir. Its API is the dir `api/` with the entry `api/index.ts`; its implementation is `impl/`.
-- `api/` holds the interface (a type of functions) and the readonly types in its signatures. `impl/` exports one factory, `createPlayer(config, …): Player`, which only the wiring imports.
-- Others import the dir, never a file in it: `import type { Player } from '@/services/player/api'`. The resolver `path` finds its `index.ts`.
-- The language has no visibility between "this file" and "everyone": what a file exports, any file can import. Only the structure check keeps `impl/` private.
+- A block (a module) is a dir with one concern. It has one entry file, its API, and code outside the block imports only that: by its dir, which the resolver `path` completes with `index.ts`, never by a file in it.
+- The API holds the interface (a type of functions) and the readonly types in its signatures. It names each export.
+- The implementation leaves the block through one factory, `createPlayer(config, …): Player`, which only the wiring calls.
+- The entry file has one of two forms. A project takes one per kind and says in its map which:
+
+| | (a) `api/` and `impl/` | (b) A barrel |
+|---|---|---|
+| Entry file | `api/index.ts`, which declares the interface and its types | `index.ts` of the block. It re-exports the public names, the factory too, and holds no logic |
+| Implementation | `impl/`, which exports the factory | Every other file of the block |
+| Import from outside | `import type { Player } from '@/services/player/api'`; the wiring also takes the factory from `impl/` | `import { createPlayer } from '@/services/player'`, the wiring too |
+| `structure.md` rule 1.5 | As written | The barrel names what is public and adds nothing: a re-export of its own block is no break |
+| Left to review | | Who calls the factory, since each importer of the barrel can; what the file that declares the interface imports, and the purity of a state API: the check sees the barrel as the API, not that file |
+
+- A new project takes (a), which the check holds whole; (b) is for a project that has barrels.
+- The language has no visibility between "this file" and "everyone": what a file exports, any file can import. Only the import gate (`structure.md` § 6) keeps the rest of a block private.
 - `aliases` in the config repeats `paths` of `tsconfig.json`: `{"@/": "src/", "@test/": "test/"}`; `{}` in a project without aliases, whose relative imports resolve all the same.
 
 ## Greenfield layout
+In form (a):
 ```
 src/
   app/wiring.ts                        composition root
@@ -49,9 +61,28 @@ Values for the kinds of `templates/arch-check.json` (`state_*` and `effect_*`: a
    "can_wire_impl": true, "may_import_kinds": ["*"]}
 ]
 ```
+In form (b) the interface, its types and the factory lie in `services/<name>/` beside the barrel, and a shared fake lies in `test/services/<name>/` behind an `index.ts` of its own. Values that differ (`state_*` and `effect_*`: as `service_*`):
+```json
+[
+  {"name": "service_api", "globs": ["{src,test}/services/*/index.ts"],
+   "block_regex": "^(?:src|test)/(?P<block>services/[^/]+)/",
+   "can_wire_impl": true, "may_import_kinds": []},
+  {"name": "service_impl", "globs": ["{src,test}/services/*/**"],
+   "block_regex": "^(?:src|test)/(?P<block>services/[^/]+)/",
+   "required_globs": ["src/{block}/index.ts"]},
+  {"name": "app", "repo": "code", "language": "typescript", "globs": ["{src,test}/app/**"],
+   "can_wire_impl": true, "may_import_kinds": ["domain", "state_api", "service_api", "effect_api"]}
+]
+```
+- `is_api` and `has_api_dir` stay as in the template. The barrel's kind stands before the other one: a file gets the first kind whose globs match.
+- `can_wire_impl` lets the barrel re-export its own block; the empty `may_import_kinds` keeps every other block out of it.
+- `app` names its kinds: with `*` the check does not find its import past a barrel.
+- Run 2026-12-30 on a scratch project: imports of barrels are clean; an import past one is found from the wiring, a service, a test and another barrel.
+
+For both forms:
 - `ui` renders; `entry` takes a request from outside, and each of its dirs is one block. Neither imports an implementation: each gets the APIs it uses as parameters, and only `app` builds it.
 - `public` re-exports the types of the APIs and the function of `app` that builds the library, never an implementation.
-- A fake or a mock set-up lives in `api/fake/` of the API it replaces.
+- A fake or a mock set-up lives in `api/fake/` of the API it replaces; form (b): above.
 - Test code gets the exemption `{"glob": "test/**", "reason": "test code", "allow_patterns": true, "allow_impure": true}`: fakes lie in the API kind, and the runner `node:test` is an impure import.
 - Add the project's own IO packages (HTTP client, database) and its logger and i18n packages to `impure_imports`.
 
@@ -69,7 +100,7 @@ const player: Player = createPlayer(tunables.player, clock);                    
 | An `import` or `export` split over several lines is found by its closing line, `} from '…'`; one with a comment before that bracket on the line is not seen | One name per line, `} from '…'` alone on the last, as formatters write it |
 | An alias, a `package.json` `imports` entry or a workspace package that is not in `aliases` counts as external and is not checked | Add each to `aliases` in the same change as to `tsconfig.json` or `package.json`. A workspace package gets `"<package>"`, the dir of its entry `index.ts`, and `"<package>/"`, the dir of its subpaths |
 | `import type` counts like any import, so types alone can close a cycle | Move the shared type to `domain/` |
-| A barrel file above the blocks (`services/index.ts`) hides which block is used | None above `api/` but the `src/index.ts` of a library: such a file belongs to no kind, and mode `cover` reports it |
+| A barrel file above the blocks (`services/index.ts`) hides which block is used | None above a block's entry file but the `src/index.ts` of a library: such a file belongs to no kind, and mode `cover` reports it |
 | `import(name)`, `` import(`…`) `` and `import('…' + name)` are not seen | Dynamic import only in the wiring, with a quoted path. Text gate: an `import(` whose first argument is not one quoted path |
 | Declaration files (`.d.ts`, `.d.mts`, `.d.cts`) are excluded, and what `declare global` adds needs no import | In them only types for untyped packages, never own types |
 | An import line inside a template literal counts as an import, and the words `import(s)` in a message trip the text gate | Such fixture text only in test code; reword the message |
@@ -82,4 +113,4 @@ Run 2026-12-27 with `typescript-language-server` 6.1.0 and `typescript` 6.0.3 an
 - typescript-eslint loads the package `typescript` and needs it below 6.1. A project that compiles with 7 installs both, `typescript@npm:@typescript/typescript6` and `typescript-7@npm:typescript@7`; `npx tsc` is then 6, and 7 is `node node_modules/typescript-7/bin/tsc`.
 - TypeScript 7 brings its own server, `tsc --lsp --stdio`: for a project without a TypeScript 6.
 - Claude Code: the plugin `typescript-lsp@claude-plugins-official`, or an own plugin (layout: skill `dp-kotlin-lsp`, Setup) whose `.lsp.json` runs `typescript-language-server --stdio` for `.ts`, `.mts` and `.cts` (`typescript`) and `.tsx` (`typescriptreact`). `unverified`: no session has loaded the plugin.
-- Proof: `typescript-language-server --version` prints a version (installed). Then the LSP call `goToDefinition` on a name imported from another block's `api` returns its line in that `index.ts` (it answers for this project). While the project loads, the answer is the import line itself: ask again.
+- Proof: `typescript-language-server --version` prints a version (installed). Then the LSP call `goToDefinition` on a name imported from another block returns the line that declares it, in form (a) in that `api/index.ts` (it answers for this project). While the project loads, the answer is the import line itself: ask again.

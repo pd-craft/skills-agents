@@ -17,7 +17,7 @@ Principles:
 2. Safe to run again. Every item is `ok`, `missing` or `differs`; only a `missing` one is created.
 3. Say what is unproven: `unverified: <why>` in the report.
 4. Nothing outside the project (a host tool, a user setting) is installed or changed.
-5. The owner decides the project's rules: kinds, exemptions, presets, gates. Ask in one batch (step 2).
+5. The owner decides the kinds, the exemptions and each change to what exists. Step 2 asks for these in one batch, decides the rest and lists it.
 
 Do the steps in order. Each line attaches the file that says how.
 
