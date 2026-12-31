@@ -64,6 +64,9 @@ Rule 2: `structure-store.md`.
    - A flow with a budget names it in its flow doc.
    - Each end of a flow records the values that cross it, so a defect is placed in one layer: wrong in, the caller; right in and wrong out, this pure code, reproduced by a test with the recorded input; right out and a wrong effect, the end.
    - A plan step that touches a flow with a budget names its measurement before code.
+4. **A variant is one value.** Where a thing has two or more variants (a second input device, protocol, storage or output format), a place that must tell them apart learns it from one type with a case per variant; a place that need not uses one API that each variant implements.
+   - Never from several values that state one fact, or from flags that can contradict each other.
+   - One place chooses the variant (rule 5.1).
 
 ## 6. Gates
 One rule has one gate, the strongest that can hold it. A structure or design rule: compiler setting, then linter rule, then structure check (its text gate too), then boundary test. A code convention: compiler setting, then linter rule, then, where the language has no such rule, a lint pattern of the check.

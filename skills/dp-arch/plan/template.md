@@ -11,6 +11,8 @@ Base: <repo> `<commit at which the lines below were compared with the code>`
 - Blocks and files: <each new, moved or removed block, kind and file, with its dir; each new import between blocks>
 - APIs: <signature; what crosses it>
 - State and threads: <field: owner, writer, thread>
+- Variants: <the thing that gets a second variant or a new case; each place that must tell the variants apart; the one type or API that tells it>
+- Kept: <each guarantee of a replaced, bypassed, doubled or moved part; the source design by its path, with each risk and test it lists: the step or check that holds it, or why it is dropped>
 - Rules: <a rule that needs a decision here, by file and number, and the decision>
 - Snapshot: <the config entry, map section, flow doc or card that changes, and the step that changes it>
 

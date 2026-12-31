@@ -11,9 +11,10 @@ The rules for where a plan lies, what is inside its plan file and how its progre
 4. **`after:`** names the steps that must be ticked before a step starts; without it a step waits for the line above. Steps that wait for the same steps and edit no file in common can be done at the same time. A step that cannot start without the owner's answer names the question in the same way (`after: Q1`).
 5. **The change that completes a step ticks its box**, and its commit subject ends with `(<plan slug> <step id>)`. A review finds the plan's commits by this ending, unless the project's review part says how else (`review/scope.md`). A plan in another repo than the code: the tick is a commit there, with the same ending.
 6. **The plan says what is true now**; git keeps how it got there. A deviation changes the plan's text, and its reason goes into the commit body. A dropped step is removed, with every `after:` that named it. An owner's answer is written in place in Decisions and ticked; until then the plan is written by the question's default, and the steps that name the question wait (rule 4).
+   - A deviation that changes what the Architecture section settles goes back to the owner, who types `/dp-arch-plan <plan file>`.
+   - A fault that is fixed a second time for the same cause within one plan is a gap of the Architecture section, not of a step: before the next step starts it goes back to the owner in the same way, with both commits named. The symptom is not fixed a third time.
 7. **Size is advice, never a limit.** With more than about 15 open steps or about 12 KB a plan is hard to keep true: tell the owner, and offer groups of steps under `###` headings or a following plan. The owner decides.
 8. **A plan is done when every box is ticked.**
 
-- A deviation that changes what the Architecture section settles goes back to the owner, who types `/dp-arch-plan <plan file>`.
 - A plan file as the command's argument: change it by these rules. A ticked step stays as it is; what must change after it is a new step.
-- When the file is written, tell the owner its path, the questions that are still open and what rule 7 asks for.
+- When the file is written, tell the owner its path, the questions that are still open, what the fresh reader found or that none could be started (`steps.md`), and what rule 7 asks for.

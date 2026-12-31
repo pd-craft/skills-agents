@@ -24,7 +24,7 @@ A command file in the project is a numbered list of the files it attaches; those
 | `rules/code.md` | Code conventions: how a line or a type is written |
 | `rules/gates.md` | What the three groups are; one rule, one gate; findings and the known list |
 | `parts/ground.md` | What plan, snapshot and review run and read before they decide |
-| `plan/` | The steps of `/dp-arch-plan`: decide, cut the steps, the form of a plan's dir and file |
+| `plan/` | The steps of `/dp-arch-plan`: decide, cut the steps, the form of a plan's dir and file; `reader.md`, the brief of the fresh reader that `steps.md` starts |
 | `review/` | The steps of `/dp-arch-review` (scope, slice runs, report) and `reviewer.md`, the agent of its runs |
 | `snapshot/` | The steps of `/dp-arch-snapshot`: the check, refreshing a stale doc, what each snapshot file holds |
 | `profiles/<language>/` | One language (shipped: `kotlin`, `cpp`, `typescript`, `python`): `language.json` (how the check reads its files and imports), `layout.md` (blocks, APIs, traps of the check, the language server), `cards/` (the rules in the language's form), `presets/` (compiler or type checker and linter settings). The check itself knows no language: a project has one by the `languages` entry of its config, copied from `language.json`, and by the profile's name in `profiles` |

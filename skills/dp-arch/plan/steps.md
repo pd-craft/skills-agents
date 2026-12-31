@@ -12,6 +12,7 @@ A step is one task for one worker and one commit, and it leaves the build and th
 How to split:
 - A part with a new interface or saved format starts with a step that adds its types and signatures as the Architecture section gives them, compiling (`structure.md` rule 1.10); a body fails loudly until its step fills it. That step designs none.
 - New code beside the old, then the switch, then the removal: each is a step.
+- A new variant with three or more places that must tell the variants apart, and no one type that tells them (the Variants line): first the steps, meant to change nothing, that give those places the one type or API with what exists as its only cases; then the new variant, as one more case. "One branch per place" is no reason for a step over the size guide: it is the sign that these steps are missing.
 - Unrelated fixes: one step each.
 - A step builds only on code that exists or that the steps it waits for add (`form.md` rule 4). If it needs more, a step or an `after:` is missing.
 - Work that shares no file is cut into steps that can run at the same time (`form.md` rule 4).
@@ -22,6 +23,8 @@ What is proven before the plan is handed over: a plan is written from what was r
 - the tests that reach the changed files, never a whole suite.
 
 The project's part may narrow this and name its commands.
+
+A plan that gives a thing a new variant (the Variants line; a new case of a type that already tells the variants apart does not count), or that has more than about ten steps, is then read by a fresh reader before it is handed over: one read-only run of an agent with a new context, whose whole brief is three paths: the plan file, `claude-artifacts/dp-arch/plan/reader.md` and the project's part where there is one. A finding that its evidence bears out changes the plan; a choice that is the owner's joins the plan's questions. It runs once for a hand-over; when the plan is changed later (`form.md`), again only where the Architecture section changes.
 
 The last steps:
 - **Review**, after the last code steps: `/dp-arch-review <the plan file>`. Done when its report is in the plan's dir (`review/scope.md`) and each finding is fixed or decided by the owner. One more review step only after a step that fixes a saved format or an API on which three or more later steps build, or where the owner asks for one.
