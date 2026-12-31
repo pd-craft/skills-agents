@@ -100,7 +100,7 @@ Split non-code pieces: check counts, coverage of every input and equal labels by
 The reviewer (the repo's review agent, else `general-purpose`):
 1. Brief: the `RANGE`, what the code should do (the plan or brief files; none: the request in a line or two), the block's result files (context only: their claims are no evidence), the result path.
 2. Reviews, fixes what has one right form, runs build and tests, commits the fixes separately.
-3. Does not fix what needs a user decision or a rewrite over about 150 lines: verdict `blocked`, with the question or a ready brief for the next worker in its file.
+3. Does not fix what needs a user decision or a rewrite over about 150 lines: verdict `blocked`, with the question or a ready brief for the next worker in its file. A fault whose cause an earlier fix for the same plan or request already had: fixes it, and the verdict is still `blocked`, with an `OWNER:` line that names both commits and the cause: the design is the question, and the symptom is not fixed a third time.
 4. Sets the marker once it has read the block, whatever the verdict: `block-status.sh <repo> --mark`. Not when it stops for missing input, and not after a slice that is not the last.
 5. Head and whole reply: `VERDICT: ok|fixed|blocked`, `FOUND: <critical>/<high>/<medium>/<low>` (counts before fixing), the path, `OWNER:` one line per question, only if any.
 
