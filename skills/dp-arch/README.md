@@ -9,7 +9,7 @@ The ideas that the rules, the steps and the tables below follow from:
 1. **The code is the source.** What the check can print from it (blocks, kinds, APIs, imports) is written in no doc, and a rule that it can check stands in the check config. A doc holds only what the code cannot show; a map or a flow doc carries a stamp, the commit at which it was last compared with the code (`snapshot/files.md`).
 2. **One fact has one home**; every other place points to it. A generic rule lives only in a rule file here and is cited by its number: a project never copies one.
 3. **One rule has one gate**, the strongest that can hold it. A gate sees only a part of a rule, so review judges every structure and design rule; a code convention is left to its gate (`rules/gates.md`).
-4. **The plan settles the structure, so coding decides none.** A coder gets the structure rules only through the plan and the cards.
+4. **The plan settles the structure, so coding decides none.** In a planned step a coder gets the structure rules only through the plan and the cards; a smaller thing that no plan names is placed by `rules/structure.md` § 4 and the map.
 5. **Nothing comes from memory.** A plan, a snapshot doc and a review result state only what was run or read for them, and a stale doc is a claim (`parts/ground.md`). A run that judges, a reviewer or the fresh reader of a plan, gets files and never a conclusion.
 6. **The owner decides** what the map and the rules leave open in architecture and domain, every exception to a rule and every risk; never a technical detail (`plan/decide.md`).
 7. **Nothing starts by itself.** The owner types every command; a session that reaches one in a plan says so and stops.
@@ -117,7 +117,7 @@ It does not:
 | `scripts/arch-check.py` | Prints the block map and the kind table, checks the rules of the config, is the commit gate, names the stale docs, the cards of a file and what imports or names a file. Its `--help` is the one home of the modes and the config keys |
 | `scripts/arch-review.py` | Clones the commit under review, cuts the slices, holds the coverage gate, joins the report. Its `--help`: the modes and the three config keys that only it reads |
 
-In a session both scripts are called by bare name: the install script of the common repo links them into `~/.local/bin` (`README.md` § Install there). A git hook calls `arch-check.py` through the project's link (`templates/gate-lines.md`).
+In a session both scripts are called by bare name: the install script of the common repo links them into `~/.local/bin` (`README.md` § Install there). A git hook and the prints of a command file call `arch-check.py` through the project's link (`templates/gate-lines.md`, `templates/skeleton-plan.md`).
 
 ## What a project holds
 
