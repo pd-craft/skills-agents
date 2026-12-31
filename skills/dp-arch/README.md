@@ -1,6 +1,46 @@
 # dp-arch: one rule set for planning, review and the architecture snapshot
 
-dp-arch holds what is the same in every project: the rules, the steps of the commands, the check and the review script. A project holds its own facts (kinds, blocks, map, flows, cards, exceptions) and three short command files that attach the shared steps. Nothing starts by itself: every command is typed.
+dp-arch holds what is the same in every project: the rules, the steps of the commands, the check and the review script. A project holds its own facts (kinds, blocks, map, flows, cards, exceptions) and three short command files that attach the shared steps.
+
+## The concept
+
+The ideas that the rules, the steps and the tables below follow from:
+
+1. **The code is the source.** What the check can print from it (blocks, kinds, APIs, imports) is written in no doc, and a rule that it can check stands in the check config. A doc holds only what the code cannot show; a map or a flow doc carries a stamp, the commit at which it was last compared with the code (`snapshot/files.md`).
+2. **One fact has one home**; every other place points to it. A generic rule lives only in a rule file here and is cited by its number: a project never copies one.
+3. **One rule has one gate**, the strongest that can hold it. A gate sees only a part of a rule, so review judges every structure and design rule; a code convention is left to its gate (`rules/gates.md`).
+4. **The plan settles the structure, so coding decides none.** A coder gets the structure rules only through the plan and the cards.
+5. **Nothing comes from memory.** A plan, a snapshot doc and a review result state only what was run or read for them, and a stale doc is a claim (`parts/ground.md`). A run that judges, a reviewer or the fresh reader of a plan, gets files and never a conclusion.
+6. **The owner decides** what the map and the rules leave open in architecture and domain, every exception to a rule and every risk; never a technical detail (`plan/decide.md`).
+7. **Nothing starts by itself.** The owner types every command; a session that reaches one in a plan says so and stops.
+8. **The project's own wins**: its rule or recorded exception over a rule here, its part over the shared steps of a command.
+
+## The whole in one picture
+
+```text
+  the code       check config  <----- the owner decides: kinds, exemptions
+     |           kinds table,
+     |           exemptions,   <----- profiles/<language>/language.json
+     |           patterns, gates
+     v                v
+  +----------------------------------------------------------------+
+  | arch-check.py                                                  |
+  |   gate           the code against the config, at each commit   |
+  |   stale, stamp   the map and the flow docs against the code    |
+  |   status, blocks, digest, cards-for, refs: the ground          |
+  +----------------------------------------------------------------+
+     |               |               |               |
+     v               v               v               v
+    plan ---------> steps --------> review -------> snapshot
+  [plan.md]          ^            [review.md]     [snapshot.md]
+     ^               |               ^               |
+     '---------------+---------------'               v
+  rules/, the cards of a profile and of the project  map, flow docs:
+                                                     true again, stamped
+  [...]: the project's part of a command, attached last
+```
+
+Read it top-down. The config holds the code: the gate. The code holds the docs: one whose watched files changed is stale until it is compared and stamped again. The kinds table is the one home of the import rules between kinds and blocks (`rules/structure.md` § 6).
 
 ## The flow
 
@@ -13,6 +53,51 @@ dp-arch holds what is the same in every project: the rules, the steps of the com
 | Then | `/dp-arch-snapshot` | Runs the check, refreshes and stamps the stale docs, writes what the change is the first to need |
 
 A command file in the project is a numbered list of the files it attaches; those of plan and snapshot first print the state of the structure. Read it to see what the command does; add or remove a line to change it. When such a print fails (no link, a broken config), the command stops with the script's message: type `/dp-arch check`.
+
+## Data flow
+
+Plan, snapshot and each review run start from the ground (`parts/ground.md`): the code and the config as `arch-check.py` prints them (`status`, `blocks`, `digest`; `refs` for a file that moves), the map, the flow docs and the cards. Then:
+
+| Stage | Reads | Writes | Read next by |
+|---|---|---|---|
+| Plan: decide | the rule files; the API files of the blocks in scope; the owner's answers to one batch of questions | the Architecture section of the plan file, which fixes what crosses steps (its lines: `plan/template.md`); Decisions | every step; the review |
+| Plan: cut the steps | that section; for a plan with a new variant or many steps, the findings of a fresh reader, who gets the plan file and none of the reasoning | Steps, each with its outcome, files and check; the last two: review, snapshot | whoever works a step |
+| A step, no command | its line and the Architecture section; the cards of each file it edits, with the rule files they include (`cards-for`) | code; the config entry, map section, flow doc or card it names; its tick; one commit, after `gate` passed, whose subject ends with `(<plan slug> <step id>)` | the review: it finds the plan's commits by that ending |
+| Review | a clone of the commit under review, cut into slices (`arch-review.py scope`); per reviewer run a slice read whole, the rule files, the cards, the map, the flow docs, the plan | a result per slice; what no run read (`arch-review.py gate`); after a merge run, one report (`arch-review.py report`), for a plan in the plan's dir | the owner: each finding is fixed or decided |
+| Snapshot | `all`; for each doc that `stale` names, what changed in its watched files since its stamp | that doc, made true and stamped; the map, flow doc or card that the change is the first to need | the ground of the next plan |
+
+## Expectations
+
+### What dp-arch is built to hold
+
+The ideas of § The concept, and:
+
+| Requirement | Held by |
+|---|---|
+| A review of the whole, in any project: how the blocks, their APIs and their connections fit; of the tree, a range or a plan | `review/scope.md`; `review/reviewer.md` § Boundaries, § Checks |
+| Several languages, each by its profile | the row `profiles/<language>/` of § The parts of this dir |
+| One concern per file; what several commands need is attached by each with an `@` line, never copied | § The parts of this dir |
+| No session hook: between commands a session acts only by the project's always-loaded rule file | `templates/rules-dp-arch.md` |
+| A plan is one dated dir that holds all of it; its file has one template, and the state of a step is its checkbox | `plan/form.md` rules 1 and 2, `plan/template.md` |
+| A size is advice | `plan/form.md` rule 7, `plan/steps.md` |
+| Planning is short in model time: no code is read only to name a step's files, and no step is carried out to write the plan. Tool time goes where it raises quality: the language server, one fresh reader | `plan/steps.md`, `plan/decide.md` |
+| Simple for the owner: four commands, and the questions of a plan in one batch, each with a recommended answer | § The flow; `plan/decide.md` |
+| Nothing before it is needed | § What a project holds; `snapshot/files.md` § Written when first needed |
+
+### What it expects, and what it does not do
+
+It expects:
+- of the host: `python3`, `git`, both scripts on PATH;
+- of the project: a git repository; kinds that cover every source file; its own compiler, linter and tests, named in the config's `gates`; a working language server per language. dp-arch ships settings and proves that a tool answers; it installs none;
+- of the owner: to type each command, to answer a plan's questions, and to say yes before a kind, an exemption or an entry of the known list is recorded;
+- of a session: to follow the project's rule file, and to say "none" or "unproven" where nothing was run or read.
+
+It does not:
+- see more than its gates see: each profile's `layout.md` § Traps of the structure check lists what the check misses, and a code convention without a gate is held by nothing;
+- review single lines: correctness, style and test detail stay with the project's code review. The review is static and reads only what is committed;
+- stop a commit by itself: without a git hook or a CI step, the gate runs only where a session follows the rule file;
+- fix or decide: a review reports, and an agent proposes an exception, never decides it;
+- notice a doc that turned false while none of its watched files changed.
 
 ## The parts of this dir
 
@@ -56,7 +141,7 @@ In a session both scripts are called by bare name: the install script of the com
 | A git `pre-commit` hook, a CI step | `/dp-arch`, where the owner wants one, from `templates/gate-lines.md`; the hook again in each clone | – | – | `/dp-arch` runs the hook |
 | Permission rules for the two scripts, in `.claude/settings.json` | `/dp-arch`, where the owner wants them | the owner | – | `/dp-arch` |
 
-A project's own rules (map, cards, config) hold for every command. Its own procedure for one command is its part, attached by the last line of that command's file; it wins over the shared steps.
+A project's own rules (map, cards, config) hold for every command. Its own procedure for one command is its part, attached by the last line of that command's file.
 
 ## One rule set, three readers
 
@@ -69,7 +154,3 @@ A project's own rules (map, cards, config) hold for every command. Its own proce
 | Cards, the project's and the profile's | of the files the plan touches | of the file it edits, before the first edit | of the files of each slice |
 
 The cards come from `arch-check.py cards-for <file>`, which prints a card, then the rule files its `include:` names, with their part in each rule set of the config.
-
-- A generic rule lives only in a rule file here. A project never copies one; its own rule or recorded exception wins. A rule file is cited for one rule, by its number.
-- Planning settles structure, so implementing decides none.
-- What the check can print (blocks, kinds, imports) is written in no doc.
